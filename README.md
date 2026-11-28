@@ -138,8 +138,8 @@ subagents`).
   Install [diff-ribbons.nvim](https://github.com/nukkua/diff-ribbons.nvim) to connect matching
   changes across the panes. From a changed line, `:DiffRibbonsApply` applies that hunk and
   `:DiffRibbonsRevert` reverses it in your local buffer (`gf` opens it; write to save). These
-  actions do not change the task result or stage anything. They require an existing text file and refuse overlapping edits
-  or changes to file line endings.
+  actions do not change the task result or stage anything. They require an existing text file
+  and refuse overlapping edits or changes to file line endings.
 - Each task is a fold: `za` collapses or expands the lines under it, `zM`/`zR` all of them.
   `q` closes the inbox.
 

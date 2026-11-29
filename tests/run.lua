@@ -52,7 +52,7 @@ end
 -- a fake Claude Code: logs where it runs, its arguments (without --settings and the prompt) and the
 -- prompt (its last argument), reports through the hooks ($SEPAL_EVENTS), runs $SEPAL_EDIT ($SEPAL_FIX
 -- when it continues a chat), ends its turn with a reply with assumptions, and stays open like claude.
--- $SEPAL_FAIL=start: dies before starting; =quit: quits mid-turn. $SEPAL_ASK: asks for permission.
+-- $SEPAL_FAIL=start: dies before starting; =quit: quits mid-turn. $SEPAL_ASK: asks for permission. $SEPAL_HOLD: after its first tool call it waits for a go() (busy until the test lets it go).
 -- $SEPAL_REPLY: a file with the transcript line of its reply instead of the usual one.
 -- $SEPAL_REPLAY=file: runs $SEPAL_EDIT, then replays that file instead of the usual events
 local claude = exe("claude", [[
@@ -86,7 +86,7 @@ if [ -n "$SEPAL_SUB" ]; then
   ev '{"hook_event_name":"SubagentStop","session_id":"s1","agent_id":"a1","agent_type":"Explore"}'
   ev '{"hook_event_name":"SubagentStart","session_id":"s1","agent_id":"a3","agent_type":"general-purpose"}'
 fi
-if [ -n "$SEPAL_SLEEP" ]; then sleep "$SEPAL_SLEEP"; fi
+if [ -n "$SEPAL_HOLD" ]; then while [ ! -f "$SEPAL_T/go" ]; do sleep 0.01; done; rm "$SEPAL_T/go"; fi
 if [ -n "$resumed" ] && [ -n "$SEPAL_FIX" ]; then sh -c "$SEPAL_FIX"; elif [ -n "$SEPAL_EDIT" ]; then sh -c "$SEPAL_EDIT"; fi
 if [ "$SEPAL_FAIL" = quit ]; then exit 1; fi
 if [ -n "$SEPAL_INTERRUPT" ]; then # Esc: no Stop hook, it waits at its prompt
@@ -163,7 +163,7 @@ local function args() return vim.split(vim.trim(read(T .. "/args") or ""), "\n")
 local function prompts() return read(T .. "/prompts") or "" end
 local function reset()
   for _, f in ipairs({ "args", "prompts", "cwd", "go" }) do os.remove(T .. "/" .. f) end
-  for _, k in ipairs({ "SEPAL_EDIT", "SEPAL_FIX", "SEPAL_SLEEP", "SEPAL_FAIL", "SEPAL_ASK", "SEPAL_TRUST", "SEPAL_INTERRUPT", "SEPAL_SUB",
+  for _, k in ipairs({ "SEPAL_EDIT", "SEPAL_FIX", "SEPAL_HOLD", "SEPAL_FAIL", "SEPAL_ASK", "SEPAL_TRUST", "SEPAL_INTERRUPT", "SEPAL_SUB",
     "SEPAL_REPLY", "SEPAL_REPLAY", "SEPAL_PAUSE" }) do vim.env[k] = nil end
 end
 -- a paused fake goes on: touch T/go and wait until it consumed it
@@ -174,7 +174,6 @@ local function go()
 end
 local function idle()
   assert(vim.wait(10000, function() return next(agent._t.jobs) == nil and #agent._t.queue == 0 and next(agent._t.landing) == nil end, 10), "the task never finished")
-  vim.wait(30)
 end
 -- an explicit land/undo finishes: its plan ran off the main loop
 local function settled() assert(vim.wait(10000, function() return next(agent._t.landing) == nil end, 10), "never landed") end
@@ -679,11 +678,12 @@ end)
 
 test("your edits since the task started are kept; u takes the task back out", function()
   clean(); reset()
-  vim.env.SEPAL_SLEEP, vim.env.SEPAL_EDIT = "0.5", [[printf 'one\ntwo\nTHREE\n' > a.txt]]
+  vim.env.SEPAL_HOLD, vim.env.SEPAL_EDIT = "1", [[printf 'one\ntwo\nTHREE\n' > a.txt]]
   notified(function()
     send({ "Goal: shout three" })
-    vim.wait(200)
+    assert(vim.wait(5000, function() return newest().activity ~= nil end, 5), "the agent never started")
     put("a.txt", "ONE\ntwo\nthree\n") -- you, meanwhile
+    go()
     idle()
   end)
   eq(file("a.txt"), "ONE\ntwo\nTHREE\n")
@@ -730,11 +730,12 @@ end)
 
 test("a task that overlaps your edits waits for you; L lands it with conflict markers", function()
   clean(); reset()
-  vim.env.SEPAL_SLEEP, vim.env.SEPAL_EDIT = "0.5", [[printf 'one\nAGENT\nthree\n' > a.txt]]
+  vim.env.SEPAL_HOLD, vim.env.SEPAL_EDIT = "1", [[printf 'one\nAGENT\nthree\n' > a.txt]]
   local got = notified(function()
     send({ "Goal: overlap" })
-    vim.wait(200)
+    assert(vim.wait(5000, function() return newest().activity ~= nil end, 5), "the agent never started")
     put("a.txt", "one\nMINE\nthree\n")
+    go()
     idle()
   end)
   eq(got[#got][2], vim.log.levels.WARN)
@@ -832,11 +833,14 @@ end)
 test("max_running: the tasks past it wait in a queue and start when one is done", function()
   clean(); reset()
   sepal.setup({ max_running = 1 })
-  vim.env.SEPAL_SLEEP, vim.env.SEPAL_EDIT = "0.3", [[echo x > "$(basename "$PWD").txt"]]
+  vim.env.SEPAL_HOLD, vim.env.SEPAL_EDIT = "1", [[echo x > "$(basename "$PWD").txt"]]
   local got = msgs(notified(function()
     send({ "Goal: first" })
+    assert(vim.wait(5000, function() return newest().activity ~= nil end, 5), "the agent never started")
+    vim.env.SEPAL_HOLD = nil -- only the first one holds; it was already started
     send({ "Goal: second" })
     eq(newest().status, "queued")
+    go()
     idle()
   end))
   sepal.setup({ max_running = 2 })
@@ -868,10 +872,10 @@ end)
 
 test(":Sepal stop stops a running task", function()
   clean(); reset()
-  vim.env.SEPAL_SLEEP, vim.env.SEPAL_EDIT = "3", [[echo late > a.txt]]
+  vim.env.SEPAL_HOLD, vim.env.SEPAL_EDIT = "1", [[echo late > a.txt]]
   local got = notified(function()
     send({ "Goal: long" })
-    vim.wait(300)
+    assert(vim.wait(5000, function() return newest().activity ~= nil end, 5), "the agent never started")
     vim.cmd("Sepal stop")
     idle()
   end)
@@ -1137,7 +1141,7 @@ end)
 
 test("a task's chat is saved as soon as it starts: o and r still work after a quit mid-run", function()
   clean(); reset()
-  vim.env.SEPAL_SLEEP = "3"
+  vim.env.SEPAL_HOLD = "1"
   notified(function()
     send({ "Goal: cut short" })
     assert(vim.wait(2000, function() return newest().activity ~= nil end, 20), "the agent never started")
@@ -1151,7 +1155,7 @@ end)
 
 test("the panel and the inbox show the running subagents: their count, and their names unfolded", function()
   clean(); reset()
-  vim.env.SEPAL_SLEEP, vim.env.SEPAL_SUB = "1", "1"
+  vim.env.SEPAL_HOLD, vim.env.SEPAL_SUB = "1", "1"
   notified(function()
     send({ "Goal: with helpers" })
     assert(vim.wait(2000, function()
@@ -1170,6 +1174,7 @@ test("the panel and the inbox show the running subagents: their count, and their
     assert(vim.tbl_contains(hl, "SepalAgent"), vim.inspect(hl))
     assert(vim.tbl_contains(il, "    ↳ Plan") and vim.tbl_contains(il, "    ↳ general-purpose"), vim.inspect(il))
     vim.cmd("close")
+    go()
     idle()
   end)
   eq(newest().subagents, nil) -- gone when the run is over
@@ -1177,10 +1182,10 @@ end)
 
 test("q in the agent's last window shows another buffer instead of E444, and the agent keeps working", function()
   clean(); reset()
-  vim.env.SEPAL_SLEEP = "1"
+  vim.env.SEPAL_HOLD = "1"
   notified(function()
     send({ "Goal: last window" })
-    vim.wait(200)
+    assert(vim.wait(5000, function() return newest().activity ~= nil end, 5), "the agent never started")
     vim.cmd("silent! tabonly | silent! only")
     vim.cmd("Sepal open")
     vim.cmd.stopinsert()
@@ -1193,6 +1198,7 @@ test("q in the agent's last window shows another buffer instead of E444, and the
     vim.cmd.stopinsert()
     vim.cmd("Sepal open")
     eq(vim.api.nvim_get_current_buf() ~= agent_buf, true, ":Sepal open didn't leave the agent")
+    go()
     idle()
   end)
 end)
@@ -1214,14 +1220,15 @@ test(":Sepal open toggles the agent and its chat when it's the only window of a 
     eq(vim.b.sepal_agent, true, what .. ": not shown again")
     vim.cmd.stopinsert()
   end
-  vim.env.SEPAL_SLEEP = "1"
+  vim.env.SEPAL_HOLD = "1"
   notified(function()
     send({ "Goal: toggled" })
-    vim.wait(200)
+    assert(vim.wait(5000, function() return newest().activity ~= nil end, 5), "the agent never started")
     fresh()
     vim.cmd("Sepal open")
     toggled("running agent")
     vim.cmd("Sepal open") -- hidden: it finishes on its own
+    go()
     idle()
   end)
   fresh()
@@ -1260,14 +1267,15 @@ end)
 
 test(":Sepal open shows the agent at work, and the chat once it's done", function()
   clean(); reset()
-  vim.env.SEPAL_SLEEP = "0.5"
+  vim.env.SEPAL_HOLD = "1"
   notified(function()
     send({ "Goal: watched" })
-    vim.wait(200)
+    assert(vim.wait(5000, function() return newest().activity ~= nil end, 5), "the agent never started")
     vim.cmd("Sepal open")
     eq({ vim.bo.buftype, vim.api.nvim_buf_get_name(0) }, { "terminal", "sepal://" .. newest().id })
     eq(vim.wo.number, false, "line numbers on the agent")
     vim.cmd.stopinsert()
+    go()
     idle()
   end)
   eq(#vim.api.nvim_list_tabpages(), 1, "the agent's tab stayed open")
@@ -1283,19 +1291,19 @@ end)
 
 test("a task that ends while you're elsewhere doesn't open its chat", function()
   clean(); reset()
-  vim.env.SEPAL_SLEEP = "0.3"
   notified(function()
     send({ "Goal: unseen" })
     idle()
   end)
   eq(vim.b.sepal_agent == true, false, "never opened, its chat opened")
   notified(function()
-    send({ "Goal: left", "Done when: sleep 0.5" })
-    vim.wait(100)
+    send({ "Goal: left", "Done when: while [ ! -f \"$SEPAL_T/go\" ]; do sleep 0.01; done; rm \"$SEPAL_T/go\"" })
+    assert(vim.wait(5000, function() return newest().activity ~= nil end, 5), "the agent never started")
     vim.cmd("Sepal open")
     vim.cmd.stopinsert()
     vim.wait(2000, function() return newest().status == "checking" end)
     vim.cmd("enew") -- left the spinner during the check, still in its float
+    go()
     idle()
   end)
   eq(vim.b.sepal_agent == true, false, "left during the check, its chat opened")
@@ -1477,12 +1485,18 @@ test("an empty idea line shows a hint that goes away when you type", function()
 end)
 
 test("<c-c><c-s> keeps what you typed while it was writing", function()
+  sepal.setup({ task_sharpen = suggest })
   sepal.task()
   local b = task_buf()
   vim.api.nvim_buf_set_lines(b, 0, 1, false, { "Goal: idea" })
   vim.api.nvim_feedkeys(vim.keycode("<c-c><c-s>"), "tx", false)
   vim.api.nvim_buf_set_lines(b, 0, 1, false, { "Goal: idea, edited" })
-  vim.wait(1500)
+  local got, notify = {}, vim.notify
+  vim.notify = function(msg) got[#got + 1] = msg end
+  local ok = vim.wait(5000, function() return #got > 0 end, 10)
+  vim.notify = notify
+  assert(ok, "the sharpen never finished")
+  eq(got, { "the task changed while it was being written, <c-c><c-s> again" })
   eq(vim.api.nvim_buf_get_lines(b, 0, 1, false), { "Goal: idea, edited" })
   vim.api.nvim_feedkeys(vim.keycode("<c-c><c-k>"), "tx", false)
 end)
@@ -1737,11 +1751,13 @@ test("status: what's running, ready and needs you, for the statusline; User Sepa
   local prender = panel.render
   panel.render = function(...) renders = renders + 1; return prender(...) end -- draw calls it each render
   local au = vim.api.nvim_create_autocmd("User", { pattern = "SepalChanged", callback = function() events = events + 1 end })
-  vim.env.SEPAL_SUB, vim.env.SEPAL_SLEEP = "1", "0.3"
+  vim.env.SEPAL_SUB, vim.env.SEPAL_HOLD = "1", "1"
   vim.env.SEPAL_EDIT = [[printf 'one\nTWO\nthree\n' > a.txt]]
   local seen = {}
   notified(function()
     send({ "Goal: count me" }, "<c-c><c-w>")
+    assert(vim.wait(5000, function() seen[sepal.status()] = true; return seen["~1"] end, 5), "never ran")
+    go()
     vim.wait(5000, function() seen[sepal.status()] = true; return next(agent._t.jobs) == nil end, 5)
     idle()
   end)
@@ -1855,7 +1871,7 @@ end)
 local function slow_check(fixed)
   vim.env.SEPAL_EDIT = [[printf 'new\n' > c.txt]]
   sepal.config().prepare = "touch made"
-  local chk = [[sleep 1; test -f made && git rev-parse HEAD > "$SEPAL_T/head"]] .. (fixed and " && test -f fixed" or "")
+  local chk = [[while [ ! -f "$SEPAL_T/go" ]; do sleep 0.01; done; rm "$SEPAL_T/go"; test -f made && git rev-parse HEAD > "$SEPAL_T/head"]] .. (fixed and " && test -f fixed" or "")
   notified(function() send({ "Goal: slow check", "", "Done when: " .. chk }, "<c-c><c-w>") end)
   local e = newest()
   assert(vim.wait(5000, function() return e.status == "checking" end, 10), "never checked")
@@ -1864,7 +1880,7 @@ end
 local function checked_again(e)
   reset()
   os.remove(T .. "/head")
-  notified(function() agent.resume(e); idle() end)
+  notified(function() agent.resume(e); go(); idle() end)
   sepal.config().prepare = nil
   eq(read(T .. "/prompts"), nil, "the agent was launched again")
   eq({ e.status, vim.trim(read(T .. "/head") or "") }, { "ready", e.result })
@@ -1899,7 +1915,7 @@ end)
 test("only a cut in sepal's check counts as one: a retry's agent doesn't, a retry's check does", function()
   clean(); reset()
   local e = slow_check(true) -- fails until the retry's agent makes `fixed`
-  vim.env.SEPAL_FIX, vim.env.SEPAL_SLEEP = "touch fixed", "0.5"
+  vim.env.SEPAL_FIX, vim.env.SEPAL_HOLD = "touch fixed", "1"
   local function saved() -- what a quit now would read back
     local f = assert(io.open(vim.fs.joinpath(T, "state", inbox.key(work) .. ".json")))
     local l = vim.json.decode(f:read("a"), { luanil = { object = true } })
@@ -1908,8 +1924,11 @@ test("only a cut in sepal's check counts as one: a retry's agent doesn't, a retr
     return { x.status, x.in_check }
   end
   eq(saved(), { "checking", true })
+  go() -- the first check fails: no `fixed` yet
   assert(vim.wait(5000, function() return e.attempts == 1 and e.status == "running" end, 10), "never retried")
   eq(saved(), { "running", nil }) -- c relaunches its agent
+  assert(vim.wait(5000, function() return e.activity ~= nil end, 5), "the retry's agent never started")
+  go() -- it finishes; its check runs
   assert(vim.wait(5000, function() return e.status == "checking" end, 10), "the retry never checked")
   eq(saved(), { "checking", true })
   notified(function() vim.cmd("Sepal stop"); idle() end)
@@ -1937,7 +1956,7 @@ test("c starts over a task that never got its agent going; x keeps what the agen
   local e = newest()
   eq({ e.status, e.session }, { "error", nil })
   reset()
-  vim.env.SEPAL_SLEEP = "1"
+  vim.env.SEPAL_HOLD = "1"
   notified(function()
     agent.resume(e)
     assert(vim.wait(2000, function() return e.activity ~= nil end, 20), "the agent never started")
@@ -1970,9 +1989,8 @@ end)
 test(":Sepal task picks the kind: b asks a btw in your repo, read-only, with its model; f implements", function()
   clean(); reset()
   sepal.setup({ max_running = 1 })
-  vim.env.SEPAL_SLEEP = "0.5"
+  vim.env.SEPAL_HOLD = "1" -- both hold: the btw still starts first, the feat is making its worktree
   send({ "Goal: hogs the slot" }) -- a btw doesn't wait for it
-  vim.env.SEPAL_SLEEP = nil
   local got = msgs(notified(function()
     key("b")
     sepal.pick()
@@ -1980,6 +1998,8 @@ test(":Sepal task picks the kind: b asks a btw in your repo, read-only, with its
     eq(vim.b[b].sepal_kind, "btw")
     vim.api.nvim_buf_set_lines(b, 0, -1, false, { "how does landing work?" })
     vim.api.nvim_feedkeys(vim.keycode("<c-c><c-c>"), "tx", false)
+    go() -- one go per held fake, in any order
+    go()
     idle()
   end))
   local e = newest()
@@ -2257,10 +2277,10 @@ test("m on a queued task sets the model it starts on", function()
   clean(); reset()
   local slots = sepal.config().max_running
   sepal.setup({ max_running = 1 })
-  vim.env.SEPAL_SLEEP = "1"
+  vim.env.SEPAL_HOLD = "1"
   send({ "Goal: first" })
   assert(vim.wait(4000, function() return (read(T .. "/args") or "") ~= "" end, 10), "the first task never started")
-  vim.env.SEPAL_SLEEP = nil -- only the first one sleeps; it was already started
+  vim.env.SEPAL_HOLD = nil -- only the first one holds; it was already started
   send({ "Goal: queued" })
   vim.cmd("Sepal inbox")
   local row
@@ -2275,6 +2295,7 @@ test("m on a queued task sets the model it starts on", function()
   assert(vim.tbl_contains(got, "queued: sonnet · it starts on it"), vim.inspect(got))
   eq(q.agent.model, "sonnet")
   vim.cmd("close")
+  go()
   idle()
   eq(args()[2], "--permission-mode acceptEdits --model sonnet")
   sepal.setup({ max_running = slots })

@@ -6,6 +6,7 @@
 
 local M = {}
 
+
 local C = {
   cmd = { "claude" },  -- the agent (claude or devin). A task runs it in a hidden terminal in its worktree
   args = { "--permission-mode", "acceptEdits" }, -- added to each Claude Code run: --model, --allowedTools…

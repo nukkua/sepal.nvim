@@ -116,7 +116,6 @@ function M.counts_raw(root)
   end
   return n1, n2, n3
 end
-function M.counts(root) return { M.counts_raw(root) } end
 function M.roots_ver() return roots_version end
 M.cache = cache
 

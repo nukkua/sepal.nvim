@@ -21,6 +21,7 @@ vim.env.PI_CODING_AGENT_DIR = vim.fs.joinpath(T, "pi") -- Pi's skills and sessio
 vim.env.PI_CODING_AGENT_SESSION_DIR = nil
 vim.env.SEPAL_EVENTS = nil
 vim.env.SEPAL_READONLY = nil
+vim.env.PI_DEVIN_FUSION_CHILD = nil
 
 -- replay FILE, shared by the fakes: the fixture's lines to $SEPAL_EVENTS, /tmp/sepal-rec/<dir>
 -- rewritten to the run's $PWD and transcript_path to the fake's transcript; after a line number in
@@ -2783,6 +2784,15 @@ for (const command of ["git status", "git diff a b", "git log -n 5", "git show H
 assert.equal(ro.tool_call({ toolName: "read", input: {} }), undefined);
 assert.equal(ro.tool_call({ toolName: "grep", input: {} }), undefined);
 assert.equal(ro.tool_call({ toolName: "danger", input: {} }).block, true);
+before = lines().length;
+process.env.PI_DEVIN_FUSION_CHILD = "1";
+const child = load(true);
+delete process.env.PI_DEVIN_FUSION_CHILD;
+child.session_start({}, c);
+child.tool_execution_start({ toolName: "read", args: { path: "a.txt" } });
+child.agent_settled({ aborted: false }, c);
+assert.equal(lines().length, before, "a fusion sidekick emitted events");
+assert.equal(child.tool_call({ toolName: "edit", input: {} }).block, true, "a fusion sidekick lost the read-only gate");
 ]=])
   w:close()
   local events = vim.fs.joinpath(T, "pi-node-events.jsonl")

@@ -3,7 +3,8 @@
 const fs = require("node:fs");
 
 module.exports = function (pi) {
-  const eventsFile = process.env.SEPAL_EVENTS;
+  // a fusion sidekick shares this extension: its events are not the task's (the gate still applies)
+  const eventsFile = process.env.PI_DEVIN_FUSION_CHILD === "1" ? undefined : process.env.SEPAL_EVENTS;
   const readOnly = process.env.SEPAL_READONLY === "1";
 
   function emit(obj) {

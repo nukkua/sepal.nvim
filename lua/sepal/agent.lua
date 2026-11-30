@@ -540,7 +540,8 @@ agent = function(e, prompt, wt)
   end
   for i, a in ipairs(argv) do if a == "--model" and argv[i + 1] then e.model = argv[i + 1] end end -- till SessionStart says
   if e.session then vim.list_extend(argv, { is_pi and "--session" or "--resume", e.session }) end
-  vim.list_extend(argv, is_pi and { "--", prompt } or { "--settings", settings(vim.list_extend({ "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)" },
+  -- pi treats a leading @ as a file arg: it never reaches the prompt, so it's spaced out
+  vim.list_extend(argv, is_pi and { "--", (prompt:gsub("^@", " @")) } or { "--settings", settings(vim.list_extend({ "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)" },
     e.check and wt and { ("Bash(cd %s && %s)"):format(wt, e.check) } or {})), prompt })
   local b = vim.api.nvim_create_buf(false, true)
   local started, over, timer = false, false, vim.uv.new_timer()
@@ -1191,7 +1192,7 @@ local function rm_sessions(entries)
     if e.session and M.kind(e) == "pi" then
       if e.session:find("/", 1, true) then
         local p = vim.fs.normalize(e.session)
-        if vim.startswith(p, pi_dir .. "/") and not p:find("/%.%./", 1, true) and vim.endswith(p, ".jsonl") then
+        if vim.startswith(p, pi_dir .. "/") and not p:find("/../", 1, true) and vim.endswith(p, ".jsonl") then
           os.remove(p)
           if vim.fs.dirname(p) ~= pi_dir then vim.uv.fs_rmdir(vim.fs.dirname(p)) end
         end
@@ -1515,6 +1516,7 @@ function M.open(e, w, kept)
   if queued(e) then return notify("it's queued, it starts when a running task is done") end
   if j then return notify(j.buf and "the agent is done, sepal is " .. e.status or "it's starting: making its worktree") end
   if not e.session then return notify("this task has no chat yet") end
+  if not M.kind(e) then return notify("unsupported agent " .. tostring(base(e)[1]) .. ": sepal runs claude or pi") end
   if chat(e) then return show(chats[e.id]) end
   endchat(e) -- quit (/exit): a new one
   -- started hidden and shown once it's printed the chat: a resumed chat prints all of it at once,

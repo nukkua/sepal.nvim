@@ -639,9 +639,22 @@ function M.pick_model()
     end)
   end
   sepal.pick_model(e.title .. " model", e.agent and e.agent.model, function(m)
-    local a = vim.deepcopy(e.agent or {})
-    a.model = m
-    e.agent = a
+    local kind = require("sepal.agent").kind
+    local before = kind(e)
+    local picked
+    if m then
+      for _, x in ipairs(sepal.config().agents or {}) do -- an agent's model: the run is that agent's
+        if x.model == m then picked = { cmd = x.cmd, model = x.model, args = x.args } break end
+      end
+    end
+    if picked then
+      e.agent = picked
+    else
+      local a = vim.deepcopy(e.agent or {})
+      a.model = m
+      e.agent = a
+    end
+    if before ~= kind(e) then e.session = nil end -- one agent can't resume the other's chat
     M.changed(e)
     notify(("%s: %s · %s"):format(e.title, m or "default",
       e.status == "queued" and "it starts on it" or "its next run (r, c) uses it"))

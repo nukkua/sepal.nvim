@@ -2332,6 +2332,39 @@ test("m on a queued task sets the model it starts on", function()
   sepal.setup({ max_running = slots })
 end)
 
+test("m picking an agent's model adopts that agent; a kind change drops the session", function()
+  clean(); reset()
+  local C = sepal.config()
+  C.agents = { { cmd = { claude } }, { cmd = { pi }, model = "devin/fusion" } }
+  local function add(id, session, a)
+    local x = { id = id, root = work, title = id, task = "", status = "landed", time = os.time(), session = session, agent = a }
+    inbox.add(x)
+    return x
+  end
+  local e1 = add("adoptm", "s1", { cmd = { claude }, model = "opus" })
+  local e2 = add("keepm", "s2", { cmd = { pi } })
+  vim.cmd("Sepal inbox")
+  local function on(id)
+    for r = 1, vim.api.nvim_buf_line_count(0) do
+      vim.api.nvim_win_set_cursor(0, { r, 0 })
+      if (inbox.current() or {}).id == id then return true end
+    end
+  end
+  assert(on("adoptm"), "adoptm not in the inbox")
+  picker_shots({ "2" })
+  vim.cmd("normal m")
+  eq(e1.agent, { cmd = { pi }, model = "devin/fusion" }) -- claude -> pi: adopted whole
+  eq(e1.session, nil) -- pi can't resume claude's chat
+  assert(on("keepm"), "keepm not in the inbox")
+  picker_shots({ "2" })
+  vim.cmd("normal m")
+  eq(e2.agent, { cmd = { pi }, model = "devin/fusion" })
+  eq(e2.session, "s2") -- pi -> pi: the chat survives
+  vim.cmd("close")
+  inbox.remove(e1); inbox.remove(e2)
+  C.agents = nil
+end)
+
 test("m: an agent with key = o moves other… to / and o picks that agent", function()
   clean(); reset()
   sepal.setup({ models = {}, agents = { { cmd = "claude", model = "opus", name = "lead", key = "o" } } })
@@ -2409,7 +2442,7 @@ test("the picker closes its split and buffer when getcharstr is interrupted", fu
   picker_closed(shots[1])
 end)
 
-test(":Sepal task asks which agent with agents set: Pi runs its extension; ctrl-c is caught as aborted", function()
+test(":Sepal task asks which agent with agents set: Pi runs its extension; Esc is caught as aborted", function()
   clean(); reset()
   sepal.setup({ agents = { { cmd = { claude }, name = "claude" }, { cmd = { pi }, model = "devin/fusion", args = { "--sandbox" } } } })
   vim.env.SEPAL_EDIT, vim.env.SEPAL_ASK = [[echo pi > a.txt]], "1"
@@ -2689,6 +2722,25 @@ test("dropping a Pi task deletes its session file inside sessions, never outside
   agent.drop(victim)
   assert(vim.uv.fs_stat(outside), "a session outside sessions/ was deleted")
   os.remove(outside)
+end)
+
+test("a Pi task starting with @ reaches it as the prompt, not a file arg", function()
+  clean(); reset()
+  notified(function() agent.start("@a.txt what does this do?", work, nil, nil, "btw", { cmd = { pi } }); idle() end)
+  assert(vim.startswith(prompts(), " @a.txt"), vim.inspect(prompts()))
+end)
+
+test(":Sepal open on a task of an unsupported agent says so and opens nothing", function()
+  clean(); reset()
+  local e = { id = "legacy", root = work, title = "legacy", task = "", status = "landed", time = os.time(),
+    session = "s1", agent = { cmd = { "devin" } } }
+  inbox.add(e)
+  local got = msgs(notified(function() agent.open(e) end))
+  eq(got, { "unsupported agent devin: sepal runs claude or pi" })
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    assert(vim.bo[b].buftype ~= "terminal", "a terminal opened for devin")
+  end
+  inbox.remove(e)
 end)
 
 test("lua/sepal/pi.js emits sepal's events and enforces read-only mode", function()

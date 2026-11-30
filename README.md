@@ -449,7 +449,7 @@ shows `Running the check` (when it has one), then its chat.
 
 sepal follows the agent through hooks (Claude Code's `--settings` or Pi's extension):
 what tool it's on, Claude Code's subagents, when it asks for something, and when its turn is over.
-Then it closes it and runs the check. Esc in Claude Code (or ctrl-c in Pi) ends the turn too: the
+Then it closes it and runs the check. Esc in Claude Code or Pi ends the turn too: the
 task stops with what it did kept, and `c` continues it.
 
 While you're in an agent or a chat, sepal's notifications wait and show once you leave it. With

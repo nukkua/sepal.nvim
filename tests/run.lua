@@ -149,11 +149,7 @@ if [ -n "$SEPAL_INTERRUPT" ]; then
 fi
 if [ -n "$SEPAL_ASK" ]; then ev '{"hook_event_name":"Notification","message":"Pi needs your input"}'; fi
 if [ -n "$SEPAL_EDIT" ]; then sh -c "$SEPAL_EDIT"; fi
-usage=${SEPAL_USAGE:-'{"input_tokens":42000}'}
-case "$usage" in
-  *context_window*) ev "$usage";;
-  *) ev "{\"context_window\":{\"current_usage\":$usage,\"context_window_size\":1000000}}";;
-esac
+ev '{"context_window":{"current_usage":{"input_tokens":42000},"context_window_size":1000000}}'
 ev "{\"hook_event_name\":\"Stop\",\"session_id\":\"$sid\",\"last_assistant_message\":\"Did it.\n\nAssumptions:\n- used pi\"}"
 while :; do sleep 1; done]])
 
@@ -184,7 +180,7 @@ local function prompts() return read(T .. "/prompts") or "" end
 local function reset()
   for _, f in ipairs({ "args", "prompts", "cwd", "go" }) do os.remove(T .. "/" .. f) end
   for _, k in ipairs({ "SEPAL_EDIT", "SEPAL_FIX", "SEPAL_HOLD", "SEPAL_FAIL", "SEPAL_ASK", "SEPAL_TRUST", "SEPAL_INTERRUPT", "SEPAL_SUB",
-    "SEPAL_REPLY", "SEPAL_REPLAY", "SEPAL_PAUSE", "SEPAL_USAGE" }) do vim.env[k] = nil end
+    "SEPAL_REPLY", "SEPAL_REPLAY", "SEPAL_PAUSE" }) do vim.env[k] = nil end
 end
 -- a paused fake goes on: touch T/go and wait until it consumed it
 local function go()

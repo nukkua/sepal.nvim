@@ -49,32 +49,41 @@ local HINT = {
 }
 -- the provider's logo, by what its model is called; icons = { claude = "…", … } in setup changes them
 local PROVIDERS = {
-  { "devin", "❖", { "fusion", "devin", "swe" } }, -- first: fusion names contain "claude"/"opus"
+  { "devin", "❖", { "fusion", "swe" } }, -- first: fusion names contain "claude"/"opus"
   { "claude", "✻", { "claude", "opus", "sonnet", "haiku", "fable" } },
   { "openai", "֎", { "gpt", "chatgpt", "codex", "openai", "^o%d" } },
   { "gemini", "✦", { "gemini" } },
   { "opencode", "⌬", { "opencode" } },
+  { "devin", "❖", { "devin" } }, -- devin provider fallback (e.g. devin/deepseek-…)
+  { "pi", "π", { "^pi$", "^pi[%-%._]" } },
 }
 -- the logo and its color: claude's in its orange
 local function logo(m)
   m = m:lower()
+  local id = m:gsub("^.*/", "")
   for _, p in ipairs(PROVIDERS) do
     for _, k in ipairs(p[3]) do
-      if m:find(k) then return require("sepal").icon(p[1], p[2]), p[1] == "claude" and "SepalClaude" or "SepalDim" end
+      if m:find(k) or id:find(k) then return require("sepal").icon(p[1], p[2]), p[1] == "claude" and "SepalClaude" or "SepalDim" end
     end
   end
   return "◇", "SepalDim"
 end
 -- "claude-opus-5-5[1m]" -> "opus 5.5", "claude-sonnet-4-5-20250929" -> "sonnet 4.5", "openai/gpt-5" -> "gpt-5",
--- "fusion-claude-opus-5-5-medium-sidekick-swe-2-high" -> "opus 5.5 medium + swe 2 high"
+-- "devin/fusion:high" -> "fusion high", "fusion-claude-opus-5-5-medium-sidekick-swe-2-high" -> "opus 5.5 medium + swe 2 high"
+local THINKING = { off = true, minimal = true, low = true, medium = true, high = true, xhigh = true, max = true }
 local function model(m)
+  local base, th = m:match("^(.-):([%a]+)$")
+  if th and THINKING[th:lower()] then m = base else th = nil end
+  m = m:gsub("%[.-%]$", ""):gsub("^.*/", "")
   local lead, sidekick = m:match("^fusion%-(.-)%-sidekick%-(.+)$")
   if lead then
     local function part(s) return (s:gsub("^claude%-", ""):gsub("(%d+)%-(%d+)", "%1.%2"):gsub("%-", " ")) end
-    return part(lead) .. " + " .. part(sidekick)
+    m = part(lead) .. " + " .. part(sidekick)
+  else
+    m = m:gsub("^claude%-", ""):gsub("%-%d%d%d%d%d%d%d%d$", "")
+    m = (m:gsub("%-(%d+)%-(%d+)$", " %1.%2"):gsub("%-(%d+)$", " %1"))
   end
-  m = m:gsub("%[.-%]$", ""):gsub("^.*/", ""):gsub("^claude%-", ""):gsub("%-%d%d%d%d%d%d%d%d$", "")
-  return (m:gsub("%-(%d+)%-(%d+)$", " %1.%2"):gsub("%-(%d+)$", " %1"))
+  return th and (m .. " " .. th:lower()) or m
 end
 M.logo, M.model = logo, model -- :Sepal task's picker and draft show them too
 
@@ -139,11 +148,11 @@ local function cells(p)
   return { ("█"):rep(n), hl }, { ("░"):rep(10 - n), "SepalDim" }, p < 70 and "SepalDim" or hl
 end
 -- a card's bar row chunks, 10 cells: 70% amber, 90% red (the user's thresholds). No limit is no
--- denominator — "in · out" like Devin's /usage, and it says why
+-- denominator, and it says why
 local function bar(u, kind)
   if not u.limit then
     return { (u.out and fmt(u.used) .. " in · " .. fmt(u.out) .. " out" or fmt(u.used)) .. " · no limit: "
-      .. (agent.AGENT_NAMES[kind] or "the agent") .. (kind == "devin" and " exposes none" or " reported none"), "SepalDim" }
+      .. (agent.AGENT_NAMES[kind] or "the agent") .. " reported none", "SepalDim" }
   end
   local p = pct(u)
   local full, empty, hl = cells(p)
@@ -228,7 +237,7 @@ local function card(e, w, now, C, icons_sig)
     row({ l, hl }, { (inbox.fit(" " .. model(e.model), inner - dw(l)):gsub("%s+$", "")), "SepalDim" })
   else
     local kind = agent.kind(e)
-    if kind == "devin" then row({ require("sepal").icon("devin", "❖"), "SepalDim" }, { " devin", "SepalDim" })
+    if kind == "pi" then row({ require("sepal").icon("pi", "π"), "SepalDim" }, { " pi", "SepalDim" })
     elseif kind == "claude" then row({ require("sepal").icon("claude", "✻"), "SepalClaude" }, { " claude", "SepalDim" }) end
   end
   -- status · try · check

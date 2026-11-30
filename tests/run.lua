@@ -17,7 +17,10 @@ local function sh(cmd) return vim.system({ "sh", "-c", cmd }, { cwd = work, text
 sh("git init -q && printf 'one\\ntwo\\nthree\\n' > a.txt && git add a.txt && git -c user.name=t -c user.email=t@t commit -qm init")
 vim.env.SEPAL_T = T
 vim.env.CLAUDE_CONFIG_DIR = vim.fs.joinpath(T, "claude") -- drop deletes chats from there
-vim.env.XDG_CONFIG_HOME = vim.fs.joinpath(T, "config") -- Devin's skills are looked up there
+vim.env.PI_CODING_AGENT_DIR = vim.fs.joinpath(T, "pi") -- Pi's skills and sessions are looked up there
+vim.env.PI_CODING_AGENT_SESSION_DIR = nil
+vim.env.SEPAL_EVENTS = nil
+vim.env.SEPAL_READONLY = nil
 
 -- replay FILE, shared by the fakes: the fixture's lines to $SEPAL_EVENTS, /tmp/sepal-rec/<dir>
 -- rewritten to the run's $PWD and transcript_path to the fake's transcript; after a line number in
@@ -102,39 +105,55 @@ else printf '%s\n' '{"type":"user","message":{"content":"go"}}' '{"type":"assist
 ev "{\"hook_event_name\":\"Stop\",\"session_id\":\"s1\",\"transcript_path\":\"$t\"}"
 while :; do sleep 1; done]])
 
--- a fake Devin CLI: logs its arguments (without the config path and the prompt), keeps the config,
--- reports through the hooks, edits, ends its turn and stays open. $SEPAL_INTERRUPT: ctrl-c (state
--- escapes only). $SEPAL_REPLAY=file: $SEPAL_EDIT, then that file's lines as its hooks
-local dv = exe("devin", [[
-logged=; skip=; resumed=
-for a; do
-  if [ -n "$skip" ]; then skip=; cp "$a" "$SEPAL_T/devin.json"
-  elif [ "$a" = --config ]; then skip=1
-  elif [ "$a" = -- ]; then break
-  elif [ "$a" = -r ]; then resumed=1; logged="$logged${logged:+ }$a"
-  else logged="$logged${logged:+ }$a"; fi
+-- a fake Pi: logs its arguments (without --extension, whose path goes to pi_ext) and its prompt,
+-- reports through $SEPAL_EVENTS, edits, ends its turn and stays open. With --session and no events
+-- it is a chat: Pi's missing-cwd prompt, answered here. $SEPAL_INTERRUPT: aborted. $SEPAL_TRUST:
+-- the trust prompt. $SEPAL_REPLAY=file: $SEPAL_EDIT, then that file's lines as its events
+local pi = exe("pi", [[
+logged=; prompt=; session=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --extension) printf '%s\n' "$2" > "$SEPAL_T/pi_ext"; shift 2;;
+    --) shift; prompt=$1; shift;;
+    --session) session=$2; logged="$logged${logged:+ }$1 $2"; shift 2;;
+    *) logged="$logged${logged:+ }$1"; shift;;
+  esac
 done
 printf '%s\n' "$logged" >> "$SEPAL_T/args"
-if [ -n "$resumed" ]; then
-  printf 'Resume this session from which directory?\n'
+if [ -n "$prompt" ]; then printf '%s\n--\n' "$prompt" >> "$SEPAL_T/prompts"; fi
+printf '%s\n' "$SEPAL_READONLY" >> "$SEPAL_T/pi_ro"
+if [ -n "$session" ] && [ -z "$SEPAL_EVENTS" ]; then
+  printf 'cwd from session file does not exist\n/gone/wt\n\ncontinue in current cwd\n%s\n' "$PWD"
   read ans
-  printf '%s\n' "$ans" >> "$SEPAL_T/resume_answer"
+  printf '%s\n' continued > "$SEPAL_T/resume_answer"
   printf 'the chat so far\n'
   while :; do sleep 1; done
 fi
+if [ -n "$SEPAL_TRUST" ]; then printf 'Trust project folder?\n%s\n' "$PWD"; read _; fi
 ev() { printf '%s\n' "$1" >> "$SEPAL_EVENTS"; }
 if [ -n "$SEPAL_REPLAY" ]; then
   if [ -n "$SEPAL_EDIT" ]; then sh -c "$SEPAL_EDIT"; fi
   replay "$SEPAL_REPLAY"
   while :; do sleep 1; done
 fi
-ev '{"hook_event_name":"SessionStart","source":"startup","session_id":"dv1","model":"claude-opus-5-5"}'
-printf '\033]7501;state=working:app=devin\007'
-if [ -n "$SEPAL_INTERRUPT" ]; then sleep 0.2; printf '\033]7501;state=idle:app=devin\007'; while :; do sleep 1; done; fi
-ev "{\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"exec\",\"tool_input\":{\"command\":\"rm -rf x\"},\"session_id\":\"dv1\"}"
+sid="$PI_CODING_AGENT_DIR/sessions/--wt--/2026_pi1.jsonl"
+mkdir -p "$(dirname "$sid")"
+printf '%s\n' '{"type":"message","message":{"role":"user","content":"go"}}' > "$sid"
+ev "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"$sid\",\"model\":\"devin/fusion\"}"
+ev "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"edit\",\"tool_input\":{\"path\":\"$PWD/a.txt\"}}"
+if [ -n "$SEPAL_INTERRUPT" ]; then
+  sleep 0.1
+  ev "{\"hook_event_name\":\"Stop\",\"session_id\":\"$sid\",\"aborted\":true,\"last_assistant_message\":\"cut short\"}"
+  while :; do sleep 1; done
+fi
+if [ -n "$SEPAL_ASK" ]; then ev '{"hook_event_name":"Notification","message":"Pi needs your input"}'; fi
 if [ -n "$SEPAL_EDIT" ]; then sh -c "$SEPAL_EDIT"; fi
-ev '{"hook_event_name":"Stop","last_assistant_message":"Did it.\n\nAssumptions:\n- used devin","session_id":"dv1"}'
-printf '\033]7501;state=done:app=devin\007'
+usage=${SEPAL_USAGE:-'{"input_tokens":42000}'}
+case "$usage" in
+  *context_window*) ev "$usage";;
+  *) ev "{\"context_window\":{\"current_usage\":$usage,\"context_window_size\":1000000}}";;
+esac
+ev "{\"hook_event_name\":\"Stop\",\"session_id\":\"$sid\",\"last_assistant_message\":\"Did it.\n\nAssumptions:\n- used pi\"}"
 while :; do sleep 1; done]])
 
 sepal.setup({ cmd = { claude }, worktrees = vim.fs.joinpath(T, "state") })
@@ -164,7 +183,7 @@ local function prompts() return read(T .. "/prompts") or "" end
 local function reset()
   for _, f in ipairs({ "args", "prompts", "cwd", "go" }) do os.remove(T .. "/" .. f) end
   for _, k in ipairs({ "SEPAL_EDIT", "SEPAL_FIX", "SEPAL_HOLD", "SEPAL_FAIL", "SEPAL_ASK", "SEPAL_TRUST", "SEPAL_INTERRUPT", "SEPAL_SUB",
-    "SEPAL_REPLY", "SEPAL_REPLAY", "SEPAL_PAUSE" }) do vim.env[k] = nil end
+    "SEPAL_REPLY", "SEPAL_REPLAY", "SEPAL_PAUSE", "SEPAL_USAGE" }) do vim.env[k] = nil end
 end
 -- a paused fake goes on: touch T/go and wait until it consumed it
 local function go()
@@ -240,7 +259,7 @@ end
 -- send a task and wait for it; the notifications it made
 local function run(lines, key) return msgs(notified(function() send(lines, key); idle() end)) end
 local function file(p) return read(vim.fs.joinpath(work, p)) end
-local function put(p, s) local f = assert(io.open(vim.fs.joinpath(work, p), "w")); f:write(s); f:close() end
+local function put(p, s) if not vim.startswith(p, "/") then p = vim.fs.joinpath(work, p) end; local f = assert(io.open(p, "w")); f:write(s); f:close() end
 local function newest() return inbox.list(work)[1] end
 -- what a -> b would change, from the async plan_bg
 local function plan(root, a, b)
@@ -266,19 +285,19 @@ test("/name in a task sends the skill along: from a SKILL.md path (no frontmatte
   assert(not p:find("name: how", 1, true) and not p:find("Ask why.", 1, true), p)
 end)
 
-test("/name finds Claude Code's and Devin's user skills by name; the skills option wins", function()
+test("/name finds Claude Code's and Pi's user skills by name; the skills option wins", function()
   reset()
   local function put(dir, text)
     vim.fn.mkdir(dir, "p")
     local f = assert(io.open(vim.fs.joinpath(dir, "SKILL.md"), "w")); f:write(text); f:close()
   end
-  put(vim.fs.joinpath(T, "config", "devin", "skills", "reframe"), "---\nname: reframe\n---\nReframe it.\n")
+  put(vim.fs.joinpath(T, "pi", "skills", "reframe"), "---\nname: reframe\n---\nReframe it.\n")
   put(vim.fs.joinpath(T, "claude", "skills", "tidy"), "Tidy up.\n")
   sepal.setup({ skills = { tidy = "Tidy mine." } })
   local p = sepal.skills("Goal: /reframe and /tidy")
   local words = vim.tbl_map(function(i) return i.word end, sepal.complete_skills(0, "/"))
   sepal.setup({ skills = {} })
-  vim.fn.delete(vim.fs.joinpath(T, "config", "devin"), "rf")
+  vim.fn.delete(vim.fs.joinpath(T, "pi", "skills"), "rf")
   vim.fn.delete(vim.fs.joinpath(T, "claude", "skills"), "rf")
   assert(p:find("Skill /reframe:\nReframe it.", 1, true) and p:find("Skill /tidy:\nTidy mine.", 1, true), p)
   assert(vim.deep_equal(words, { "/reframe", "/tidy" }), vim.inspect(words))
@@ -1037,14 +1056,25 @@ test(":Sepal panel shows each task as a card at the right, and redraws with the 
   eq(lines[11], " ▎ · 2 decisions to read")
   local e = newest()
   local m0, a0 = e.model, e.agent
-  e.model = "fusion-claude-opus-5-5-medium-sidekick-swe-2-high" -- devin's logo, lead + sidekick
+  for _, case in ipairs({ -- Devin models on Pi: provider logo and the model as it is read
+    { "devin/fusion", " ▎ ❖ fusion" },
+    { "devin/fusion:high", " ▎ ❖ fusion high" },
+    { "devin/swe-2", " ▎ ❖ swe 2" },
+    { "devin/claude-opus-5-5", " ▎ ✻ opus 5.5" },
+    { "devin/gpt-5", " ▎ ֎ gpt 5" },
+    { "devin/deepseek-v4-pro", " ▎ ❖ deepseek-v4-pro" },
+    { "fusion-claude-opus-5-5-medium-sidekick-swe-2-high", " ▎ ❖ opus 5.5 medium + swe 2 high" },
+    { "devin/fusion-claude-opus-5-5-medium-sidekick-swe-2-high", " ▎ ❖ opus 5.5 medium + swe 2 high" },
+  }) do
+    e.model = case[1]
+    inbox.changed(e)
+    lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
+    eq(lines[7], case[2])
+  end
+  e.model, e.agent = nil, { cmd = "pi" } -- Pi without a model: its agent's logo instead
   inbox.changed(e)
   lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
-  eq(lines[7], " ▎ ❖ opus 5.5 medium + swe 2 high")
-  e.model, e.agent = nil, { cmd = "devin" } -- devin reports no model: its agent's logo instead
-  inbox.changed(e)
-  lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
-  eq(lines[7], " ▎ ❖ devin")
+  eq(lines[7], " ▎ π pi")
   e.model, e.agent = m0, a0
   inbox.changed(e)
   e.status, e.activity, e.summary = "running", "Edit a.txt", nil
@@ -2247,8 +2277,8 @@ end)
 test("a swarm's models are your agents': m offers them, a task with one runs on its agent", function()
   local C = sepal.config()
   eq(sepal.plan_models(), {}) -- no agents: the tasks run on the default model
-  C.agents = { { cmd = "claude" }, { cmd = "claude", model = "opus" }, { cmd = "devin", model = "fusion-x" }, { cmd = "claude", model = "opus" } }
-  eq(sepal.plan_models(), { "opus", "fusion-x" })
+  C.agents = { { cmd = "claude" }, { cmd = "claude", model = "opus" }, { cmd = "pi", model = "devin/fusion" }, { cmd = "claude", model = "opus" } }
+  eq(sepal.plan_models(), { "opus", "devin/fusion" })
   C.agents = nil
 end)
 
@@ -2343,8 +2373,9 @@ test(":Sepal task shows who works on it: each kind's or agent's provider logo an
   eq(vim.tbl_contains(marked_texts(shots[1], 0, "SepalDim"), "claude"), true)
   picker_closed(shots[1])
   sepal.setup({ agents = { { cmd = "claude", name = "claude" },
-    { cmd = "devin", model = "fusion-claude-opus-5-5-medium-sidekick-swe-2-high", name = "fusion review" },
-    { cmd = "devin", model = "gpt-5", key = "t" }, { cmd = "devin" }, { cmd = "devin", model = "opus", name = "opus" } } })
+    { cmd = "pi", model = "devin/fusion", name = "fusion review" }, { cmd = "pi", model = "devin/fusion:high" },
+    { cmd = "pi", model = "devin/gpt-5", key = "t" }, { cmd = "pi" },
+    { cmd = "pi", model = "devin/claude-opus-5-5", name = "opus" } } })
   local columns = vim.o.columns
   vim.o.columns = 40 -- long rows are cut, never wrapped
   shots = picker_shots({ "f", "t" })
@@ -2355,16 +2386,17 @@ test(":Sepal task shows who works on it: each kind's or agent's provider logo an
   sepal.setup({ models = {}, agents = nil })
   eq(#shots, 2)
   eq(shots[1].lines, { "  s  swarm", "  f  feat", "  b  btw", "  g  guide" })
-  eq(shots[2].lines, { "  1  ✻ claude", "  2  ❖ fusion review  opus 5.5 medium + swe 2 high",
-    "  t  ֎ devin" .. (" "):rep(10) .. "gpt 5", "  4  ❖ devin", "  5  ✻ opus" })
+  eq(shots[2].lines, { "  1  ✻ claude", "  2  ❖ fusion review  fusion",
+    "  3  ❖ pi" .. (" "):rep(13) .. "fusion high", "  t  ֎ pi" .. (" "):rep(13) .. "gpt 5",
+    "  5  π pi", "  6  ✻ opus" .. (" "):rep(11) .. "opus 5.5" })
   eq(shots[2].title, "sepal · feat")
-  eq({ shots[2].width, shots[2].height, shots[2].wrap }, { 40, 7, false })
+  eq({ shots[2].width, shots[2].height, shots[2].wrap }, { 40, 8, false })
   local function detail_col(line, detail)
     return vim.fn.strdisplaywidth(line:sub(1, assert(line:find(detail, 1, true)) - 1))
   end
-  eq(detail_col(shots[2].lines[2], "opus 5.5 medium"), detail_col(shots[2].lines[3], "gpt 5"))
-  eq(shots[2].lines[5]:find("opus  opus", 1, true), nil) -- a custom name equal to the model isn't repeated
-  eq(vim.tbl_contains(marked_texts(shots[2], 1, "SepalDim"), "opus 5.5 medium + swe 2 high"), true)
+  eq(detail_col(shots[2].lines[3], "fusion high"), detail_col(shots[2].lines[4], "gpt 5"))
+  eq(shots[2].lines[6]:find("opus  opus", 1, true), nil) -- a custom name equal to the model isn't repeated
+  eq(vim.tbl_contains(marked_texts(shots[2], 1, "SepalDim"), "fusion"), true)
   picker_closed(shots[2])
   eq({ btw, gpt }, { { "✻", "SepalClaude", " sonnet" }, { "֎", "SepalDim", " gpt 5" } })
 end)
@@ -2376,28 +2408,26 @@ test("the picker closes its split and buffer when getcharstr is interrupted", fu
   picker_closed(shots[1])
 end)
 
-test(":Sepal task asks which agent with agents set: devin runs with sepal's hooks in its config; ctrl-c is caught", function()
+test(":Sepal task asks which agent with agents set: Pi runs its extension; ctrl-c is caught as aborted", function()
   clean(); reset()
-  sepal.setup({ agents = { { cmd = { claude }, name = "claude" }, { cmd = { dv }, model = "fusion-x", args = { "--sandbox" } } } })
-  vim.env.SEPAL_EDIT = [[echo dv > a.txt]]
+  sepal.setup({ agents = { { cmd = { claude }, name = "claude" }, { cmd = { pi }, model = "devin/fusion", args = { "--sandbox" } } } })
+  vim.env.SEPAL_EDIT, vim.env.SEPAL_ASK = [[echo pi > a.txt]], "1"
   local got = msgs(notified(function()
-    key("f")
-    local g = vim.fn.getcharstr
-    vim.fn.getcharstr = function() vim.fn.getcharstr = g; key("2"); return "f" end
+    key("f", "2")
     sepal.pick()
-    vim.api.nvim_buf_set_lines(task_buf(), 0, -1, false, { "Goal: by devin", "", "Done when: true" })
+    vim.api.nvim_buf_set_lines(task_buf(), 0, -1, false, { "Goal: by pi", "", "Done when: true" })
     vim.api.nvim_feedkeys(vim.keycode("<c-c><c-c>"), "tx", false)
     idle()
   end))
   local e = newest()
+  local session = vim.fs.joinpath(T, "pi", "sessions", "--wt--", "2026_pi1.jsonl")
   eq({ e.status, e.session, e.model, e.agent, file("a.txt") },
-    { "landed", "dv1", "fusion-x", { cmd = { dv }, model = "fusion-x", args = { "--sandbox" } }, "dv\n" })
-  eq(args(), { "--sandbox --permission-mode dangerous --respect-workspace-trust false --model fusion-x" })
-  local c = vim.json.decode(read(T .. "/devin.json"))
-  eq({ c.permissions.allow, c.hooks.Stop ~= nil, c.hooks.PermissionRequest ~= nil }, { { "Exec(true)" }, true, true })
-  assert(vim.tbl_contains(got, "▲ by devin: asks to run exec rm -rf x · :Sepal open"), vim.inspect(got))
-  assert(vim.tbl_contains(got, "landed: by devin · 1 file +1 −3 · true ✔\n· used devin"), vim.inspect(got))
-  -- its chat: devin's "resume where?" prompt (the worktree's gone) is answered: here, this once
+    { "landed", session, "devin/fusion", { cmd = { pi }, model = "devin/fusion", args = { "--sandbox" } }, "pi\n" })
+  eq(args(), { "--sandbox --model devin/fusion" })
+  eq(vim.trim(read(T .. "/pi_ext") or ""), agent._t.pi_ext)
+  assert(vim.tbl_contains(got, "▲ by pi: Pi needs your input · :Sepal open"), vim.inspect(got))
+  assert(vim.tbl_contains(got, "landed: by pi · 1 file +1 −3 · true ✔\n· used pi"), vim.inspect(got))
+  -- its chat: Pi's missing-cwd prompt (the worktree's gone) is answered: continue, this once
   vim.cmd("Sepal open")
   vim.wait(4000, function() return vim.bo.buftype == "terminal" end)
   eq(vim.bo.buftype, "terminal", "the chat didn't show")
@@ -2406,12 +2436,12 @@ test(":Sepal task asks which agent with agents set: devin runs with sepal's hook
     return table.concat(vim.api.nvim_buf_get_lines(chat, 0, -1, false)):find("the chat so far", 1, true) ~= nil
   end)
   assert(table.concat(vim.api.nvim_buf_get_lines(chat, 0, -1, false)):find("the chat so far", 1, true), "no chat text")
-  eq(vim.trim(read(T .. "/resume_answer") or ""), "2")
+  eq(vim.trim(read(T .. "/resume_answer") or ""), "continued")
   vim.cmd.stopinsert()
   vim.cmd("bwipeout!")
   clean(); reset()
   vim.env.SEPAL_INTERRUPT = "1"
-  notified(function() agent.start("Goal: cut short", work, "auto", nil, nil, { cmd = { dv } }); idle() end)
+  notified(function() agent.start("Goal: cut short", work, "auto", nil, nil, { cmd = { pi } }); idle() end)
   eq(newest().status, "stopped")
   sepal.setup({ agents = false })
 end)
@@ -2498,100 +2528,282 @@ test("with several running tasks the header names the fullest and says it's the 
   eq(line, " ████████░░ 80% · fullest of 2: big")
 end)
 
-test("a Devin card's bar is its transcript's totals, like its /usage; it exposes no limit, so none is shown", function()
+test("a Pi card's context bar is its extension's getContextUsage: live, over the limit, kept; no limit says so", function()
   clean(); reset()
-  local data = vim.env.XDG_DATA_HOME
-  vim.env.XDG_DATA_HOME = vim.fs.joinpath(T, "data")
-  vim.env.SEPAL_REPLAY, vim.env.SEPAL_PAUSE, vim.env.SEPAL_EDIT = FIXTURES .. "/devin/events.jsonl", "1", [[echo dv > a.txt]]
+  local function write_lines(path, lines)
+    local w = assert(io.open(path, "w"))
+    w:write(table.concat(lines, "\n") .. "\n")
+    w:close()
+  end
+  local sid = vim.fs.joinpath(T, "pi", "sessions", "--wt--", "2026_ctx.jsonl")
+  local function usage(tokens, limit)
+    return vim.json.encode({ context_window = { current_usage = { input_tokens = tokens }, context_window_size = limit } })
+  end
+  local function stop(id) return vim.json.encode({ hook_event_name = "Stop", session_id = id, last_assistant_message = "Did it.\n\nAssumptions:\n- used pi" }) end
+  local feed = vim.fs.joinpath(T, "pi-feed.jsonl")
+  write_lines(feed, {
+    vim.json.encode({ hook_event_name = "SessionStart", session_id = sid, model = "devin/fusion" }),
+    usage(42000, 1000000), usage(1100000, 1000000), usage(150000, 200000), stop(sid),
+  })
+  vim.env.SEPAL_REPLAY, vim.env.SEPAL_PAUSE, vim.env.SEPAL_EDIT = feed, "1 2 3", [[echo pi > a.txt]]
   vim.cmd("Sepal panel")
-  local ok, err = pcall(notified, function()
-    agent.start("Goal: devin's tokens", work, "auto", nil, nil, { cmd = { dv } })
+  notified(function()
+    agent.start("Goal: pi's tokens", work, "auto", nil, nil, { cmd = { pi }, model = "devin/fusion:high" })
     local e = newest()
-    assert(vim.wait(5000, function() return e.session == "quiver-snapper" end, 10), "no SessionStart")
+    assert(vim.wait(5000, function() return e.session == sid end, 10), "no SessionStart")
+    eq(e.model, "devin/fusion:high") -- SessionStart's "devin/fusion" keeps the :high suffix
     vim.wait(300)
-    eq({ e.usage, has_bar() }, { nil, nil }) -- no transcript yet
-    local dir = vim.fs.joinpath(T, "data", "devin", "cli", "transcripts")
-    vim.fn.mkdir(dir, "p")
-    vim.uv.fs_copyfile(FIXTURES .. "/devin/transcript.json", vim.fs.joinpath(dir, "quiver-snapper.json"))
-    assert(vim.wait(5000, function() return e.usage ~= nil end, 10), "the transcript was never read")
-    eq(e.usage, { used = 37846, out = 252 })
-    local k, out = read(FIXTURES .. "/devin/usage.txt"):match("Tokens%s+(%d+)k in · (%d+) out") -- what its /usage printed
-    eq({ math.floor(e.usage.used / 1000 + 0.5), e.usage.out }, { tonumber(k), tonumber(out) })
-    eq(has_bar(), " ▎ 37.8k in · 252 out · no limit: Devin exposes none")
-    assert(not panel_lines()[3]:find("% context", 1, true), "no limit: not in the header")
+    eq({ e.usage, has_bar() }, { nil, nil }) -- Pi hasn't reported a context window yet
     go()
+    assert(vim.wait(5000, function() return e.usage and e.usage.used == 42000 end, 10), vim.inspect(e.usage))
+    eq(e.usage, { used = 42000, limit = 1000000 })
+    eq(has_bar(), " ▎ ░░░░░░░░░░ 42k/1M · 4%")
+    eq(panel_lines()[3], " ░░░░░░░░░░ 4% context · pi's tokens")
+    go()
+    assert(vim.wait(5000, function() return e.usage.used == 1100000 end, 10), vim.inspect(e.usage))
+    eq(has_bar(), " ▎ ██████████ 1.1M/1M · 110% · over the limit")
+    assert(vim.tbl_contains(hl_on(has_bar()), "SepalError"), vim.inspect(hl_on(has_bar())))
+    eq(panel_lines()[3], " ██████████ 110% context · pi's tokens")
+    go()
+    assert(vim.wait(5000, function() return e.usage.limit == 200000 end, 10), vim.inspect(e.usage))
+    eq(has_bar(), " ▎ ████████░░ 150k/200k · 75%")
+    assert(vim.tbl_contains(hl_on(has_bar()), "SepalWarn"), vim.inspect(hl_on(has_bar())))
     idle()
   end)
-  vim.env.XDG_DATA_HOME = data
-  vim.cmd("Sepal panel")
-  assert(ok, err)
-  eq({ newest().status, file("a.txt") }, { "landed", "dv\n" })
-end)
-
-test("Devin writes its transcript as it exits: the totals read after the turn stay on the card, and are saved", function()
-  clean(); reset()
-  local data = vim.env.XDG_DATA_HOME
-  vim.env.XDG_DATA_HOME = vim.fs.joinpath(T, "data")
-  vim.env.SEPAL_REPLAY, vim.env.SEPAL_PAUSE, vim.env.SEPAL_EDIT = FIXTURES .. "/devin/events.jsonl", "1", [[echo dv > a.txt]]
-  vim.cmd("Sepal panel")
-  local dir = vim.fs.joinpath(T, "data", "devin", "cli", "transcripts")
-  os.remove(vim.fs.joinpath(dir, "quiver-snapper.json")) -- the test before left one
-  local ok, err = pcall(notified, function()
-    agent.start("Goal: devin's late tokens", work, "auto", nil, nil, { cmd = { dv } })
-    local e = newest()
-    assert(vim.wait(5000, function() return e.session == "quiver-snapper" end, 10), "no SessionStart")
-    go()
-    idle()
-    eq({ e.status, e.usage }, { "landed", nil })
-    vim.fn.mkdir(dir, "p")
-    vim.uv.fs_copyfile(FIXTURES .. "/devin/transcript.json", vim.fs.joinpath(dir, "quiver-snapper.json"))
-    assert(vim.wait(5000, function() return e.usage ~= nil end, 10), "the transcript was never read after the turn")
-    eq(has_bar(), " ▎ 37.8k in · 252 out · no limit: Devin exposes none")
-    inbox._t.reset() -- a restart reads it back
-    eq(newest().usage, { used = 37846, out = 252 })
-  end)
-  vim.env.XDG_DATA_HOME = data
-  vim.cmd("Sepal panel")
-  assert(ok, err)
-end)
-
-test("reading Devin's usage from a multi-MB transcript costs one 4 KiB tail read, and none when it's unchanged", function()
-  local fixture = read(FIXTURES .. "/devin/transcript.json")
-  local tail = fixture:sub(fixture:find('"final_metrics"', 1, true) - 4)
-  local p = vim.fs.joinpath(T, "big.json")
-  local w = assert(io.open(p, "w"))
-  w:write('{\n  "steps": [\n')
-  local step = '    { "source": "agent", "message": "' .. ("x"):rep(1000) .. '" },\n'
-  for _ = 1, 5000 do w:write(step) end
-  w:write('    {}\n  ],\n' .. tail)
-  w:close()
-  local size = vim.uv.fs_stat(p).size
-  assert(size > 5e6, size)
-  local st = {}
-  local t0 = vim.uv.hrtime()
-  local u, bytes = agent._t.devin_usage(p, st)
-  local ms = (vim.uv.hrtime() - t0) / 1e6
-  eq(u, { used = 37846, out = 252 })
-  assert(bytes <= 4096, bytes)
-  assert(ms < 20, ms .. " ms")
-  print(("  devin usage: %.1f MB transcript, read %d bytes in %.2f ms"):format(size / 1e6, bytes, ms))
-  eq({ agent._t.devin_usage(p, st) }, { nil, 0 }) -- unchanged: not even opened
-  w = assert(io.open(p, "w"))
-  w:write('{ "pad": "' .. ("y"):rep(6e6) .. '",\n' .. tail:gsub("37846", "40000"))
-  w:close()
-  u, bytes = agent._t.devin_usage(p, st)
-  eq(u, { used = 40000, out = 252 })
-  assert(bytes <= 4096, bytes)
-end)
-
-test("a cmd that isn't claude or devin fails clearly: in setup, when it runs, in checkhealth", function()
-  clean(); reset()
-  local got = notified(function() sepal.setup({ cmd = { "sh" } }) end)
-  eq(got, { { 'cmd { "sh" } isn\'t a supported agent: sepal runs claude or devin', vim.log.levels.ERROR } })
-  got = msgs(notified(function() agent.start("Goal: by sh", work, "auto"); idle() end))
   local e = newest()
-  eq(e.status, "error")
-  assert(e.error:find("unsupported agent sh", 1, true), e.error)
+  eq({ e.status, e.usage, has_bar() }, { "landed", { used = 150000, limit = 200000 }, " ▎ ████████░░ 150k/200k · 75%" })
+  inbox._t.reset() -- a restart reads it back
+  eq(newest().usage, { used = 150000, limit = 200000 })
+
+  clean(); reset()
+  local sid2 = vim.fs.joinpath(T, "pi", "sessions", "--wt--", "2026_nolimit.jsonl")
+  write_lines(feed, {
+    vim.json.encode({ hook_event_name = "SessionStart", session_id = sid2, model = "devin/fusion" }),
+    usage(42000, nil), stop(sid2),
+  })
+  vim.env.SEPAL_REPLAY, vim.env.SEPAL_EDIT = feed, [[echo pi > a.txt]]
+  agent.start("Goal: no pi limit", work, "auto", nil, nil, { cmd = { pi } })
+  idle()
+  eq(has_bar(), " ▎ 42k · no limit: Pi reported none")
+  assert(not panel_lines()[3]:find("% context", 1, true), "no limit: not in the header")
+  vim.cmd("Sepal panel")
+end)
+
+test("Pi read-only runs replace its tools and gate chats through the extension", function()
+  clean(); reset()
+  local spec = { cmd = { pi }, args = { "--tools", "dangerous", "--tools=other", "-t", "x" } }
+  local function last_args()
+    local a = args()
+    return a[#a]
+  end
+  local function readonly_env()
+    local lines = vim.split(vim.trim(read(T .. "/pi_ro") or ""), "\n")
+    return lines[#lines]
+  end
+  for _, kind in ipairs({ "btw", "guide", "orchestrate" }) do
+    reset()
+    agent.start("Goal: read-only " .. kind, work, "auto", nil, kind, spec)
+    idle()
+    eq(last_args(), "--tools +grep,+find,+ls,-edit,-write" .. (kind == "btw" and " --model sonnet" or ""))
+    eq(readonly_env(), "1")
+    clean()
+  end
+
+  reset()
+  local e = agent.start("Goal: read-only verify", work, "auto", nil, "orchestrate", spec)
+  idle()
+  e.status, e.swarm, e.plan = "swarmed", {}, {}
+  inbox.changed(e)
+  agent.verify(e)
+  idle()
+  assert(last_args():find("^%-%-tools %+grep,%+find,%+ls,%-edit,%-write %-%-session "), last_args())
+  eq(readonly_env(), "1")
+  clean()
+
+  reset()
+  e = agent.start("Goal: read-only chat", work, "auto", nil, "btw", spec)
+  idle()
+  for _, f in ipairs({ "args", "pi_ro", "pi_ext", "resume_answer" }) do os.remove(T .. "/" .. f) end
+  local outer = vim.fs.joinpath(T, "outer.events")
+  os.remove(outer)
+  vim.env.SEPAL_EVENTS = outer -- an inherited events path must not leak into the chat
+  vim.cmd("Sepal open")
+  vim.env.SEPAL_EVENTS = nil
+  vim.wait(4000, function() return vim.bo.buftype == "terminal" end)
+  local chat = vim.api.nvim_get_current_buf()
+  vim.wait(4000, function()
+    return table.concat(vim.api.nvim_buf_get_lines(chat, 0, -1, false)):find("the chat so far", 1, true) ~= nil
+  end)
+  eq(vim.uv.fs_stat(outer), nil)
+  eq(last_args(), "--tools +grep,+find,+ls,-edit,-write --model sonnet --session " .. e.session)
+  eq(vim.trim(read(T .. "/pi_ext") or ""), agent._t.pi_ext)
+  eq(readonly_env(), "1")
+  vim.cmd.stopinsert()
+  vim.cmd("bwipeout!")
+end)
+
+test("a task waiting on Pi's trust prompt says so; answering it in :Sepal open lets it go on", function()
+  clean(); reset()
+  vim.env.SEPAL_TRUST, vim.env.SEPAL_EDIT = "1", [[echo pi > a.txt]]
+  local got = notified(function()
+    agent.start("Goal: pi trust", work, "auto", nil, nil, { cmd = { pi } })
+    vim.wait(2000, function() return newest().activity == "needs you" end)
+    vim.cmd("Sepal open")
+    vim.api.nvim_chan_send(vim.bo.channel, "\r")
+    vim.cmd.stopinsert()
+    idle()
+    vim.cmd("Sepal open") -- watched to its end, so its chat is up in the float: leave it
+  end)
+  eq(got[1], { "▲ pi trust: Pi asks to trust the worktree · :Sepal open", vim.log.levels.WARN })
+  eq(newest().status, "landed")
+end)
+
+test("dropping a Pi task deletes its session file inside sessions, never outside", function()
+  clean(); reset()
+  vim.env.SEPAL_EDIT = [[echo pi > a.txt]]
+  agent.start("Goal: pi session cleanup", work, "auto", nil, nil, { cmd = { pi } })
+  idle()
+  local e = newest()
+  local session, dir = e.session, vim.fs.dirname(e.session)
+  assert(session:find(vim.fs.joinpath(T, "pi", "sessions"), 1, true) == 1, session)
+  assert(vim.uv.fs_stat(session), session)
+  agent.drop(e)
+  eq({ vim.uv.fs_stat(session) ~= nil, vim.uv.fs_stat(dir) ~= nil }, { false, false })
+
+  local sub = vim.fs.joinpath(T, "pi", "sessions", "--other--")
+  vim.fn.mkdir(sub, "p")
+  local scanned = vim.fs.joinpath(sub, "2026_cleanme.jsonl")
+  put(scanned, "{}\n")
+  local victim = { id = "victim", root = work, title = "victim", task = "", status = "landed", time = os.time(),
+    session = "cleanme", agent = { cmd = { pi } } }
+  inbox.add(victim)
+  agent.drop(victim)
+  eq({ vim.uv.fs_stat(scanned) ~= nil, vim.uv.fs_stat(sub) ~= nil }, { false, false })
+
+  local outside = vim.fs.joinpath(T, "pi", "outside.jsonl")
+  put(outside, "{}\n")
+  victim = { id = "outside", root = work, title = "outside", task = "", status = "landed", time = os.time(),
+    session = outside, agent = { cmd = { pi } } }
+  inbox.add(victim)
+  agent.drop(victim)
+  assert(vim.uv.fs_stat(outside), "a session outside sessions/ was deleted")
+  os.remove(outside)
+end)
+
+test("lua/sepal/pi.js emits sepal's events and enforces read-only mode", function()
+  if vim.fn.executable("node") == 0 then return end
+  local script = vim.fs.joinpath(T, "pi-test.js")
+  local w = assert(io.open(script, "w"))
+  w:write([=[
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+const [ext, events] = process.argv.slice(2);
+const factory = require(ext);
+function load(readOnly) {
+  process.env.SEPAL_EVENTS = events;
+  process.env.SEPAL_READONLY = readOnly ? "1" : "";
+  const handlers = {};
+  const pi = {
+    on(name, fn) { handlers[name] = fn; },
+    getAllTools() {
+      return [
+        { name: "read", annotations: { readOnlyHint: true } },
+        { name: "danger", annotations: { readOnlyHint: false, destructiveHint: true } },
+      ];
+    },
+  };
+  factory(pi);
+  return handlers;
+}
+function lines() {
+  const text = fs.readFileSync(events, "utf8").trim();
+  return text ? text.split("\n").map(JSON.parse) : [];
+}
+function ctx(branch, usage) {
+  return {
+    sessionManager: { getSessionFile: () => "sid", getBranch: () => branch },
+    model: { provider: "devin", id: "fusion" },
+    getContextUsage: () => usage,
+  };
+}
+fs.writeFileSync(events, "");
+const h = load(false);
+const branch = [
+  { type: "message", message: { role: "assistant", content: [{ type: "text", text: "old turn" }] } },
+  { type: "message", message: { role: "user", content: "go" } },
+  { type: "message", message: { role: "assistant", content: [{ type: "text", text: "Did" }, { type: "text", text: "more" }] } },
+];
+const c = ctx(branch, { tokens: 100, contextWindow: 1000 });
+h.session_start({}, c);
+let out = lines();
+assert.equal(out[0].hook_event_name, "SessionStart");
+assert.equal(out[0].session_id, "sid");
+assert.equal(out[0].model, "devin/fusion");
+assert.deepEqual(out[1], { context_window: { current_usage: { input_tokens: 100 }, context_window_size: 1000 } });
+h.model_select({ model: { provider: "openai", id: "gpt-5" } });
+assert.equal(lines().at(-1).hook_event_name, "SessionStart");
+assert.equal(lines().at(-1).model, "openai/gpt-5");
+h.tool_execution_start({ toolName: "read", args: { path: "a.txt" } });
+assert.equal(lines().at(-1).hook_event_name, "PreToolUse");
+assert.equal(lines().at(-1).tool_name, "read");
+h.tool_execution_start({ toolName: "ask_user_question", args: { question: "which one?" } });
+assert.equal(lines().at(-1).hook_event_name, "Notification");
+assert.equal(lines().at(-1).message, "asks: which one?");
+let before = lines().length;
+h.ui_prompt_start({ title: "pick one" });
+assert.equal(lines().length, before, "ui prompt duplicated ask_user_question");
+h.tool_execution_end({ toolName: "ask_user_question" });
+h.ui_prompt_start({ title: "pick one" });
+assert.equal(lines().at(-1).message, "pick one");
+before = lines().length;
+h.turn_end({}, ctx(branch, { tokens: 0, contextWindow: 1000 }));
+h.turn_end({}, ctx(branch, null));
+assert.equal(lines().length, before, "zero or missing token counts are not usage");
+h.turn_end({}, ctx(branch, { tokens: 200, contextWindow: 1000 }));
+assert.equal(lines().at(-1).context_window.current_usage.input_tokens, 200);
+h.agent_settled({ aborted: false }, ctx(branch, { tokens: 0 }));
+let stop = lines().at(-1);
+assert.equal(stop.hook_event_name, "Stop");
+assert.equal(stop.aborted, false);
+assert.equal(stop.last_assistant_message, "Did\nmore");
+const errored = branch.slice(0, 2);
+h.agent_settled({ aborted: true }, ctx(errored, { tokens: 0 }));
+stop = lines().at(-1);
+assert.equal(stop.aborted, true);
+assert.equal(Object.hasOwn(stop, "last_assistant_message"), false, "an errored turn leaked an earlier reply");
+const ro = load(true);
+assert.deepEqual(ro.tool_call({ toolName: "edit", input: {} }), { block: true, reason: "read-only mode: file edits are not allowed" });
+assert.deepEqual(ro.tool_call({ toolName: "write", input: {} }), { block: true, reason: "read-only mode: file edits are not allowed" });
+for (const command of ["rm -rf x", "git status && rm x", "git diff --output=x", "git log -n 5 > x"]) {
+  assert.equal(ro.tool_call({ toolName: "bash", input: { command } }).block, true, command);
+}
+for (const command of ["git status", "git diff a b", "git log -n 5", "git show HEAD"]) {
+  assert.equal(ro.tool_call({ toolName: "bash", input: { command } }), undefined, command);
+}
+assert.equal(ro.tool_call({ toolName: "read", input: {} }), undefined);
+assert.equal(ro.tool_call({ toolName: "grep", input: {} }), undefined);
+assert.equal(ro.tool_call({ toolName: "danger", input: {} }).block, true);
+]=])
+  w:close()
+  local events = vim.fs.joinpath(T, "pi-node-events.jsonl")
+  local out = vim.system({ "node", script, agent._t.pi_ext, events }, { text = true }):wait()
+  assert(out.code == 0, (out.stderr or "") .. (out.stdout or ""))
+end)
+
+test("a cmd that isn't claude or pi fails clearly: in setup, when it runs, in checkhealth", function()
+  clean(); reset()
+  for _, bad in ipairs({ "sh", "devin", "pip" }) do
+    local got = notified(function() sepal.setup({ cmd = { bad } }) end)
+    eq(got, { { ("cmd { \"" .. bad .. "\" } isn't a supported agent: sepal runs claude or pi"), vim.log.levels.ERROR } })
+    got = msgs(notified(function() agent.start("Goal: by " .. bad, work, "auto"); idle() end))
+    local e = newest()
+    eq(e.status, "error")
+    assert(e.error:find("unsupported agent " .. bad, 1, true), e.error)
+    assert(e.error:find("sepal runs claude or pi", 1, true), e.error)
+    agent.drop(e)
+  end
+  eq({ agent.kind({ agent = { cmd = "pi" } }), agent.kind({ agent = { cmd = "/usr/bin/pi" } }), agent.kind({ agent = { cmd = "pi-1.4" } }) },
+    { "pi", "pi", "pi" })
   require("sepal.health").check()
   sepal.setup({ cmd = { claude } })
 end)

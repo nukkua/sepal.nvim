@@ -8,7 +8,7 @@ local M = {}
 
 
 local C = {
-  cmd = { "claude" },  -- the agent (claude or devin). A task runs it in a hidden terminal in its worktree
+  cmd = { "claude" },  -- the agent (claude or pi). A task runs it in a hidden terminal in its worktree
   args = { "--permission-mode", "acceptEdits" }, -- added to each Claude Code run: --model, --allowedTools…
   auto_mode = false,   -- true: every run and chat in Claude Code's auto mode (--permission-mode auto, instead of args')
   check = nil,         -- the check for tasks without a `Done when:` line, e.g. "make test"; nil: no check
@@ -19,13 +19,13 @@ local C = {
   task_sharpen = nil,  -- argv: rough task on stdin -> finished task on stdout; <c-c><c-s> in a task runs it
   max_running = 3,     -- tasks running at once, the rest wait in a queue; nil: no limit
   models = {},         -- task kind -> its --model: implement (nil: the agent's default, or args'), btw, guide, orchestrate (the swarm planner), verify (v on a swarm; nil: the planner's)
-  agents = nil,        -- the agents :Sepal task asks you to pick from, { cmd = "devin", model = "fusion-…", args = {…}, name = "devin", key = "d" }; nil: cmd
+  agents = nil,        -- the agents :Sepal task asks you to pick from, { cmd = "pi", model = "devin/fusion", args = {…}, name = "fusion", key = "p" }; nil: cmd
   panel_width = 46,    -- :Sepal panel's width: columns (46), a share of the editor's ("30%" or 0.3)
   sakura = true,       -- blossom pinks for sepal's accents; false: only your colorscheme's colors
   diff_ribbons = true, -- add a ribbon gutter to task review when diff-ribbons.nvim is installed
   highlights = {},     -- Sepal* group -> nvim_set_hl spec, over everything else: { SepalOk = { fg = "#a3be8c" } }
   icons = {},          -- inbox status -> icon: { landed = "✔", running = "~" }
-  skills = {},         -- name -> a SKILL.md path or its text, over ~/.claude/skills and ~/.config/devin/skills; /name in a task sends the skill along: { how = "~/.claude/skills/how/SKILL.md" }
+  skills = {},         -- name -> a SKILL.md path or its text, over ~/.claude/skills and ~/.pi/agent/skills; /name in a task sends the skill along: { how = "~/.claude/skills/how/SKILL.md" }
 }
 local MODELS = { btw = "sonnet" } -- a question needs no top-tier model
 C.models = vim.tbl_extend("force", {}, MODELS)
@@ -34,7 +34,7 @@ local highlight -- below
 local function cmd_kind(c)
   local c1 = type(c) == "string" and c or type(c) == "table" and c[1] or ""
   local b = vim.fs.basename(c1)
-  return b:match("^claude") and "claude" or b:match("^devin") and "devin" or nil
+  return b:match("^claude") and "claude" or (b == "pi" or b:match("^pi[%-%._]")) and "pi" or nil
 end
 M._cmd_kind = cmd_kind
 function M.setup(opts)
@@ -43,7 +43,7 @@ function M.setup(opts)
   C.models = vim.tbl_extend("force", MODELS, (opts or {}).models or {}) -- models = { implement = "opus" } keeps btw's
   local function check(c, where) -- anything else can't run: sepal knows both agents' hooks
     if c and not cmd_kind(c) then
-      M.notify(("%s %s isn't a supported agent: sepal runs claude or devin")
+      M.notify(("%s %s isn't a supported agent: sepal runs claude or pi")
         :format(where, vim.inspect(c)), vim.log.levels.ERROR)
     end
   end
@@ -345,12 +345,12 @@ function M.find_check(cwd)
   if s and s:match("%[tool%.pytest") then return "pytest", "pyproject.toml" end
 end
 
--- name -> SKILL.md path or text: Claude Code's and Devin's user skills, then the skills option over them
+-- name -> SKILL.md path or text: Pi's and Claude Code's user skills, then the skills option over them
 local function all_skills()
   local out = {}
   local claude = vim.env.CLAUDE_CONFIG_DIR or vim.fn.expand("~/.claude")
-  local devin = vim.fs.joinpath(vim.env.XDG_CONFIG_HOME or vim.fn.expand("~/.config"), "devin")
-  for _, dir in ipairs({ devin, claude }) do
+  local pi = vim.env.PI_CODING_AGENT_DIR or vim.fn.expand("~/.pi/agent")
+  for _, dir in ipairs({ pi, claude }) do
     for _, p in ipairs(vim.fn.glob(vim.fs.joinpath(dir, "skills", "*", "SKILL.md"), true, true)) do
       out[vim.fs.basename(vim.fs.dirname(p))] = p
     end

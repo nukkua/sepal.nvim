@@ -1,6 +1,6 @@
 # sepal.nvim
 
-Delegate, verify, land. You write a task next to your code and Claude Code or Devin CLI works on it
+Delegate, verify, land. You write a task next to your code and Claude Code or Pi works on it
 in a git worktree, so your files never change while it works. sepal runs the task's check itself, and
 if it passes, the result lands in your work tree as unstaged changes. You review them with the git
 tools you already use. Keep working while the agent runs, or open its terminal to watch it.
@@ -8,7 +8,7 @@ tools you already use. Keep working while the agent runs, or open its terminal t
 ## Requirements
 
 - Neovim 0.12+
-- [Claude Code](https://claude.com/claude-code), or [Devin CLI](https://cli.devin.ai) (see Devin)
+- [Claude Code](https://claude.com/claude-code), or the Pi coding agent (`pi`, see Pi)
 - Git with `git cat-file --batch -Z` support (tasks run in worktrees, so your project has to be a Git repo)
 - optional: [fff.nvim](https://github.com/dmtrKovalenko/fff.nvim) to pick files for a task
 - optional: [fidget.nvim](https://github.com/j-hui/fidget.nvim) for progress and info notifications
@@ -40,7 +40,7 @@ vim.keymap.set("n", "<leader>ai", "<cmd>Sepal inbox<cr>", { desc = "Agent: inbox
 kind of task it is: `s` swarm (a bigger job, planned as tasks for an agent swarm, see Swarm), `f`
 feat (a change, below), `b` btw (a question, see Btw) or `g` guide (a guide you code from, see Guide). Each kind shows the logo and model
 of the agent that will run it; with several `agents` you pick the agent next, each shown with its
-logo and model (see Devin). Any other key cancels. A buffer opens above your code:
+logo and model (see Pi). Any other key cancels. A buffer opens above your code:
 
 ```
 Goal: Finish queued tasks in ThreadPool::shutdown() before stopping, refuse new ones.
@@ -150,7 +150,7 @@ That's all of it: write, send, keep working, read the `·` lines.
 `b` instead of `f` asks the agent something about the project ("where are retries configured?").
 The buffer is just a line for the question and `Files:`. Write it and send it with `<c-c><c-c>` (a
 btw is sent as you wrote it: no `<c-c><c-w>`, no `<c-c><c-s>`). It runs on a cheaper model (sonnet by default, see
-`models`) in your repo itself, read-only (Claude Code's plan mode or Devin's auto mode), so it
+`models`) in your repo itself, read-only (Claude Code's plan mode or Pi's read-only tools), so it
 starts at once: no worktree,
 and it doesn't wait for a `max_running` slot. You get the start of the answer as a notification, and
 `<CR>` in the inbox shows all of it. Nothing it does lands. `r` asks a follow-up and `o` opens its chat. Copying its line (`yyp`, `:w`) turns the answer into
@@ -213,7 +213,7 @@ tasks. `SEPAL_DEMO_REAL=1 nvim -u tests/demo.lua` uses the real Claude Code inst
 
 ```lua
 require("sepal").setup({
-  cmd = { "claude" },                            -- the agent: claude or devin
+  cmd = { "claude" },                            -- the agent: claude or pi
   args = { "--permission-mode", "acceptEdits" }, -- added to each Claude Code run (see Permissions)
   auto_mode = false,   -- true: Claude auto mode for feats and their chats; other kinds stay read-only
   check = nil,         -- the check for tasks without a `Done when:` line, e.g. "make test"
@@ -224,38 +224,41 @@ require("sepal").setup({
   task_sharpen = nil,  -- argv: rough task on stdin -> finished task on stdout (see Tasks)
   max_running = 3,     -- concurrent feats (at least 1); the rest wait as "queued"
   models = { btw = "sonnet" }, -- each task kind's --model; implement = nil: Claude Code's default (or args'); guide: g's; orchestrate: the swarm planner's; verify: v's (nil: the planner's)
-  agents = nil,        -- agents :Sepal task asks you to pick from (see Devin)
+  agents = nil,        -- agents :Sepal task asks you to pick from (see Pi)
   panel_width = 46,    -- :Sepal panel's width: columns, or a share of the editor's: "30%" (or 0.3)
   sakura = true,       -- blossom colors for sepal's accents; false: use theme links for those groups
   diff_ribbons = true, -- use the optional diff-ribbons.nvim gutter in task review
   highlights = {},     -- Sepal* group -> nvim_set_hl spec, over everything: { SepalOk = { fg = "#a3be8c" } }
   icons = {},          -- inbox status -> icon: { landed = "✔", running = "~" }
-  skills = {},         -- name -> SKILL.md path or text, over ~/.claude/skills and ~/.config/devin/skills; /name in a task sends it along: { how = "~/.claude/skills/how/SKILL.md" }
+  skills = {},         -- name -> SKILL.md path or text, over ~/.claude/skills and ~/.pi/agent/skills; /name in a task sends it along: { how = "~/.claude/skills/how/SKILL.md" }
 })
 ```
 
-### Devin
+### Pi
 
 With `agents`, `:Sepal task` asks which agent after the kind: by its `key`, or `1`, `2`… (its place
 in the list) without one. With only one agent, it is used without asking; unset, `cmd` is used.
 Each entry accepts `cmd` (a command string or argv), `model`, `args`, `name` (picker label), and `key`.
-sepal runs two agents, known by the executable's name: `claude…` is Claude Code, `devin…` the Devin
-CLI. Any other `cmd` (in `cmd` or `agents`) is an error in `setup()` and `:checkhealth sepal`, and a
-task sent to it fails. A `cmd` whose executable name starts with `devin`
-runs the [Devin CLI](https://cli.devin.ai) instead of Claude Code, the same way: sepal adds its hooks
-and the check's allow rule to a copy of your `~/.config/devin/config.json`, so the panel shows what it
-does, a permission prompt warns you, and ctrl-c in it stops the task (what it did is kept). It runs
-in `dangerous` mode for feats and their chats: tools are approved without prompting. Btw, guide
-and swarm runs and chats use Devin's read-only `auto` mode. These modes override any permission
-mode in `args` or `auto_mode`. An agent's `model` wins over the kind's entry in `models`; its `args`
-replace the global `args`, which only apply to Claude Code.
-The config path follows `$XDG_CONFIG_HOME` when set. It must be valid JSON: an unreadable or
-invalid config (including JSONC comments) is replaced by an empty config in sepal's copy.
+sepal runs two agents, known by the executable's name: `claude…` is Claude Code, and `pi` (or
+`pi-…`, `pi_…`, `pi.…`) is the Pi coding agent. Any other `cmd` (in `cmd` or `agents`) is an error
+in `setup()` and `:checkhealth sepal`, and a task sent to it fails.
+
+Pi runs with sepal's extension (`--extension`, `lua/sepal/pi.js`): the panel shows what it does,
+its questions warn you, its context usage fills the panel's context bar, and an interrupted turn
+stops the task with what it did kept. Devin models work as Pi model ids, including thinking suffixes:
+`devin/fusion`, `devin/fusion:high`, `devin/swe-2`, `devin/claude-opus-5-5`, `devin/gpt-5`, or a
+fusion sidekick name such as `fusion-claude-opus-5-5-medium-sidekick-swe-2-high`.
+
+Btw, guide and swarm runs are read-only in your repo: sepal replaces any `--tools` in the agent's
+`args` with `--tools +grep,+find,+ls,-edit,-write`, and the extension blocks writes, unsafe shell
+commands and destructive tools. The same gate is added when those chats are opened. An agent's
+`model` wins over the kind's entry in `models`; its `args` replace the global `args`, which only
+apply to Claude Code.
 
 ```lua
 agents = {
   { cmd = "claude", model = "claude-opus-5-5", key = "c" },
-  { cmd = "devin", model = "fusion-claude-opus-5-5-medium-sidekick-swe-2-high", key = "d" },
+  { cmd = "pi", model = "devin/fusion", key = "p" },
 },
 ```
 
@@ -278,7 +281,7 @@ missed notification still shows there. sepal fires `User SepalChanged` and redra
 when the counts move.
 Running includes queued and checking tasks; ready includes planned swarms; needing you
 includes check failures and agent errors. `icons` overrides status icons and the provider logos
-(`devin`, `claude`, `openai`, `gemini`, `opencode`).
+(`devin`, `pi`, `claude`, `openai`, `gemini`, `opencode`).
 
 ```lua
 -- lualine
@@ -365,10 +368,10 @@ deleted with the task; images of discarded drafts go after a day.
 
 `skills` names skills a task can ask for: `/name` as a word in the task appends that skill to what
 the agent gets (`Skill /name:` and its text, the frontmatter dropped), once per skill. Each value is
-a path to a `SKILL.md` or the skill's text itself. Your Claude Code and Devin user skills
-(`~/.claude/skills/<name>/SKILL.md`, `~/.config/devin/skills/<name>/SKILL.md`) are found by name
-without listing them. The roots follow `$CLAUDE_CONFIG_DIR` and `$XDG_CONFIG_HOME`. Claude's skill
-wins over Devin's with the same name; an entry in `skills` wins over both:
+a path to a `SKILL.md` or the skill's text itself. Your Claude Code and Pi user skills
+(`~/.claude/skills/<name>/SKILL.md`, `~/.pi/agent/skills/<name>/SKILL.md`) are found by name
+without listing them. The roots follow `$CLAUDE_CONFIG_DIR` and `$PI_CODING_AGENT_DIR`. Claude's skill
+wins over Pi's with the same name; an entry in `skills` wins over both:
 
 ```lua
 require("sepal").setup({ skills = { how = "~/.claude/skills/how/SKILL.md", terse = "Answer in one line." } })
@@ -416,7 +419,7 @@ require("sepal").setup({ prepare = "cp $SEPAL_ROOT/.env . && cargo fetch" })
 By default Claude Code feats run with `--permission-mode acceptEdits`. sepal also allows the
 check (including `cd <worktree> && <check>`), read-only Git commands (`git status`, `git diff`,
 `git log`, `git show`) and reads for absolute paths listed as `- @path` (such as pasted images).
-Devin gets the check and those reads in its config copy. When Claude needs approval for another
+Pi's read-only runs get a narrow tool set instead (see Pi). When Claude needs approval for another
 tool, it waits and sepal tells you: `▲ …: Claude needs your permission to use Bash · :Sepal open`.
 Allow what you trust upfront in `args`:
 
@@ -440,13 +443,13 @@ Each task runs the configured agent in a hidden terminal inside Neovim, so it wo
 emulator, no tmux needed. `o` in the inbox, or `:Sepal open`, shows it full screen: you see the
 agent at work and can type to it. `q` in normal mode hides it again and it keeps going, and so
 does `:Sepal open` itself, so one key toggles it. Once the
-task is done, the same key opens its chat with `claude --resume <id>` (`devin -r <id>`): it too keeps going when
+task is done, the same key opens its chat with `claude --resume <id>` (`pi --session <id>`): it too keeps going when
 hidden, until `x` or `:Sepal stop` ends it. If you're watching when its turn ends, the same screen
 shows `Running the check` (when it has one), then its chat.
 
-sepal follows the agent through hooks (Claude Code's `--settings` or Devin's config copy):
+sepal follows the agent through hooks (Claude Code's `--settings` or Pi's extension):
 what tool it's on, Claude Code's subagents, when it asks for something, and when its turn is over.
-Then it closes it and runs the check. Esc in Claude Code (or ctrl-c in Devin) ends the turn too: the
+Then it closes it and runs the check. Esc in Claude Code (or ctrl-c in Pi) ends the turn too: the
 task stops with what it did kept, and `c` continues it.
 
 While you're in an agent or a chat, sepal's notifications wait and show once you leave it. With
@@ -456,9 +459,8 @@ hidden while you're in an agent, the inbox or with the panel open.
 At most `max_running` implementation tasks (3 by default) run at once, including preparation and
 checking; the rest wait as `queued`. Btw, guide and swarm planning/verification bypass this limit.
 
-Claude Code may ask to trust a task's new worktree before it starts. sepal warns
-(`▲ …: Claude Code asks to trust the worktree · :Sepal open`), and you answer it there. Devin runs
-with `--respect-workspace-trust false`, so it doesn't ask.
+Claude Code or Pi may ask to trust a task's new worktree before it starts. sepal warns
+(`▲ …: Pi asks to trust the worktree · :Sepal open`), and you answer it there.
 
 ## Panel
 
@@ -485,13 +487,11 @@ The numbers are the agent's own, never estimates:
 - Claude Code: the statusLine JSON (sepal sets its own statusLine in its hidden terminals, so your
   statusline doesn't show there): `current_usage` (input + cache creation + cache read) against
   `context_window_size`, the model's window. Its percent is Claude Code's `used_percentage`.
-- Devin: its transcript's totals (`final_metrics`, read 4 KiB from its end, only when it changed),
-  shown as `in · out` like its `/usage`. Devin exposes no context limit anywhere, so there is no
-  bar, only the count: `37.8k in · 252 out · no limit: Devin exposes none`.
+- Pi: the extension's `getContextUsage()` at the start and end of a turn. When Pi reports no window
+  size, there is no bar, only the count: `42k · no limit: Pi reported none`.
 
-Nothing shows until the agent reports its first usage. Devin writes its transcript only as it
-exits, so its count shows right after the turn. The last count stays on the card (and in the inbox
-store) after the task finishes.
+Nothing shows until the agent reports its first usage. The last count stays on the card (and in the
+inbox store) after the task finishes.
 
 ## Health
 

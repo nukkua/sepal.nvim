@@ -59,7 +59,7 @@ printf '%s\n' '{"type":"user","message":{"content":"go"}}' \
 ev "{\"hook_event_name\":\"Stop\",\"session_id\":\"$sid\",\"transcript_path\":\"$t\"}"
 while :; do sleep 1; done]]
 
--- an executable named claude: sepal runs only claude or devin, known by the executable's name
+-- an executable named claude: sepal runs only claude or pi, known by the executable's name
 local bin = vim.fs.joinpath(T, ".sepal", "bin", "claude")
 vim.fn.mkdir(vim.fs.dirname(bin), "p")
 local f = assert(io.open(bin, "w"))

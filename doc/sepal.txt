@@ -1,15 +1,15 @@
-*sepal.txt*  Delegate, verify, land: tasks for Claude Code and Devin CLI
+*sepal.txt*  Delegate, verify, land: tasks for Claude Code and Pi
 
 ==============================================================================
 1. INTRODUCTION                                                        *sepal*
 
-You write a task next to your code; Claude Code or Devin CLI works on it in a
+You write a task next to your code; Claude Code or Pi works on it in a
 git worktree (your files never change under you); sepal runs the check. If
 it passes, the result lands in your work tree as unstaged changes, to review
 with the git tools you already use. You hear about it when it's landed or
 when something needs you. |:Sepal-inbox| lists every task.
 
-Requirements: Neovim 0.12+, Claude Code or Devin CLI (|sepal-agents|), and
+Requirements: Neovim 0.12+, Claude Code or Pi (|sepal-agents|), and
 Git with `git cat-file --batch -Z` support.
 Optional: fff.nvim to pick files, fidget.nvim for progress and info
 notifications, blink.cmp for skill completion (|sepal-skills|); wl-paste on
@@ -63,8 +63,8 @@ Wayland, pngpaste on macOS or xclip on X11 to paste clipboard images.
 `cmd`        the agent argv (default: Claude Code). sepal runs it in a
              hidden terminal; hooks tell sepal what it does and when its
              turn is over. sepal runs two agents, by executable name:
-             claude… (Claude Code) and
-             devin… (|sepal-agents|). Any other `cmd`, here or in `agents`,
+             claude… (Claude Code) and pi (or pi-…,
+             pi_…, pi.…; |sepal-agents|). Any other `cmd`, here or in `agents`,
              is an error in setup() and |sepal-health|, and its tasks fail.
                                                                 *sepal-args*
 `args`       added to each Claude Code run. The task's check is always allowed. When the
@@ -112,20 +112,20 @@ Wayland, pngpaste on macOS or xclip on X11 to paste clipboard images.
              key = "s" }`. Its model wins over the kind's entry in `models`.
              Its args replace `args`, which only apply globally to Claude
              Code. Unset: `cmd`. One: used without asking. An executable
-             name starting with devin runs the Devin CLI like Claude Code:
-             sepal's hooks and
-             the check's allow rule go in a copy of your
-             ~/.config/devin/config.json (--config), so its activity shows,
-             a permission prompt warns you, and ctrl-c stops the task. Its
-             mode: dangerous for feats and their chats (tools are approved
-             without prompting); read-only auto for btw, guide and swarm
-             runs and chats. This overrides the permission mode in `args`
-             and `auto_mode`. The config path follows
-             $XDG_CONFIG_HOME when set. Invalid JSON (including JSONC) or
-             an unreadable config becomes an empty config in sepal's copy. >lua
+             named pi (or pi-…, pi_…, pi.…) runs the Pi coding agent with
+             sepal's extension (lua/sepal/pi.js): its activity, questions,
+             stop/abort and context usage reach sepal as hook events. Devin
+             models work as Pi model ids, including thinking suffixes:
+             devin/fusion, devin/fusion:high, devin/swe-2,
+             devin/claude-opus-5-5, devin/gpt-5, or a fusion sidekick name.
+             Btw, guide and swarm runs are read-only: any --tools in the
+             agent's args is replaced with
+             `--tools +grep,+find,+ls,-edit,-write`, and the extension
+             blocks writes, unsafe shell commands and destructive tools.
+             The same gate is added when those chats are opened. >lua
                agents = {
                  { cmd = "claude", model = "claude-opus-5-5", key = "c" },
-                 { cmd = "devin", model = "fusion-claude-opus-5-5-medium-sidekick-swe-2-high", name = "devin", key = "d" },
+                 { cmd = "pi", model = "devin/fusion", key = "p" },
                }
 <                                                      *sepal-task_sharpen*
 `task_sharpen` argv that gets the task buffer on stdin and prints the
@@ -137,10 +137,10 @@ Wayland, pngpaste on macOS or xclip on X11 to paste clipboard images.
 `skills`     name -> a SKILL.md path or the skill's text, added to (and
              over) the user skills found by folder name in
              `~/.claude/skills/` ($CLAUDE_CONFIG_DIR) and
-             `~/.config/devin/skills/` ($XDG_CONFIG_HOME). Write /name in a
+             `~/.pi/agent/skills/` ($PI_CODING_AGENT_DIR). Write /name in a
              task (`Goal: /how does the inbox save?`) and the skill is sent
              with it, below the task, its frontmatter dropped. Claude's
-             skill wins over Devin's for the same name; `skills` wins over
+             skill wins over Pi's for the same name; `skills` wins over
              both. Typing / at the start of a word in the draft pops up the
              names (its 'omnifunc', CTRL-X CTRL-O). When blink.cmp is loaded,
              it handles the popup instead: add the source
@@ -184,7 +184,7 @@ Wayland, pngpaste on macOS or xclip on X11 to paste clipboard images.
              failed, error, needs, stopped, interrupted, undone, answered,
              planned, swarmed.
              Also the model logos (panel, :Sepal task's picker and draft):
-             `devin`, `claude`, `openai`, `gemini`, `opencode`.
+             `devin`, `pi`, `claude`, `openai`, `gemini`, `opencode`.
 
 ==============================================================================
 4. COMMANDS                                                    *sepal-commands*
@@ -194,8 +194,8 @@ Wayland, pngpaste on macOS or xclip on X11 to paste clipboard images.
                   First pick its kind: `s` swarm, `f` feat (below), `b` btw
                   or `g` guide. A btw is a question about the project,
                   answered on the `btw` model (|sepal-models|) in your repo
-                  itself, read-only (Claude Code plan mode or Devin auto
-                  mode): no worktree, no `prepare`, and
+                  itself, read-only (Claude Code plan mode or Pi's read-only
+                  tools): no worktree, no `prepare`, and
                   no wait for a |sepal-max_running| slot.
                   Nothing a btw does lands: <c-c><c-c> asks, the answer's
                   start is a notification, <CR> in the inbox shows all of
@@ -349,7 +349,7 @@ Wayland, pngpaste on macOS or xclip on X11 to paste clipboard images.
                   agent, full screen. While it
                   runs: the agent at work, live; type to it if you like.
                   `q` (normal mode) hides it, it keeps going. Once it's done:
-                  its chat (`claude --resume` or `devin -r`), hidden by `q` and kept
+                  its chat (`claude --resume` or `pi --session`), hidden by `q` and kept
                   going until `x` or `:Sepal stop`. From the agent or a chat
                   (normal mode) it's a toggle: it leaves, like `q`.
 :Sepal stop       Stop every running or queued task, and close their chats.
@@ -421,16 +421,14 @@ limit. Only the agent's own numbers:
 Claude Code    its statusLine JSON (sepal sets its own statusLine in its
                hidden terminals): current_usage (input + cache creation +
                cache read) against context_window_size.
-Devin          its transcript's final_metrics (a 4 KiB read from its end,
-               only when it changed), "in · out" like its /usage. Devin
-               exposes no limit: no bar, only the count, and "no limit:
-               Devin exposes none".
-Nothing shows before the agent reports its first usage. Devin writes its
-transcript only as it exits: its count shows right after the turn. The last
-count stays on the card (and is saved) after the task finishes.
+Pi             its extension's getContextUsage(), at the start and end of a
+               turn. With no reported window size there is no bar, only the
+               count, and "no limit: Pi reported none".
+Nothing shows before the agent reports its first usage. The last count
+stays on the card (and is saved) after the task finishes.
 
-Claude Code may ask to trust a task's new worktree before it starts. sepal
-warns ("▲ …: Claude Code asks to trust the worktree · :Sepal open"); answer
+Claude Code or Pi may ask to trust a task's new worktree before it starts.
+sepal warns ("▲ …: Pi asks to trust the worktree · :Sepal open"); answer
 it there.
 
 ==============================================================================
@@ -440,7 +438,7 @@ it there.
 `land`, `prepare`, `max_running`, `models`, `agents` and their executables,
 swarm models, `task_sharpen`, `panel_width`, `sakura`, `highlights`, `icons`, fidget and fff.
 It also reports `auto_mode` when enabled, the worktree/inbox path, context
-bar sources and the Claude Code worktree trust prompt.
+bar sources and the agent worktree trust prompt.
 
 ==============================================================================
 7. TESTS                                                         *sepal-tests*

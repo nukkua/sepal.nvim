@@ -10,7 +10,7 @@ function M.check()
   if vim.fn.has("nvim-0.12") == 1 then h.ok("Neovim " .. tostring(vim.version())) else h.error("Neovim 0.12+ is required") end
   if vim.fn.executable("git") == 1 then h.ok("git found") else h.error("git not found: tasks run in git worktrees") end
   local kind = require("sepal.agent").kind
-  local unsupported = "%s isn't a supported agent: sepal runs claude or devin"
+  local unsupported = "%s isn't a supported agent: sepal runs claude or pi"
   if not argv(C.cmd) then
     h.error("cmd must be an argv list, e.g. { \"claude\" }")
   elseif not kind({ agent = { cmd = C.cmd } }) then
@@ -24,7 +24,7 @@ function M.check()
   if type(C.args) ~= "table" then h.error("args must be a list of arguments, e.g. { \"--permission-mode\", \"acceptEdits\" }")
   else h.ok("tasks run with: " .. table.concat(C.args, " ")) end
   -- where each running task's context-window bar reads from
-  h.info("context bar: Claude Code from its statusLine JSON; Devin from its transcript's totals, \"in · out\" like its /usage — it exposes no limit")
+  h.info("context bar: Claude Code from its statusLine JSON; Pi from its extension's getContextUsage()")
   if C.check == nil then h.info("check not set: tasks without a `Done when:` line aren't checked")
   elseif type(C.check) ~= "string" then h.error("check must be a shell command, e.g. \"make test\"")
   else h.ok("check: " .. C.check) end
@@ -43,10 +43,10 @@ function M.check()
   if #pm == 0 then h.info("a swarm's tasks run on the default model: give your agents a model to pick from")
   else h.ok("a swarm picks its tasks' models from your agents': " .. table.concat(pm, ", ")) end
   if C.agents then
-    if type(C.agents) ~= "table" then h.error("agents must be a list: { { cmd = \"devin\", model = \"...\" } }") end
+    if type(C.agents) ~= "table" then h.error("agents must be a list: { { cmd = \"pi\", model = \"devin/fusion\" } }") end
     for _, a in ipairs(type(C.agents) == "table" and C.agents or {}) do
       local c = type(a) == "table" and (type(a.cmd) == "table" and a.cmd[1] or a.cmd)
-      if type(c) ~= "string" then h.error("agents: each one needs a cmd, e.g. { cmd = \"devin\" }")
+      if type(c) ~= "string" then h.error("agents: each one needs a cmd, e.g. { cmd = \"pi\" }")
       elseif not kind({ agent = { cmd = a.cmd } }) then h.error(unsupported:format("agents: cmd " .. vim.inspect(a.cmd)))
       elseif vim.fn.executable(c) == 0 then h.error("agents: " .. c .. " is not executable")
       else h.ok("agent: " .. c .. (a.model and " · " .. a.model or "")) end
@@ -59,7 +59,7 @@ function M.check()
   h.ok(C.sakura and "sakura: blossom pinks for sepal's accents" or "sakura off: your colorscheme's colors")
   if type(C.highlights) ~= "table" then h.error("highlights must be a table: { SepalOk = { fg = \"#a3be8c\" } }") end
   if type(C.icons) ~= "table" then h.error("icons must be a table: { landed = \"✔\" }") end
-  h.info("Claude Code may ask to trust a task's new worktree: sepal warns, answer it in :Sepal open")
+  h.info("Claude Code or Pi may ask to trust a task's new worktree: sepal warns, answer it in :Sepal open")
   if pcall(require, "fidget") then h.ok("fidget.nvim found: progress spinners") else h.info("fidget.nvim not found: plain notifications") end
   if pcall(require, "fff") then h.ok("fff.nvim found: <c-c><c-f> in a task picks files with it") else h.info("fff.nvim not found: <c-c><c-f> in a task prompts for a path") end
   local ss = C.task_sharpen

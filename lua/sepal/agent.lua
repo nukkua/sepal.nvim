@@ -22,22 +22,24 @@ local function raw_cmd(e)
   local c = e and e.agent and e.agent.cmd or C().cmd
   return type(c) == "string" and c or type(c) == "table" and c[1] or ""
 end
-M.AGENT_NAMES = { claude = "Claude Code", devin = "Devin" }
-local kind_cache = {} -- executable string -> claude/devin/false: the panel asks once per card per render
--- e's agent kind ("claude" | "devin"), nil when unsupported. e may be nil (then cmd)
+M.AGENT_NAMES = { claude = "Claude Code", pi = "Pi" }
+local kind_cache = {} -- executable string -> claude/pi/false: the panel asks once per card per render
+-- e's agent kind ("claude" | "pi"), nil when unsupported. e may be nil (then cmd)
 -- or a pseudo-entry { agent = { cmd = c } }, for setup/health
 function M.kind(e)
   local c = raw_cmd(e)
   local k = kind_cache[c]
   if k == nil then
     local b = vim.fs.basename(c)
-    k = b:match("^claude") and "claude" or b:match("^devin") and "devin" or false
+    k = b:match("^claude") and "claude" or (b == "pi" or b:match("^pi[%-%._]")) and "pi" or false
     kind_cache[c] = k
   end
   return k or nil
 end
 local function claude(e) return M.kind(e) == "claude" end
-local function devin(e) return M.kind(e) == "devin" end
+local function pi(e) return M.kind(e) == "pi" end
+-- sepal's Pi extension, beside this file: hooks shaped like Claude Code's, and read-only tool blocking
+local PI_EXT = vim.fs.joinpath(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h"), "pi.js")
 -- added to each run: the agent's own args; the args option is Claude Code's
 local function args(e) return e.agent and e.agent.args or claude(e) and C().args or {} end
 -- cmd plus extra: with auto_mode, Claude Code's auto mode instead of the --permission-mode in args;
@@ -63,12 +65,21 @@ end
 local function readonly(kind) return kind == "btw" or kind == "guide" or kind == "orchestrate" end
 -- reading your repo itself: Claude Code's plan mode, so it can't change a file
 local function mode(e) return readonly(e.kind) and "plan" or nil end
--- Devin's args with its mode: dangerous (approves every tool), but auto (read-only tools) for a btw or
--- orchestrate, which run in your repo itself; any --permission-mode in args is replaced
-local function devin_args(e)
+-- Pi's args: a read-only run replaces any --tools in them with reads and shell finds only
+local function pi_args(e)
   local a = vim.list_extend({}, args(e))
-  for i = #a - 1, 1, -1 do if a[i] == "--permission-mode" then table.remove(a, i); table.remove(a, i) end end
-  return vim.list_extend(a, { "--permission-mode", readonly(e.kind) and "auto" or "dangerous" })
+  if readonly(e.kind) then
+    for i = #a, 1, -1 do
+      if a[i] == "--tools" or a[i] == "-t" then
+        table.remove(a, i)
+        if a[i] then table.remove(a, i) end
+      elseif type(a[i]) == "string" and vim.startswith(a[i], "--tools=") then
+        table.remove(a, i)
+      end
+    end
+    vim.list_extend(a, { "--tools", "+grep,+find,+ls,-edit,-write" })
+  end
+  return a
 end
 
 -- running work per entry id: { job (the agent, check or prepare), buf (the agent's terminal), stopped, done, update }
@@ -443,49 +454,6 @@ local function settings(allow)
     Notification = HOOK, Stop = HOOK, SubagentStart = HOOK, SubagentStop = HOOK } })
 end
 
--- Devin reads hooks and permissions from its config file only: yours plus sepal's hooks and allow rules, at path
--- shortcut: a config.json with comments (JSONC) doesn't decode and is replaced, not merged; strip them if that bites
-local function devin_config(path, allow)
-  local dir = vim.env.XDG_CONFIG_HOME or vim.fs.joinpath(vim.uv.os_homedir(), ".config")
-  local f = io.open(vim.fs.joinpath(dir, "devin", "config.json"))
-  local ok, c = pcall(vim.json.decode, f and f:read("a") or "{}")
-  if f then f:close() end
-  c = ok and type(c) == "table" and c or {}
-  c.hooks = vim.tbl_extend("force", type(c.hooks) == "table" and c.hooks or {}, { SessionStart = HOOK,
-    PreToolUse = { { matcher = "*", hooks = HOOK[1].hooks } }, Notification = HOOK, PermissionRequest = HOOK, Stop = HOOK })
-  c.permissions = type(c.permissions) == "table" and c.permissions or {}
-  c.permissions.allow = vim.list_extend(type(c.permissions.allow) == "table" and c.permissions.allow or {}, allow)
-  local w = assert(io.open(path, "w"))
-  w:write(vim.json.encode(c))
-  w:close()
-end
-
--- Devin says nothing live about its context window: its transcript's final_metrics has the totals
--- (what /usage shows as "in · out"). Read only its tail (a transcript can be MBs), and only when it
--- changed; st is per-run { size, mtime }. Returns { used, out } (nil with no match yet) and the
--- number of bytes read.
-local function dvpath(session)
-  local dir = vim.env.XDG_DATA_HOME or vim.fs.joinpath(vim.uv.os_homedir(), ".local", "share")
-  return vim.fs.joinpath(dir, "devin", "cli", "transcripts", session .. ".json")
-end
-local function devin_usage(path, st)
-  local s = vim.uv.fs_stat(path)
-  if not s or (st.size == s.size and st.mtime and st.mtime.sec == s.mtime.sec and st.mtime.nsec == s.mtime.nsec) then
-    return nil, 0
-  end
-  local f = io.open(path)
-  if not f then return nil, 0 end
-  local off = math.max(s.size - 4096, 0)
-  f:seek("set", off)
-  local tail = f:read("a") or ""
-  f:close()
-  st.size, st.mtime = s.size, s.mtime
-  local prompt = tail:match('"total_prompt_tokens"%s*:%s*(%d+)')
-  if not prompt then return nil, s.size - off end
-  local completion = tail:match('"total_completion_tokens"%s*:%s*(%d+)')
-  return { used = tonumber(prompt), out = tonumber(completion) }, s.size - off
-end
-
 -- the agent's last reply: from the Stop hook, else the end of its transcript (read backwards:
 -- a transcript can be MBs of tool output, the reply is its last assistant line with text)
 local function reply_of(ev)
@@ -546,44 +514,33 @@ local function last_nl(s)
   end
 end
 
--- the agent: Claude Code itself, in a hidden terminal buffer (:Sepal open shows it). Its turn is over
+-- the agent itself, in a hidden terminal buffer (:Sepal open shows it). Its turn is over
 -- at the Stop hook; then it's closed, and sepal checks and lands what it did
 agent = function(e, prompt, wt)
   local j = jobs[e.id]
-  if not M.kind(e) then -- before anything: only claude or devin run
-    return finish(e, wt, "error", { error = "unsupported agent " .. tostring(base(e)[1]) .. ": sepal runs claude or devin" })
+  if not M.kind(e) then -- before anything: only claude or pi run
+    return finish(e, wt, "error", { error = "unsupported agent " .. tostring(base(e)[1]) .. ": sepal runs claude or pi" })
   end
   local events = wtdir(e) .. ".events" -- beside its worktree: a btw has none, and runs in your repo
   os.remove(events)
-  local dv, conf, dvst = devin(e), events .. ".config.json", {} -- dvst: its transcript as last read
-  local dv_sid, dv_path -- session -> transcript path: joining it every tick allocates
-  local function devin_transcript()
-    if e.session ~= dv_sid then
-      dv_sid = e.session
-      dv_path = type(e.session) == "string" and e.session:match("^[%w-]+$") and dvpath(e.session) or nil
-    end
-    return dv_path
-  end
-  -- it has to run the check; files from outside the repo (<c-c><c-p>'s pasted images): read-only access to just those
-  local allow = e.check and { (dv and "Exec(%s)" or "Bash(%s)"):format(e.check) } or {}
+  local is_pi = pi(e)
+  -- Claude Code has to run the check; files from outside the repo (<c-c><c-p>'s pasted images): read-only access to just those
+  local allow = e.check and { ("Bash(%s)"):format(e.check) } or {}
   for l in vim.gsplit(e.task, "\n") do
     local f = l:match("^%s*%- @(/.-)%s*$")
-    if f then allow[#allow + 1] = "Read(" .. (dv and "" or "/") .. f .. ")" end -- Claude Code's "//" is an absolute path
+    if f then allow[#allow + 1] = "Read(/" .. f .. ")" end -- Claude Code's "//" is an absolute path
   end
   local argv
-  if dv then
-    devin_config(conf, allow)
-    -- the trust prompt would hold up each new worktree
-    argv = vim.list_extend(vim.list_extend(base(e), devin_args(e)), { "--config", conf, "--respect-workspace-trust", "false" })
+  if is_pi then
+    argv = vim.list_extend(vim.list_extend(base(e), pi_args(e)), { "--extension", PI_EXT })
     vim.list_extend(argv, model(e))
   else
     argv = vim.list_extend(cmd(args(e), mode(e), e), model(e))
     for _, r in ipairs(allow) do vim.list_extend(argv, { "--allowedTools", r }) end
   end
-  local asked -- the --model it runs with: Devin's SessionStart names a fusion's lead model only, so it keeps that
-  for i, a in ipairs(argv) do if a == "--model" and argv[i + 1] then e.model, asked = argv[i + 1], dv end end -- till SessionStart says
-  if e.session then vim.list_extend(argv, { dv and "-r" or "--resume", e.session }) end
-  vim.list_extend(argv, dv and { "--", prompt } or { "--settings", settings(vim.list_extend({ "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)" },
+  for i, a in ipairs(argv) do if a == "--model" and argv[i + 1] then e.model = argv[i + 1] end end -- till SessionStart says
+  if e.session then vim.list_extend(argv, { is_pi and "--session" or "--resume", e.session }) end
+  vim.list_extend(argv, is_pi and { "--", prompt } or { "--settings", settings(vim.list_extend({ "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)" },
     e.check and wt and { ("Bash(cd %s && %s)"):format(wt, e.check) } or {})), prompt })
   local b = vim.api.nvim_create_buf(false, true)
   local started, over, timer = false, false, vim.uv.new_timer()
@@ -593,7 +550,6 @@ agent = function(e, prompt, wt)
     timer:stop(); timer:close()
     if fs_event then fs_event:stop(); fs_event:close(); fs_event = nil end
     os.remove(events)
-    os.remove(conf)
     if not vim.api.nvim_buf_is_valid(b) then return end
     local last = lastline(b)
     -- watched: you stay in its float. The check gets a spinner; else its last screen stays (claude
@@ -617,16 +573,6 @@ agent = function(e, prompt, wt)
   end
   local function stopped(ev) -- the turn is over: what it did is kept even when its check fails
     close()
-    if dv then -- Devin writes its transcript as it exits: its totals come after the turn, read them for 10 s
-      local t, n = vim.uv.new_timer(), 0
-      t:start(200, 200, vim.schedule_wrap(function()
-        n = n + 1
-        local path = devin_transcript()
-        local u = path and devin_usage(path, dvst)
-        if u or n >= 50 then t:stop(); t:close() end
-        if u and not vim.deep_equal(u, e.usage) then e.usage = u; inbox.changed(e) end
-      end))
-    end
     local reply = reply_of(ev)
     if e.verifying then -- the swarm stays swarmed: its verdict is kept beside its reply
       e.verifying, e.verdict = nil, reply or e.verdict
@@ -711,17 +657,16 @@ agent = function(e, prompt, wt)
       e.session = ev.session_id
       inbox.save(e.root) -- now, not when it finishes: a quit mid-run keeps the chat for o and r
     end
-    if not asked and type(ev.model) == "string" and ev.model ~= e.model then e.model = ev.model; dirty = true end -- SessionStart says it
+    if type(ev.model) == "string" and ev.model ~= e.model and not (e.model and vim.startswith(e.model, ev.model .. ":")) then e.model = ev.model; dirty = true end -- SessionStart says it
     local name = ev.hook_event_name
     if name == "PreToolUse" then
       e.activity = about({ name = ev.tool_name, input = ev.tool_input }, wt)
       j.update(e.title .. ": " .. e.activity)
       dirty = true
-    elseif name == "Notification" or name == "PermissionRequest" then -- Devin asks for a tool with the latter
+    elseif name == "Notification" then
       e.activity = "needs you"
       dirty = true
-      local msg = ev.message or name == "PermissionRequest" and "asks to run " .. about({ name = ev.tool_name, input = ev.tool_input }, wt)
-      notify("▲ " .. e.title .. ": " .. tostring(msg or "it needs you") .. " · :Sepal open", WARN)
+      notify("▲ " .. e.title .. ": " .. tostring(ev.message or "it needs you") .. " · :Sepal open", WARN)
     elseif name == "SubagentStart" then -- running subagents, in the order they started
       e.subagents = e.subagents or {}
       table.insert(e.subagents, { id = ev.agent_id, name = tostring(ev.agent_type or "agent") })
@@ -732,6 +677,7 @@ agent = function(e, prompt, wt)
       end
       dirty = true
     elseif name == "Stop" then
+      if ev.aborted then j.stopped = true end
       stopped(ev)
     end
   end
@@ -779,7 +725,7 @@ agent = function(e, prompt, wt)
   local win = vim.api.nvim_open_win(b, false, vim.tbl_extend("force", screen(), { hide = true, focusable = false }))
   termwin(win)
   local ok, chan = pcall(vim.api.nvim_win_call, win, function()
-    return vim.fn.jobstart(argv, { term = true, cwd = wt, env = { SEPAL_EVENTS = events, CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN = "1" }, on_exit = vim.schedule_wrap(exited) })
+    return vim.fn.jobstart(argv, { term = true, cwd = wt, env = { SEPAL_EVENTS = events, CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN = "1", SEPAL_READONLY = is_pi and readonly(e.kind) and "1" or "" }, on_exit = vim.schedule_wrap(exited) })
   end)
   pcall(vim.api.nvim_win_close, win, true)
   if not ok or chan <= 0 then
@@ -788,22 +734,6 @@ agent = function(e, prompt, wt)
   end
   vim.bo[b].bufhidden, vim.bo[b].scrollback = "hide", 10000
   vim.b[b].sepal_agent = true -- :Sepal open from here leaves it
-  if dv then
-    -- an interrupt (ctrl-c) runs no hook: Devin's state escape goes from working to idle (a finished turn says done)
-    local busy = false
-    vim.api.nvim_create_autocmd("TermRequest", { buffer = b, callback = function(ev)
-      local st = type(ev.data) == "table" and tostring(ev.data.sequence or ""):match("^\27%]7501;state=(%a+)")
-      if st == "working" or st == "done" then busy = st == "working" end
-      if st ~= "idle" or not busy then return end
-      vim.schedule(function()
-        if over then return end
-        poll() -- a Stop the timer hasn't read yet wins
-        if over then return end
-        j.stopped = true -- what it did so far is kept, as with x
-        stopped({})
-      end)
-    end })
-  end
   local term_name = vim.api.nvim_buf_get_name(b)
   pcall(vim.api.nvim_buf_set_name, b, "sepal://" .. e.id)
   for _, x in ipairs(vim.api.nvim_list_bufs()) do -- a rename keeps the old name as a buffer of its own: one per run
@@ -813,15 +743,10 @@ agent = function(e, prompt, wt)
   j.buf, j.job = b, { kill = function() vim.fn.jobstop(chan) end }
   if watching(j) then show(b, j.watch.win) end -- a retry, watched
   j.watch = nil
-  local asked, btick -- Claude Code asks to trust each new folder before it starts (no hook runs before that)
+  local asked, btick -- the agent asks to trust each new folder before it starts (no hook runs before that)
   timer:start(100, 100, vim.schedule_wrap(function()
     if over then return end
     poll()
-    local path = dv and devin_transcript() -- it goes in a path
-    if path then
-      local u = devin_usage(path, dvst)
-      if u and not vim.deep_equal(u, e.usage) then e.usage = u; inbox.render() end
-    end
     if not over and interrupted() then
       j.stopped = true -- what it did so far is kept, as with x
       return stopped({ transcript_path = transcript })
@@ -832,10 +757,10 @@ agent = function(e, prompt, wt)
     local t = vim.api.nvim_buf_get_changedtick(b)
     if t == btick then return end
     btick = t
-    if table.concat(vim.api.nvim_buf_get_lines(b, 0, vim.o.lines, false), " "):find("Quick safety check", 1, true) then
+    if table.concat(vim.api.nvim_buf_get_lines(b, 0, vim.o.lines, false), " "):find(is_pi and "Trust project folder?" or "Quick safety check", 1, true) then
       asked, e.activity = true, "needs you"
       inbox.render()
-      notify("▲ " .. e.title .. ": Claude Code asks to trust the worktree · :Sepal open", WARN)
+      notify("▲ " .. e.title .. ": " .. M.AGENT_NAMES[M.kind(e)] .. " asks to trust the worktree · :Sepal open", WARN)
     end
   end))
 end
@@ -1233,30 +1158,72 @@ function M.sweep_pastes()
 end
 
 
--- Claude Code's record of each chat: <config>/projects/<cwd>/<session>.jsonl, and a <session>/ dir
--- beside it; one pass of the project dirs for all ids, an fs_stat per id in each
-local function rm_sessions(ids)
+-- the record of each chat: Claude Code's <config>/projects/<cwd>/<session>.jsonl (and a <session>/
+-- dir beside it), Pi's session file under its sessions dir (possibly in a worktree's subdir)
+local function rm_sessions(entries)
   local want = {}
-  for _, id in pairs(ids) do if id and id:match("^[%w-]+$") then want[id .. ".jsonl"] = id end end -- it goes in a path
-  if not next(want) then return end
-  local dir = vim.fs.joinpath(vim.env.CLAUDE_CONFIG_DIR or vim.fs.joinpath(vim.uv.os_homedir(), ".claude"), "projects")
-  if not vim.uv.fs_stat(dir) then return end
-  for name, t in vim.fs.dir(dir) do
-    if t == "directory" or t == nil then
-      local p = dir .. "/" .. name
-      for fname, id in pairs(want) do
-        local transcript = p .. "/" .. fname
-        if vim.uv.fs_stat(transcript) then
-          os.remove(transcript)
-          local sub = p .. "/" .. id
-          if vim.uv.fs_stat(sub) then vim.fn.delete(sub, "rf") end
-          vim.uv.fs_rmdir(p) -- a worktree's project dir, now empty; fails (kept) if not
+  for _, e in pairs(entries) do
+    if e.session and M.kind(e) == "claude" and e.session:match("^[%w-]+$") then want[e.session .. ".jsonl"] = e.session end -- it goes in a path
+  end
+  if next(want) then
+    local dir = vim.fs.joinpath(vim.env.CLAUDE_CONFIG_DIR or vim.fs.joinpath(vim.uv.os_homedir(), ".claude"), "projects")
+    if vim.uv.fs_stat(dir) then
+      for name, t in vim.fs.dir(dir) do
+        if t == "directory" or t == nil then
+          local p = dir .. "/" .. name
+          for fname, id in pairs(want) do
+            local transcript = p .. "/" .. fname
+            if vim.uv.fs_stat(transcript) then
+              os.remove(transcript)
+              local sub = p .. "/" .. id
+              if vim.uv.fs_stat(sub) then vim.fn.delete(sub, "rf") end
+              vim.uv.fs_rmdir(p) -- a worktree's project dir, now empty; fails (kept) if not
+            end
+          end
         end
       end
     end
   end
+  local pi_dir = vim.fs.normalize(vim.env.PI_CODING_AGENT_SESSION_DIR
+    or vim.fs.joinpath(vim.env.PI_CODING_AGENT_DIR or vim.fs.joinpath(vim.uv.os_homedir(), ".pi", "agent"), "sessions"))
+  local ids = {}
+  for _, e in ipairs(entries) do
+    if e.session and M.kind(e) == "pi" then
+      if e.session:find("/", 1, true) then
+        local p = vim.fs.normalize(e.session)
+        if vim.startswith(p, pi_dir .. "/") and not p:find("/%.%./", 1, true) and vim.endswith(p, ".jsonl") then
+          os.remove(p)
+          if vim.fs.dirname(p) ~= pi_dir then vim.uv.fs_rmdir(vim.fs.dirname(p)) end
+        end
+      elseif e.session:match("^[%w%.%-_]+$") then
+        ids[e.session] = true
+      end
+    end
+  end
+  if not next(ids) or not vim.uv.fs_stat(pi_dir) then return end
+  local function scan(dir, subdir)
+    local empty = true
+    for fname, t in vim.fs.dir(dir) do
+      local p = vim.fs.joinpath(dir, fname)
+      if (t == "file" or t == nil) and fname:match("%.jsonl$") then
+        local hit
+        for id in pairs(ids) do
+          if fname == id .. ".jsonl" or vim.endswith(fname, "_" .. id .. ".jsonl") then hit = true; break end
+        end
+        if hit then os.remove(p) end
+      end
+      if vim.uv.fs_stat(p) then empty = false end
+    end
+    if subdir and empty then vim.uv.fs_rmdir(dir) end
+  end
+  local subs = {}
+  for fname, t in vim.fs.dir(pi_dir) do
+    local p = vim.fs.joinpath(pi_dir, fname)
+    if t == "directory" or (t == nil and vim.uv.fs_stat(p) and vim.uv.fs_stat(p).type == "directory") then subs[#subs + 1] = p end
+  end
+  scan(pi_dir, false)
+  for _, sub in ipairs(subs) do scan(sub, true) end
 end
-
 
 -- forget each entry of list: what drop does per task, but the git work is batched — one
 -- for-each-ref + update-ref per repo for all its dropped tasks, one pass for all chats,
@@ -1284,7 +1251,7 @@ function M.drop_many(list)
     table.insert(by_root[e.root], "refs/sepal/" .. e.id)
   end
   for root, prefixes in pairs(by_root) do git.delete_refs_bg(root, prefixes) end
-  rm_sessions(vim.tbl_map(function(e) return e.session end, dropped))
+  rm_sessions(dropped)
 end
 
 -- forget e: its commits, its chat, its pasted images and its line in the inbox
@@ -1540,8 +1507,8 @@ loading = function(w, label)
   return l, w
 end
 
--- the task in Claude Code itself: while it runs, the agent at work (type to it if you like; q in normal
--- mode hides it, it keeps going), after that its chat (claude --resume)
+-- the task in the agent itself: while it runs, the agent at work (type to it if you like; q in normal
+-- mode hides it, it keeps going), after that its chat (claude --resume, pi --session)
 function M.open(e, w, kept)
   local j = jobs[e.id]
   if j and j.buf and vim.api.nvim_buf_is_valid(j.buf) then return show(j.buf) end -- its terminal is gone once its turn is over (sepal checks)
@@ -1550,16 +1517,25 @@ function M.open(e, w, kept)
   if not e.session then return notify("this task has no chat yet") end
   if chat(e) then return show(chats[e.id]) end
   endchat(e) -- quit (/exit): a new one
-  -- started hidden and shown once it's printed the chat: claude --resume prints all of it at once,
+  -- started hidden and shown once it's printed the chat: a resumed chat prints all of it at once,
   -- and a terminal on screen scrolls down through every line
   local b = vim.api.nvim_create_buf(false, true)
   local hidden = vim.api.nvim_open_win(b, false, vim.tbl_extend("force", screen(), { hide = true, focusable = false }))
   termwin(hidden)
+  local is_pi = pi(e)
   local ok, chan = pcall(vim.api.nvim_win_call, hidden, function()
-    local argv = devin(e) and vim.list_extend(vim.list_extend(vim.list_extend(base(e), devin_args(e)), model(e)), { "-r", e.session })
-      or vim.list_extend(vim.list_extend(cmd({}, mode(e), e), model(e)), { "--resume", e.session })
-    return vim.fn.jobstart(argv, { term = true, cwd = e.root,
-      env = { CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN = "1" } })
+    local argv, env
+    if is_pi then
+      argv = vim.list_extend(base(e), pi_args(e))
+      env = { CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN = "1", SEPAL_EVENTS = "", SEPAL_READONLY = readonly(e.kind) and "1" or "" }
+      if readonly(e.kind) then vim.list_extend(argv, { "--extension", PI_EXT }) end
+      vim.list_extend(argv, model(e))
+      vim.list_extend(argv, { "--session", e.session })
+    else
+      argv = vim.list_extend(vim.list_extend(cmd({}, mode(e), e), model(e)), { "--resume", e.session })
+      env = { CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN = "1", SEPAL_EVENTS = "" }
+    end
+    return vim.fn.jobstart(argv, { term = true, cwd = e.root, env = env })
   end)
   pcall(vim.api.nvim_win_close, hidden, true)
   if not ok or chan <= 0 then
@@ -1575,7 +1551,6 @@ function M.open(e, w, kept)
   if kept then l, lw = vim.api.nvim_win_get_buf(w), w else l, lw = loading(w, "Loading agent") end
   -- printed: 200ms without output once there's text (its longest pause mid-chat is ~160ms); 3s at most
   local tick, quiet, t0, asked, printed, timer = -1, 0, vim.uv.now(), false, nil, vim.uv.new_timer()
-  local dv = devin(e)
   timer:start(50, 50, vim.schedule_wrap(function()
     local gone = not vim.api.nvim_win_is_valid(lw) or vim.api.nvim_win_get_buf(lw) ~= l
     if gone or not vim.api.nvim_buf_is_valid(b) then
@@ -1587,15 +1562,15 @@ function M.open(e, w, kept)
       tick, quiet = t, 0
       -- the buffer is only read when it changed (not every 50ms while it's quiet), and only
       -- until it printed — after that it's the pause and the clock that matter
-      if not printed or (dv and not asked) then
+      if not printed or (is_pi and not asked) then
         local text = table.concat(vim.api.nvim_buf_get_lines(b, 0, -1, false))
-        if dv and not asked and text:find("Resume this session from which directory?", 1, true) then
-          -- devin asks where to resume (its worktree is gone): here, this once
-          asked, tick, quiet, t0 = true, -1, 0, vim.uv.now()
-          vim.api.nvim_chan_send(chan, "2\r")
+        if is_pi and not asked and text:find("cwd from session file does not exist", 1, true) then
+          -- pi asks whether to continue in the current directory (its worktree is gone): Continue, this once
+          asked, tick, quiet, t0, printed = true, -1, 0, vim.uv.now(), nil
+          vim.api.nvim_chan_send(chan, "\r")
           return
         end
-        printed = (dv and text:gsub("Resume this session from which directory%?", "") or text):find("%S")
+        printed = text:find("%S")
       end
     else quiet = quiet + 50 end
     if not (printed and quiet >= 200) and vim.uv.now() - t0 < 3000 then return end
@@ -1640,6 +1615,6 @@ vim.api.nvim_create_autocmd("VimLeavePre", { group = vim.api.nvim_create_augroup
   for _, j in pairs(jobs) do if j.job then pcall(j.job.kill, j.job, 15) end end
 end })
 
-M._t = { jobs = jobs, queue = queue, landing = landing, reply_of = reply_of, about = about, devin_usage = devin_usage }
+M._t = { jobs = jobs, queue = queue, landing = landing, reply_of = reply_of, about = about, pi_ext = PI_EXT }
 
 return M

@@ -1230,6 +1230,7 @@ end
 -- for-each-ref + update-ref per repo for all its dropped tasks, one pass for all chats,
 -- and one inbox save + render at the end
 function M.drop_many(list)
+  local weigh = package.loaded["sepal.weigh"]
   local dropped = {}
   local pastes = "@(" .. vim.pesc(M.PASTES) .. "/paste%-%d+%.png)"
   inbox.batch(function()
@@ -1237,6 +1238,7 @@ function M.drop_many(list)
       if M.running(e) then notify("it's running: x stops it first")
       elseif landing[e.id] then notify("a moment: it's " .. landing[e.id]) -- dropping deletes the refs its plan reads
       else
+        if weigh then weigh.forget(e) end
         endchat(e)
         local wt = wtdir(e)
         if vim.uv.fs_stat(wt) then git.remove_worktree(e.root, wt) end
@@ -1268,6 +1270,14 @@ local function scratch(lines, name, ft)
   if ft then vim.bo[b].filetype = ft end
   vim.keymap.set("n", "q", function() if not pcall(vim.cmd.tabclose) then sepal().close() end end, { buffer = b, desc = "Close it" })
   return b
+end
+
+local reviews = {}
+
+function M.weigh()
+  local view = reviews[vim.api.nvim_get_current_tabpage()]
+  if not view then return notify("Open a Sepal task review to weigh its hunks", WARN) end
+  require("sepal.weigh").toggle(view)
 end
 
 -- everything the task changed, in a new tab: the file before | after in diff mode, all its files in
@@ -1322,11 +1332,14 @@ function M.show(e)
   end
   local function keys(b) -- the list is the after window's: from the before side too
     vim.keymap.set("n", "gf", gf, { buffer = b, desc = "The file in your work tree" })
+    vim.keymap.set("n", "gW", M.weigh, { buffer = b, desc = "Weigh hunks or cancel weighing" })
     for k, d in pairs({ ["]q"] = "lnext", ["[q"] = "lprevious" }) do
       vim.keymap.set("n", k, function() vim.api.nvim_win_call(new, function() pcall(vim.cmd, vim.v.count1 .. d) end) end, { buffer = b })
     end
   end
   local all = git.files_wait(cat) -- a missing side reads as ""
+  local view = { root = e.root, id = e.id, base = a, result = z, check = e.check, paths = st.paths }
+  reviews[tab] = view
   local function blob(rev, i)
     local idx = spec_idx[rev == a and 2 or 1][i]
     return idx and all[idx] or ""
@@ -1354,6 +1367,10 @@ function M.show(e)
   end
   local dns, at = vim.api.nvim_create_namespace("sepal.decisions"), {}
   for i, p in ipairs(st.paths) do at[p] = i end
+  view.blobs = function(path)
+    local i = at[path]
+    return all[spec_idx[2][i]], all[spec_idx[1][i]]
+  end
   for _, d in ipairs(e.assumptions or {}) do -- each decision above the line it's about
     local p, l = M.where(d)
     local b = p and after[at[p]]
@@ -1389,6 +1406,7 @@ function M.show(e)
   end })
   vim.api.nvim_create_autocmd("TabClosed", { callback = function()
     if vim.api.nvim_tabpage_is_valid(tab) then return end
+    reviews[tab] = nil
     for _, b in ipairs(after) do pcall(vim.api.nvim_buf_delete, b, { force = true }) end
     pcall(vim.api.nvim_del_augroup_by_id, group)
     return true
@@ -1413,6 +1431,7 @@ function M.show(e)
   if C().diff_ribbons then
     local ribbons = sepal()._optional("diff_ribbons")
     if ribbons then
+      view.ribbons = ribbons
       local function edit_hunk(hunk, reverse)
         local path = vim.b[hunk.after.buf].sepal_path
         if not regular[path] then return notify("Hunk actions require an existing text file on both sides", WARN) end
@@ -1437,7 +1456,10 @@ function M.show(e)
         vim.bo[buf].buflisted = true
         notify((reverse and "Hunk reverted" or "Hunk applied") .. " in your work tree buffer · gf opens it; write to save")
       end
-      ribbons.attach(old, new, { actions = ribbons.copy_hunk and {
+      ribbons.attach(old, new, { decorate = function(h)
+        local weigh = package.loaded["sepal.weigh"]
+        if weigh then return weigh.decorate(view, vim.b[h.after.buf].sepal_path, h) end
+      end, actions = ribbons.copy_hunk and {
         apply = function(hunk) edit_hunk(hunk, false) end,
         revert = function(hunk) edit_hunk(hunk, true) end,
       } or nil })

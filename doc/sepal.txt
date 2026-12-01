@@ -263,7 +263,8 @@ Wayland, pngpaste on macOS or xclip on X11 to paste clipboard images.
                     <CR>  everything the task changed, in a new tab: each
                           file's base and result in diff mode, all of them in
                           a location list (]q [q or ]l [l next file, ]c next
-                          change, gf the file in your work tree, q closes);
+                          change, gf the file in your work tree, gW weighs
+                          hunks (|:Sepal-weigh|), q closes);
                           a decision ending in (path:line) shows above
                           that line. For a btw or guide, it reads the
                           answer; for a swarm, the plan reply and verdict
@@ -352,6 +353,16 @@ Wayland, pngpaste on macOS or xclip on X11 to paste clipboard images.
                   its chat (`claude --resume` or `pi --session`), hidden by `q` and kept
                   going until `x` or `:Sepal stop`. From the agent or a chat
                   (normal mode) it's a toggle: it leaves, like `q`.
+                                                              *:Sepal-weigh*
+:Sepal weigh      In a task review (also gW), run the task's check in a
+                  disposable worktree, first on the full result and then
+                  with each eligible text hunk reverted on its own. A thin
+                  ribbon means the check still passed, not that the change
+                  is unnecessary. Requires a recent diff-ribbons.nvim
+                  and a passing baseline. Does not run prepare or change
+                  your worktree. Unsupported changes are skipped. Press
+                  gW again to cancel; results are reused for that revision
+                  in the same Neovim session.
 :Sepal stop       Stop every running or queued task, and close their chats.
 :Sepal clean      Drop the tasks that are over: landed, no changes, undone,
                   stopped, interrupted, answered, swarmed.

@@ -140,6 +140,13 @@ subagents`).
   `:DiffRibbonsRevert` reverses it in your local buffer (`gf` opens it; write to save). These
   actions do not change the task result or stage anything. They require an existing text file
   and refuse overlapping edits or changes to file line endings.
+  With a recent diff-ribbons.nvim, `gW` (or `:Sepal weigh`) runs the task's check on the full
+  result and then once per eligible text hunk with just that hunk reverted. If the check still
+  passes, the ribbon becomes a thin line: **this check** didn't need that hunk, not proof the
+  change is unnecessary. This runs in a disposable worktree without the task's prepare step;
+  press `gW` again to cancel. Results are reused when reopening that revision in the same
+  Neovim session. Unsupported changes (such as binaries) are skipped; a failing baseline
+  leaves the ribbons unchanged.
 - Each task is a fold: `za` collapses or expands the lines under it, `zM`/`zR` all of them.
   `q` closes the inbox.
 
@@ -299,6 +306,7 @@ vim.o.statusline = "%f %= %{v:lua.require'sepal'.status()}"
 | `:Sepal open`        | watch the newest running task or task with a chat, in its agent         |
 | `:Sepal stop`        | stop running and queued tasks, and close their chats                    |
 | `:Sepal qf`          | the quickfix list as a planned swarm: one task per file, with its lines (`s` swarms it) |
+| `:Sepal weigh`       | in a task review, weigh the hunks against its check (again to cancel) |
 | `:Sepal clean`       | drop landed, no changes, undone, stopped, interrupted, answered and swarmed tasks |
 
 `:Sepal qf` opens the inbox with one plan item per file, containing its quickfix entries as

@@ -358,6 +358,83 @@ test("a task runs in a worktree and lands as unstaged changes, with what the age
   eq({ e.status, e.session, e.assumptions }, { "landed", "s1", { "kept the old API", "no new deps" } })
 end)
 
+test("weigh checks isolated hunks, caches the result, and cleans up on success, failure and cancel", function()
+  local root = vim.fs.joinpath(T, "weigh")
+  vim.fn.mkdir(root, "p")
+  local function shell(cmd)
+    local r = vim.system({ "sh", "-ec", cmd }, { cwd = root, text = true }):wait()
+    eq(r.code, 0, r.stderr)
+    return vim.trim(r.stdout)
+  end
+  local base = shell([[git init -q; printf 'old\nkeep\nold\n' > a
+git add a; git -c user.name=t -c user.email=t@t commit -qm base; git rev-parse HEAD]])
+  local result = shell([[printf 'required\nkeep\noptional\n' > a; echo new > b
+git add a b; git -c user.name=t -c user.email=t@t commit -qm result; git rev-parse HEAD]])
+  local old_ribbons, old_progress, decorate, refreshed = package.loaded.diff_ribbons, sepal.progress, nil, 0
+  local summary
+  sepal.progress = function() return function(msg) summary = msg or "ended" end, function() end end
+  local function hunk(start, before, after)
+    return { before = { start = start, count = before }, after = { start = start, count = after } }
+  end
+  local first, last, added = hunk(0, 1, 1), hunk(2, 1, 1), hunk(0, 0, 1)
+  package.loaded.diff_ribbons = {
+    attach = function(_, _, opts) decorate = opts.decorate end,
+    get_hunks = function(before)
+      return #before == 0 and { added } or { first, last }
+    end,
+    refresh = function() refreshed = refreshed + 1 end,
+  }
+  local e = { id = "weigh-test", root = root, base = base, result = result, title = "weigh test",
+    check = [[test ! -e .artifact && touch .artifact && head -n1 a | grep -qx required]] }
+  local function check_message(expected)
+    return function() return summary == expected end
+  end
+  local function is_clean()
+    eq(#vim.split(shell("git worktree list"), "\n"), 1, "scratch worktree left behind")
+    eq(shell("git status --porcelain"), "", "main worktree was touched")
+  end
+  agent.show(e)
+  vim.cmd("Sepal weigh")
+  assert(vim.wait(10000, check_message("2 of 3 hunks not needed by the check"), 10), tostring(summary))
+  eq(refreshed, 1)
+  local function status(h)
+    local query = vim.deepcopy(h)
+    query.after.buf = vim.api.nvim_get_current_buf()
+    return decorate(query)
+  end
+  eq(status(first), nil)
+  eq(status(last), { faded = true })
+  vim.cmd.lnext()
+  eq(status(added), { faded = true })
+  is_clean()
+  vim.cmd.tabclose()
+  agent.show(e)
+  eq(status(last), { faded = true })
+  local got = notified(function() vim.cmd("Sepal weigh") end)
+  eq(msgs(got), { "2 of 3 hunks not needed by the check" })
+  eq(refreshed, 1)
+  vim.cmd.tabclose()
+  e.check = "false"
+  agent.show(e)
+  local log = notified(function()
+    summary = nil
+    vim.cmd("Sepal weigh")
+    assert(vim.wait(10000, check_message("ended"), 10))
+  end)
+  assert(vim.tbl_contains(msgs(log), "The check failed on the full result; no ribbons were faded"))
+  eq(status(last), nil)
+  vim.cmd.tabclose()
+  e.check = "touch " .. vim.fn.shellescape(vim.fs.joinpath(T, "weigh-check-started")) .. "; sleep 30"
+  agent.show(e)
+  vim.api.nvim_feedkeys("gW", "x", false)
+  assert(vim.wait(10000, function() return vim.uv.fs_stat(vim.fs.joinpath(T, "weigh-check-started")) end, 10))
+  vim.api.nvim_feedkeys("gW", "x", false)
+  assert(vim.wait(2000, check_message("Hunk weighing cancelled"), 10), tostring(summary))
+  is_clean()
+  vim.cmd.tabclose()
+  package.loaded.diff_ribbons, sepal.progress = old_ribbons, old_progress
+end)
+
 test("<CR> shows the file before | after in diff mode, its files in a location list; ]q next, gf the real one", function()
   local e = newest() -- the one above: a.txt changed, b.txt added
   agent.show(e)

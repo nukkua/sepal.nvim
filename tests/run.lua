@@ -274,6 +274,27 @@ local function clean() -- back to the first commit, nothing in the inbox
   for _, e in ipairs(vim.list_slice(inbox.list(work), 1)) do agent.drop(e) end
 end
 
+test("a repo root ending in whitespace still starts tasks", function()
+  reset()
+  local git = require("sepal.git")
+  local root = vim.fs.joinpath(T, "trailing space ")
+  local sub = vim.fs.joinpath(root, "sub")
+  vim.fn.mkdir(sub, "p")
+  eq(git.run(root, { "init", "-q" }).code, 0)
+  local found, returned
+  git.root_bg(sub, function(r) found, returned = r, true end)
+  assert(vim.wait(10000, function() return returned end, 10))
+  vim.env.SEPAL_EDIT = "echo edited > a.txt"
+  local reason
+  local e = assert(agent.start("Goal: edit in a repo with a trailing space", root, "manual", function(why) reason = why end))
+  idle()
+  assert(not reason, reason)
+  eq(e.status, "ready")
+  eq(e.root, root)
+  eq(found, root)
+  agent.drop(e)
+end)
+
 test("/name in a task sends the skill along: from a SKILL.md path (no frontmatter) or its text", function()
   reset()
   local skill = vim.fs.joinpath(T, "SKILL.md")

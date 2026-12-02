@@ -103,8 +103,8 @@ Wayland, pngpaste on macOS or xclip on X11 to paste clipboard images.
              the agent's default (or a model in `args`); `btw` unset:
              "sonnet". Setting one keeps the other's default. `guide`:
              a guide's model; `orchestrate`: a swarm planner's model.
-             `verify`: the model `v` verifies a swarmed plan's tasks on
-             (unset: the planner's).
+             `verify`: the model `v` verifies a swarm or a ready or landed
+             task on (unset: the planner's).
                                                              *sepal-agents*
 `agents`     the agents :Sepal task asks you to pick from after the kind
              by its `key` (unset: 1, 2… its place in the list), each
@@ -294,7 +294,11 @@ Wayland, pngpaste on macOS or xclip on X11 to paste clipboard images.
                           and git diff command when available. It runs
                           read-only in your repo; <CR> reads the verdict. On
                           `models.verify` (|sepal-models|) or the one m
-                          picks on it
+                          picks on it. On a ready or landed task: pick a
+                          model (an agent's model runs on that agent); a
+                          new btw on it reviews the task's diff against
+                          its task, in a chat of its own. The task stays
+                          as it is
                     m     on a planned swarm, the model of the plan
                           item under the cursor (on the swarm's own
                           line: of every item), from your |sepal-agents|'

@@ -204,7 +204,9 @@ as `planned`, its plan unfolded:
   in your repo). It gets each task's instructions, its status, any check outcome and the `git diff`
   command for any saved result, and says whether the task did what it was asked and what to ask of
   it if not. `<CR>` reads the verdict under the swarm. It runs on `models.verify`
-  (unset: the planner's model); `m` on the swarm picks another model.
+  (unset: the planner's model); `m` on the swarm picks another model. `v` on a ready or landed task: pick a model
+  (an agent's model runs on that agent, `models.verify` comes first) and a new btw on it reviews the
+  task's diff against its task, in a chat of its own; the task stays as it is.
 - `r` asks for a different plan, `<CR>` reads the agent's whole reply. A reply without a `Plan:`
   list fails; `r` asks again.
 
@@ -230,7 +232,7 @@ require("sepal").setup({
   worktrees = vim.fn.stdpath("state") .. "/sepal", -- where worktrees and the inbox live
   task_sharpen = nil,  -- argv: rough task on stdin -> finished task on stdout (see Tasks)
   max_running = 3,     -- concurrent feats (at least 1); the rest wait as "queued"
-  models = { btw = "sonnet" }, -- each task kind's --model; implement = nil: Claude Code's default (or args'); guide: g's; orchestrate: the swarm planner's; verify: v's (nil: the planner's)
+  models = { btw = "sonnet" }, -- each task kind's --model; implement = nil: Claude Code's default (or args'); guide: g's; orchestrate: the swarm planner's; verify: v's (nil: the planner's; on a ready or landed task the one v's picker starts on)
   agents = nil,        -- agents :Sepal task asks you to pick from (see Pi)
   panel_width = 46,    -- :Sepal panel's width: columns, or a share of the editor's: "30%" (or 0.3)
   sakura = true,       -- blossom colors for sepal's accents; false: use theme links for those groups

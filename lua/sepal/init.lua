@@ -18,7 +18,7 @@ local C = {
   worktrees = vim.fs.joinpath(vim.fn.stdpath("state"), "sepal"), -- where worktrees and the inbox live
   task_sharpen = nil,  -- argv: rough task on stdin -> finished task on stdout; <c-c><c-s> in a task runs it
   max_running = 3,     -- tasks running at once, the rest wait in a queue; nil: no limit
-  models = {},         -- task kind -> its --model: implement (nil: the agent's default, or args'), btw, guide, orchestrate (the swarm planner), verify (v on a swarm; nil: the planner's)
+  models = {},         -- task kind -> its --model: implement (nil: the agent's default, or args'), btw, guide, orchestrate (the swarm planner), verify (v on a swarm, nil: the planner's; v on a ready or landed task starts its picker on it)
   agents = nil,        -- the agents :Sepal task asks you to pick from, { cmd = "pi", model = "devin/fusion", args = {…}, name = "fusion", key = "p" }; nil: cmd
   panel_width = 46,    -- :Sepal panel's width: columns (46), a share of the editor's ("30%" or 0.3)
   sakura = true,       -- blossom pinks for sepal's accents; false: only your colorscheme's colors

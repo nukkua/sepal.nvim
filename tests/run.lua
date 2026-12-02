@@ -2291,7 +2291,17 @@ test("s (swarm) orchestrates: the agent plans the tasks and their models; edit t
   local pr = prompts()
   assert(pr:find("1. Shout two · landed · `test -n ok` passes", 1, true) and pr:find("   Changes: git diff " .. l[1].base0 .. " " .. l[1].result, 1, true), pr)
   assert(e.verdict:find("Did it.", 1, true), e.verdict)
-  eq(msgs(notified(function() agent.verify(l[1]) end)), { "only a swarmed plan verifies its tasks" })
+  -- v on a landed task: a btw on the model picked reviews its diff in a chat of its own; it stays landed
+  reset()
+  local t, pick = l[1], sepal.pick_model
+  sepal.pick_model = function(_, _, set) set("opus") end
+  got = msgs(notified(function() agent.verify(t); idle() end))
+  sepal.pick_model = pick
+  local v = inbox.list(work)[1]
+  eq({ t.status, t.verify_model, v.kind, v.title, v.status }, { "landed", "opus", "btw", "verify upper case line two", "answered" })
+  assert(args()[1]:find("^%-%-permission%-mode plan .*%-%-model opus"), args()[1])
+  assert(prompts():find("git diff " .. t.base0 .. " " .. t.result, 1, true), prompts())
+  eq(msgs(notified(function() agent.verify({ id = "x", status = "failed" }) end)), { "only a swarmed plan or a ready or landed task verifies" })
   sepal.clean()
   eq(#inbox.list(work), 0) -- a swarmed orchestrate is over
   sepal.config().agents = nil

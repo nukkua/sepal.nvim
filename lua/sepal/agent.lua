@@ -971,10 +971,27 @@ function M.swarm(e)
 end
 
 -- v: the planner checks what each swarmed task did against what it asked of it, in its own chat
--- (read-only, in your repo), on the verify model (see model). The plan stays swarmed
+-- (read-only, in your repo), on the verify model (see model). The plan stays swarmed.
+-- On a ready or landed feat: a btw on the model you pick (an agent's model runs on that agent) reviews
+-- its changes against its task, in a chat of its own; the feat stays as it is
 function M.verify(e)
-  if e.kind ~= "orchestrate" or e.status ~= "swarmed" then return notify("only a swarmed plan verifies its tasks") end
   if M.running(e) then return notify("it's still verifying") end
+  if (e.status == "ready" or e.status == "landed") and e.result then
+    return require("sepal").pick_model(e.title .. " verify model", e.verify_model or (C().models or {}).verify, function(m)
+      e.verify_model = m
+      inbox.changed(e)
+      local a
+      for _, x in ipairs(C().agents or {}) do if m and x.model == m then a = x break end end
+      a = a or { cmd = e.agent and e.agent.cmd, args = e.agent and e.agent.args, model = m }
+      local text = table.concat({ "Goal: verify " .. e.title,
+        "Another agent did the task below. Did it do all the task asked, and is it right?",
+        ("Read its changes with `git diff %s %s`; change nothing. Say ok or what's wrong or missing."):format(e.base0 or e.landed and e.landed.from or e.base, e.result),
+        "", "---", "", e.task }, "\n")
+      local _, why = M.start(text, e.root, nil, nil, "btw", a)
+      if why then notify(why, ERROR) end
+    end)
+  end
+  if e.kind ~= "orchestrate" or e.status ~= "swarmed" then return notify("only a swarmed plan or a ready or landed task verifies") end
   local p = { "Verify the tasks your plan was swarmed into: did each do what you asked of it, and do they fit together?",
     "Read each one's changes with the git diff under it; change nothing. For each task, say ok or what's wrong or missing,"
       .. " then what to ask of it to fix that.", "" }

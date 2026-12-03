@@ -388,6 +388,8 @@ local function decide(root, files, blob, on_done)
       if cur == new and mode == f.newmode then c.skip = true
       elseif cur == old and mode == f.oldmode then c.content, c.mode = new, f.newmode
       else c.conflict, c.preserve = true, true end
+    elseif status == "D" and mode ~= "000000" and mode ~= f.oldmode then
+      c.conflict, c.preserve = true, true
     elseif cur == new then c.skip, c.content = mode == c.mode, cur -- content already like that; the mode may differ
     elseif cur == old then c.content = new -- you didn't touch it: take theirs (or delete)
     elseif new == nil or cur == nil then c.conflict, c.content = true, cur -- deleted on one side, changed on the other

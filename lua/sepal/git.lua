@@ -18,24 +18,22 @@ function M.run(dir, args, o)
   end)
   return ok and r or { code = -1, stdout = "", stderr = tostring(r) }
 end
-local function out(dir, args, o)
-  local r = M.run(dir, args, o)
-  if r.code ~= 0 then return nil, vim.trim(r.stderr or "") end
-  return vim.trim(r.stdout)
-end
-
 -- the repo's top directory, as buffer names spell it (git resolves symlinks, a cwd reached
 -- through one doesn't), or nil outside a repo
 local roots = {} -- cwd -> its root: every :Sepal command asks; only found ones are kept (a `git init` later counts)
-function M.root(cwd)
-  local known = roots[cwd]
-  if known and vim.uv.fs_stat(vim.fs.joinpath(known, ".git")) then return known end
-  local root = out(cwd, { "rev-parse", "--show-toplevel" })
+local ROOT_ARGS = { "rev-parse", "--show-toplevel" }
+local function remember_root(cwd, r)
+  local root = r.code == 0 and (r.stdout:gsub("\n$", "")) or nil
   if not root or root == "" then roots[cwd] = nil; return nil end
   local real = vim.uv.fs_realpath(cwd)
   if real and vim.startswith(real, root) and vim.endswith(cwd, real:sub(#root + 1)) then root = cwd:sub(1, #cwd - (#real - #root)) end
   roots[cwd] = root
   return root
+end
+function M.root(cwd)
+  local known = roots[cwd]
+  if known and vim.uv.fs_stat(vim.fs.joinpath(known, ".git")) then return known end
+  return remember_root(cwd, M.run(cwd, ROOT_ARGS, { binary = true }))
 end
 
 -- git in dir off the main loop: on_done(r) runs on it
@@ -48,13 +46,8 @@ end
 function M.root_bg(cwd, cb)
   local known = roots[cwd]
   if known and vim.uv.fs_stat(vim.fs.joinpath(known, ".git")) then return vim.schedule(function() cb(known) end) end
-  bg(cwd, { "rev-parse", "--show-toplevel" }, nil, function(r)
-    local root = r.code == 0 and vim.trim(r.stdout) or nil
-    if not root or root == "" then roots[cwd] = nil; return cb(nil) end
-    local real = vim.uv.fs_realpath(cwd)
-    if real and vim.startswith(real, root) and vim.endswith(cwd, real:sub(#root + 1)) then root = cwd:sub(1, #cwd - (#real - #root)) end
-    roots[cwd] = root
-    cb(root)
+  bg(cwd, ROOT_ARGS, { binary = true }, function(r)
+    cb(remember_root(cwd, r))
   end)
 end
 

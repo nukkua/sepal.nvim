@@ -5,6 +5,13 @@ in a git worktree, so your files never change while it works. sepal runs the tas
 if it passes, the result lands in your work tree as unstaged changes. You review them with the git
 tools you already use. Keep working while the agent runs, or open its terminal to watch it.
 
+## Demo
+
+[![Sepal demo: draft a swarm, run two tasks in parallel, then land and review the checked changes](doc/demo.gif)](doc/demo.mp4)
+
+[Watch the MP4](doc/demo.mp4) or try the same workflow with a simulated agent:
+`nvim -u tests/demo.lua` from this repository.
+
 ## Requirements
 
 - Neovim 0.12+

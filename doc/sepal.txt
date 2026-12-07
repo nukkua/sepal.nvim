@@ -9,6 +9,9 @@ it passes, the result lands in your work tree as unstaged changes, to review
 with the git tools you already use. You hear about it when it's landed or
 when something needs you. |:Sepal-inbox| lists every task.
 
+The README demo shows a swarm from draft to review:
+https://github.com/nukkua/sepal.nvim#demo
+
 Requirements: Neovim 0.12+, Claude Code or Pi (|sepal-agents|), and
 Git with `git cat-file --batch -Z` support.
 Optional: fff.nvim to pick files, fidget.nvim for progress and info

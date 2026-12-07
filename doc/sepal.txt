@@ -13,10 +13,11 @@ The README demo shows a swarm from draft to review:
 https://github.com/nukkua/sepal.nvim#demo
 
 Requirements: Neovim 0.12+, Claude Code or Pi (|sepal-agents|), and
-Git with `git cat-file --batch -Z` support.
+Git with `git cat-file --batch -Z` support. Checks and preparation use sh.
 Optional: fff.nvim to pick files, fidget.nvim for progress and info
-notifications, blink.cmp for skill completion (|sepal-skills|); wl-paste on
-Wayland, pngpaste on macOS or xclip on X11 to paste clipboard images.
+notifications, blink.cmp for skill completion (|sepal-skills|),
+diff-ribbons.nvim for task review (|sepal-diff_ribbons|); wl-paste on Wayland,
+pngpaste on macOS or xclip on X11 to paste clipboard images.
 
 ==============================================================================
 2. TUTORIAL                                                   *sepal-tutorial*
@@ -113,15 +114,16 @@ Wayland, pngpaste on macOS or xclip on X11 to paste clipboard images.
              by its `key` (unset: 1, 2… its place in the list), each
              `{ cmd = "claude" | argv, model = "…", args = {…}, name = "…",
              key = "s" }`. Its model wins over the kind's entry in `models`.
-             Its args replace `args`, which only apply globally to Claude
-             Code. Unset: `cmd`. One: used without asking. An executable
+             Its args replace `args`. Without per-agent args, Claude Code
+             uses the global args and Pi uses none. Unset: `cmd`.
+             One: used without asking. An executable
              named pi (or pi-…, pi_…, pi.…) runs the Pi coding agent with
              sepal's extension (lua/sepal/pi.js): its activity, questions,
              stop/abort and context usage reach sepal as hook events. Devin
              models work as Pi model ids, including thinking suffixes:
              devin/fusion, devin/fusion:high, devin/swe-2,
              devin/claude-opus-5-5, devin/gpt-5, or a fusion sidekick name.
-             Btw, guide and swarm runs are read-only: any --tools in the
+             Btw, guide and swarm runs are read-only: any --tools or -t in the
              agent's args is replaced with
              `--tools +grep,+find,+ls,-edit,-write`, and the extension
              blocks writes, unsafe shell commands and destructive tools.
@@ -314,7 +316,9 @@ Wayland, pngpaste on macOS or xclip on X11 to paste clipboard images.
                           it. On a swarmed one, the model v verifies on.
                           On any other task, the model of its next run:
                           a queued one starts on it, r and c use it.
-                          Unlike a plan item or draft, it keeps its agent
+                          Picking an agent's model also selects that agent.
+                          Switching between Claude Code and Pi clears the
+                          saved chat reference for that task.
                     dd    drop it, once you :w (u before :w takes it
                           back): the inbox is edited like oil.nvim.
                           Running tasks stay
@@ -366,7 +370,8 @@ Wayland, pngpaste on macOS or xclip on X11 to paste clipboard images.
                   with each eligible text hunk reverted on its own. A thin
                   ribbon means the check still passed, not that the change
                   is unnecessary. Requires a recent diff-ribbons.nvim
-                  and a passing baseline. Does not run prepare or change
+                  with Neovim's internal diff ('diffexpr' unset) and a
+                  passing baseline. Does not run prepare or change
                   your worktree. Unsupported changes are skipped. Press
                   gW again to cancel; results are reused for that revision
                   in the same Neovim session.
@@ -383,7 +388,7 @@ Wayland, pngpaste on macOS or xclip on X11 to paste clipboard images.
 Lua: `require("sepal").task(range, lines, kind, agent)` (no picker; kind
 "implement", "btw", "guide" or "orchestrate"; agent: an entry in `agents`).
 `.pick(range)` is :Sepal task; `.inbox()`, `.land()`, `.undo()`, `.open()`,
-`.panel()`, `.stop()`, `.clean()`, `.qf()` are the other commands.
+`.panel()`, `.stop()`, `.clean()`, `.qf()`, `.weigh()` are the other commands.
 `.draft()` returns the open draft buffer or nil.
 
                                                   *sepal-status* *SepalChanged*

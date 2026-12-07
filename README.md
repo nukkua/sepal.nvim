@@ -1,9 +1,13 @@
 # sepal.nvim
 
-Delegate, verify, land. You write a task next to your code and Claude Code or Pi works on it
-in a git worktree, so your files never change while it works. sepal runs the task's check itself, and
-if it passes, the result lands in your work tree as unstaged changes. You review them with the git
-tools you already use. Keep working while the agent runs, or open its terminal to watch it.
+Delegate, verify, land. You write a task in Neovim and Claude Code or Pi works on it in a separate
+Git worktree, leaving your files alone while it works. sepal runs the task's check and can land the
+result as unstaged changes, or wait for you to review it first. Keep working while the agent runs,
+or open its terminal to watch it.
+
+Run tasks in parallel with a swarm, or ask a read-only question or get an implementation guide.
+The inbox keeps tasks, check results and agent decisions across restarts; review a task's diff there
+or use the Git tools you already use.
 
 ## Demo
 
@@ -15,11 +19,13 @@ tools you already use. Keep working while the agent runs, or open its terminal t
 ## Requirements
 
 - Neovim 0.12+
-- [Claude Code](https://claude.com/claude-code), or the Pi coding agent (`pi`, see Pi)
-- Git with `git cat-file --batch -Z` support (tasks run in worktrees, so your project has to be a Git repo)
+- [Claude Code](https://claude.com/claude-code) (`claude`, the default) or the [Pi coding agent](https://pi.dev/) (`pi`), installed and usable from Neovim
+- Git with `git cat-file --batch -Z` support, and a Git repo to work in
+- `sh` for checks and worktree preparation
 - optional: [fff.nvim](https://github.com/dmtrKovalenko/fff.nvim) to pick files for a task
 - optional: [fidget.nvim](https://github.com/j-hui/fidget.nvim) for progress and info notifications
 - optional: [blink.cmp](https://github.com/Saghen/blink.cmp) for skill completion (see Skills)
+- optional: [diff-ribbons.nvim](https://github.com/nukkua/diff-ribbons.nvim) for review ribbons, hunk actions and weighing hunks against a check
 - optional: `wl-paste` (Wayland), `pngpaste` (macOS), or `xclip` (X11) to paste clipboard images
 
 ## Install
@@ -31,6 +37,11 @@ vim.pack.add({ "https://github.com/nukkua/sepal.nvim" })
 -- lazy.nvim
 { "nukkua/sepal.nvim", opts = {} }
 ```
+
+These examples use Claude Code. To use Pi, add `require("sepal").setup({ cmd = { "pi" } })` after
+`vim.pack.add()`, or set `opts = { cmd = { "pi" } }` in the lazy.nvim spec. If a model name set by
+sepal (such as the default `models.btw = "sonnet"`) isn't available in Pi, set that kind's model
+or configure `agents` with a Pi model. Run `:checkhealth sepal` to check your setup.
 
 ## Tutorial
 
@@ -45,9 +56,9 @@ vim.keymap.set("n", "<leader>ai", "<cmd>Sepal inbox<cr>", { desc = "Agent: inbox
 
 **2. Write a task.** Select the code you mean (or don't) and press `<leader>as`, then pick what
 kind of task it is: `s` swarm (a bigger job, planned as tasks for an agent swarm, see Swarm), `f`
-feat (a change, below), `b` btw (a question, see Btw) or `g` guide (a guide you code from, see Guide). Each kind shows the logo and model
-of the agent that will run it; with several `agents` you pick the agent next, each shown with its
-logo and model (see Pi). Any other key cancels. A buffer opens above your code:
+feat (a change, below), `b` btw (a question, see Btw) or `g` guide (a guide you code from, see Guide).
+When there's no agent picker, each kind shows the agent's logo and model (or name); with several
+`agents`, you pick the agent next (see Pi). Any other key cancels. A buffer opens above your code:
 
 ```
 Goal: Finish queued tasks in ThreadPool::shutdown() before stopping, refuse new ones.
@@ -83,7 +94,7 @@ Keep coding. You can send more tasks, and they run in parallel, each in its own 
 `max_running`, the rest wait as `queued`). Outside a git repo, or if your work tree can't be saved,
 the task comes back in its buffer.
 
-**4. It lands.** When the check passes:
+**4. It lands.** When the check passes and the change applies cleanly:
 
 ```
 ✔ landed: Finish queued tasks… · 2 files +31 −4 · make test ✔
@@ -92,8 +103,8 @@ the task comes back in its buffer.
 ```
 
 The changes are now in your files, unstaged. The lines starting with `·` are the decisions the
-agent made on its own. Nobody was there to answer its questions, so it lists them for you. They're
-the part worth reading.
+agent made on its own. To review before landing, send with `<c-c><c-w>` instead: the result waits
+as `ready` in the inbox until you press `L`.
 
 **5. Review it like a teammate's change.** `git diff`, gitsigns, fugitive: whatever you use. Don't
 like it? `:Sepal undo` takes it back out. Your own edits since the task started stay in both
@@ -135,19 +146,22 @@ subagents`).
 - `o` shows the agent at work (once it's done: its chat). See Watching.
 - `x` stops a running or queued task (including preparation or checking; work so far is kept),
   or closes its chat.
-- `m` picks the model of the task's next run: a queued one starts on it, `r` and `c` use it. On a
-  planned swarm it picks the plan item's model (all of them on the plan's own line). Unlike the
-  draft picker or a plan item's picker, changing an existing task's model doesn't switch its agent.
+- `m` picks the model of the task's next run: a queued task starts on it; `r` and `c` use it
+  for tasks that have already started. Picking a model from `agents` also selects that agent.
+  Switching between Claude Code and Pi clears the task's saved chat reference, since the new agent
+  can't resume it. On a planned swarm, `m` picks a plan item's model (all of them on the plan's own
+  line); on a swarmed plan, it picks the verification model.
 - `L` lands a task, `U` takes a landed one back out, `C` drops the tasks that are over (`:Sepal clean`).
 - `<CR>` reviews what the task changed in a new tab: each file's `base` and `result` side by side, all of them
   in a location list (it looks like the quickfix one) with their `+`/`−` counts (`]q` `[q` or `]l` `[l` next file, `]c` next change, `gf` the file in
   your work tree, `q` closes). A decision that ends in `(path:line)` shows above that line.
-  Install [diff-ribbons.nvim](https://github.com/nukkua/diff-ribbons.nvim) to connect matching
-  changes across the panes. From a changed line, `:DiffRibbonsApply` applies that hunk and
+  With [diff-ribbons.nvim](https://github.com/nukkua/diff-ribbons.nvim), ribbons connect matching
+  changes across the panes. With hunk actions supported, `:DiffRibbonsApply` applies the current hunk and
   `:DiffRibbonsRevert` reverses it in your local buffer (`gf` opens it; write to save). These
   actions do not change the task result or stage anything. They require an existing text file
   and refuse overlapping edits or changes to file line endings.
-  With a recent diff-ribbons.nvim, `gW` (or `:Sepal weigh`) runs the task's check on the full
+  With a recent diff-ribbons.nvim and Neovim's internal diff (`diffexpr` unset),
+  `gW` (or `:Sepal weigh`) runs the task's check on the full
   result and then once per eligible text hunk with just that hunk reverted. If the check still
   passes, the ribbon becomes a thin line: **this check** didn't need that hunk, not proof the
   change is unnecessary. This runs in a disposable worktree without the task's prepare step;
@@ -200,8 +214,7 @@ as `planned`, its plan unfolded:
   configured model, otherwise the feat's default) or `o` one you type (`d` and `o` move to `-` and
   `/` when an agent uses those keys). `m`
   on the swarm's own line changes all of them. You can also edit the `[model]` in the line and `:w`.
-  `dd` an item (or move it) and `:w` drops (or reorders) it. On any other task `m` picks the model of
-  its next run: a queued one starts on it, `r` and `c` use it.
+  `dd` an item (or move it) and `:w` drops (or reorders) it.
 - `s` swarms it: each item becomes a task of its own, run with its model and checked with its
   `Done when:` (the swarm's own if it has none). Each is told the plan's other tasks, so it does only
   its part. All of them start from one snapshot of your work
@@ -229,14 +242,14 @@ tasks. `SEPAL_DEMO_REAL=1 nvim -u tests/demo.lua` uses the real Claude Code inst
 
 ```lua
 require("sepal").setup({
-  cmd = { "claude" },                            -- the agent: claude or pi
+  cmd = { "claude" },                           -- agent executable and any leading arguments
   args = { "--permission-mode", "acceptEdits" }, -- added to each Claude Code run (see Permissions)
   auto_mode = false,   -- true: Claude auto mode for feats and their chats; other kinds stay read-only
   check = nil,         -- the check for tasks without a `Done when:` line, e.g. "make test"
   retries = 1,         -- when the check fails, the agent gets its output and this many more tries
   land = "auto",       -- fallback when no mode was chosen (e.g. :Sepal qf); "manual" waits for L
   prepare = nil,       -- shell command run in each new worktree first ($SEPAL_ROOT is your repo)
-  worktrees = vim.fn.stdpath("state") .. "/sepal", -- where worktrees and the inbox live
+  worktrees = vim.fs.joinpath(vim.fn.stdpath("state"), "sepal"), -- where worktrees and the inbox live
   task_sharpen = nil,  -- argv: rough task on stdin -> finished task on stdout (see Tasks)
   max_running = 3,     -- concurrent feats (at least 1); the rest wait as "queued"
   models = { btw = "sonnet" }, -- each task kind's --model; implement = nil: Claude Code's default (or args'); guide: g's; orchestrate: the swarm planner's; verify: v's (nil: the planner's; on a ready or landed task the one v's picker starts on)
@@ -265,11 +278,11 @@ stops the task with what it did kept. Devin models work as Pi model ids, includi
 `devin/fusion`, `devin/fusion:high`, `devin/swe-2`, `devin/claude-opus-5-5`, `devin/gpt-5`, or a
 fusion sidekick name such as `fusion-claude-opus-5-5-medium-sidekick-swe-2-high`.
 
-Btw, guide and swarm runs are read-only in your repo: sepal replaces any `--tools` in the agent's
+Btw, guide and swarm runs are read-only in your repo: sepal replaces any `--tools` or `-t` in the agent's
 `args` with `--tools +grep,+find,+ls,-edit,-write`, and the extension blocks writes, unsafe shell
 commands and destructive tools. The same gate is added when those chats are opened. An agent's
-`model` wins over the kind's entry in `models`; its `args` replace the global `args`, which only
-apply to Claude Code.
+`model` wins over the kind's entry in `models`; its `args` replace the global `args`.
+Without per-agent `args`, Claude Code uses the global `args` and Pi uses none.
 
 ```lua
 agents = {
@@ -329,7 +342,7 @@ comes from `check` or the detected test command; landing follows `land`.
 
 1. **Start**: your work tree (uncommitted and untracked files too) is saved as a commit, through a
    temporary index. Your own index and branches aren't touched. The agent gets a worktree of that
-   commit, so it starts from exactly what you see.
+   commit, so it starts from the saved files on disk, not unsaved Neovim buffers.
 2. **Work**: the agent runs interactively in a hidden terminal with the task, plus a few rules from sepal: it's alone, it
    should make the smallest complete change that follows the codebase's conventions and cover new
    non-trivial logic with a small test. It shouldn't commit, push, switch branches or run the full
@@ -503,7 +516,7 @@ The numbers are the agent's own, never estimates:
 
 - Claude Code: the statusLine JSON (sepal sets its own statusLine in its hidden terminals, so your
   statusline doesn't show there): `current_usage` (input + cache creation + cache read) against
-  `context_window_size`, the model's window. Its percent is Claude Code's `used_percentage`.
+  `context_window_size`, the model's window. sepal calculates the percentage from those counts.
 - Pi: the extension's `getContextUsage()` at the start and end of a turn. When Pi reports no window
   size, there is no bar, only the count: `42k · no limit: Pi reported none`.
 
@@ -514,15 +527,16 @@ inbox store) after the task finishes.
 
 `:checkhealth sepal` checks Neovim, git, `cmd`, `args`, `check`, `retries`, `land`, `prepare`,
 `max_running`, `models`, `agents` and their executables, swarm models, `task_sharpen`, `panel_width`, `sakura`,
-`highlights`, `icons`, fidget.nvim and fff.nvim. It also reports `auto_mode` when enabled, where
-worktrees and the inbox live, where the context bar reads from, and the worktree trust prompt.
+`highlights`, `icons`, fidget.nvim and fff.nvim. It checks that Git is executable, not that it
+supports `cat-file --batch -Z`. It also reports `auto_mode` when enabled, where worktrees and the
+inbox live, where the context bar reads from, and the worktree trust prompt.
 
 ## Lua
 
 `require("sepal")`: `.pick(range)` is `:Sepal task`; `.task(range, lines, kind, agent)` opens a draft
 without the picker (`kind`: `"implement"`, `"btw"`, `"guide"` or `"orchestrate"`); `.inbox()`, `.panel()`,
-`.land()`, `.undo()`, `.open()`, `.stop()`, `.clean()` and `.qf()` are the commands; `.status()` is the
-statusline; `.draft()` is the open task draft's buffer (nil when none).
+`.land()`, `.undo()`, `.open()`, `.stop()`, `.clean()`, `.qf()` and `.weigh()` are the commands;
+`.status()` is the statusline; `.draft()` is the open task draft's buffer (nil when none).
 
 ## Tests
 

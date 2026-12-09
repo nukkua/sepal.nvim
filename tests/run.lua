@@ -2014,6 +2014,16 @@ test("c continues a task nvim quit on: what its worktree had is kept, the agent 
   eq(msgs(notified(function() agent.resume(e) end)), { "it wasn't cut short: r replies to it" })
 end)
 
+test("prepare excludes its own file, not task output in the same new directory", function()
+  clean(); reset()
+  sepal.config().prepare = "mkdir shared && touch shared/prepared"
+  vim.env.SEPAL_EDIT = "echo work > shared/output"
+  run({ "Goal: add output beside the prepared file" })
+  sepal.config().prepare = nil
+  eq({ status = newest().status, output = file("shared/output"), prepared = file("shared/prepared") },
+    { status = "landed", output = "work\n" })
+end)
+
 -- a task whose check sleeps: it passes only with prepare's file there, and logs the commit it ran on
 local function slow_check(fixed)
   vim.env.SEPAL_EDIT = [[printf 'new\n' > c.txt]]

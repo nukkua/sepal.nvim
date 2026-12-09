@@ -436,8 +436,8 @@ require("sepal").setup({
 ## Worktrees need your dependencies
 
 A new worktree has your tracked and untracked files, but not ignored ones like `node_modules`,
-`target` or `.env`. Use `prepare` to bring them in. Whatever it creates isn't counted as the
-agent's work:
+`target` or `.env`. Use `prepare` to bring them in. Files it creates aren't counted as the
+agent's work, but new files the agent adds to the same directory are:
 
 ```lua
 require("sepal").setup({ prepare = 'ln -s "$SEPAL_ROOT/node_modules" node_modules' })

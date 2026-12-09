@@ -261,7 +261,7 @@ end
 
 -- dir's porcelain status ("" on failure) to cb, off the main loop
 function M.status_bg(dir, cb)
-  bg(dir, { "status", "--porcelain=v1", "-z", "--untracked-files=normal" }, { binary = true }, function(r)
+  bg(dir, { "status", "--porcelain=v1", "-z", "--untracked-files=all" }, { binary = true }, function(r)
     cb(r.code == 0 and r.stdout or "")
   end)
 end

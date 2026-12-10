@@ -200,6 +200,35 @@ function M.tick() return ticks end
 local function cfg_icon(...) return require("sepal").icon(...) end
 local NS = vim.api.nvim_create_namespace("sepal.inbox")
 local HELP = "<CR> diff  L land  U undo  :w apply  u revert  r reply  c continue  o watch/chat  x stop  s swarm  v verify  m model  C clean  za fold  q close"
+local KEYS_NS = vim.api.nvim_create_namespace("sepal.inbox.keys")
+-- the keys that do something on e (the same guards as agent.lua's), then those for the whole inbox
+function M.keys(e)
+  local agent, k = require("sepal.agent"), {}
+  local function add(on, key) if on then k[#k + 1] = key end end
+  local live, ro = agent.running(e) or e.status == "queued", e.kind == "btw" or e.kind == "guide" or e.kind == "orchestrate"
+  add(not live and (ro and e.answer or not ro and e.result), "<CR> diff")
+  add(not live and not ro and e.result and e.status ~= "landed", "L land")
+  add(not live and e.status == "landed", "U undo")
+  add(not live and e.session, "r reply")
+  add(not live and vim.tbl_contains({ "interrupted", "stopped", "error" }, e.status), "c continue")
+  add(live or e.session, live and "o watch" or "o chat")
+  add(live, "x stop")
+  add(e.kind == "orchestrate" and e.status == "planned", "s swarm")
+  add(not live and ((e.status == "ready" or e.status == "landed") and e.result or e.kind == "orchestrate" and e.status == "swarmed"), "v verify")
+  add(true, "m model")
+  return table.concat(k, "  ") .. "  :w apply  u revert  C clean  za fold  q close"
+end
+-- over the help line: the keys for the task under the cursor (every key on no task)
+local function keys_hint(b, w)
+  vim.api.nvim_buf_clear_namespace(b, KEYS_NS, 0, 1)
+  if not vim.api.nvim_win_is_valid(w) or vim.api.nvim_win_get_buf(w) ~= b or vim.bo[b].modified then return end
+  local id = (vim.b[b].sepal_rows or {})[vim.api.nvim_win_get_cursor(w)[1]]
+  local e = id and M.find(vim.b[b].sepal_inbox, id)
+  if not e then return end
+  local text = M.keys(e)
+  vim.api.nvim_buf_set_extmark(b, KEYS_NS, 0, 0, { virt_text = { { text .. (" "):rep(math.max(0, #HELP - #text)), "SepalDim" } },
+    virt_text_pos = "overlay" })
+end
 -- an orchestrate's plan item under it: "    2. [sonnet] title"; edit the model in it (or dd it) and :w
 local PLAN = "^%s+(%d+)%.%s*%[([^%]]*)%]"
 local function plan_line(i, p) return ("%d. [%s] %s"):format(i, p.model or "default", p.title) end
@@ -473,6 +502,7 @@ draw = function()
       if marks[row] then local k = tkey(lines[row]); ids[k] = ids[k] or {}; table.insert(ids[k], id) end
     end
     vim.b[b].sepal_rows = rows
+    keys_hint(b, w)
     heads = new_heads
     prev_inbox = { buf = b, win = w, root = root, lines = lines, rows = rows, heads = heads, row_marks = row_marks }
     return
@@ -494,6 +524,7 @@ draw = function()
   vim.api.nvim_buf_clear_namespace(b, NS, 0, -1)
   for row = 1, #lines do set_marks(row) end
   vim.b[b].sepal_rows = rows
+  keys_hint(b, w)
   heads = new_heads
   prev_inbox = { buf = b, win = w, root = root, lines = lines, rows = rows, heads = heads, row_marks = row_marks }
   vim.api.nvim_win_call(w, function()
@@ -670,6 +701,7 @@ function M.open(root)
     vim.bo[b].filetype, vim.bo[b].buftype = "sepal-inbox", "acwrite"
     vim.api.nvim_buf_set_name(b, "sepal://inbox")
     vim.api.nvim_create_autocmd("BufWriteCmd", { buffer = b, callback = function() M.write(b) end })
+    vim.api.nvim_create_autocmd({ "CursorMoved", "TextChanged" }, { buffer = b, callback = function() keys_hint(b, vim.api.nvim_get_current_win()) end })
     local agent = require("sepal.agent")
     local function on(f) return function() local e = M.current(); if e then f(e) end end end
     local o = function(desc) return { buffer = b, desc = desc, nowait = true } end

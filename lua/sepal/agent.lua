@@ -55,11 +55,13 @@ local function cmd(extra, mode, e)
   end
   return vim.list_extend(base(e), a)
 end
--- the model for e's kind (models option), after args: it wins over a --model there
+-- the model and effort for e's kind (models and effort options), after args: they win over args'
 -- a swarm verifying its tasks (v): its verify model (m on it), else models.verify, else its own
 local function model(e)
   local m = e.verifying and (e.verify_model or (C().models or {}).verify) or e.agent and e.agent.model or (C().models or {})[e.kind or "implement"]
-  return m and { "--model", m } or {}
+  local a = m and { "--model", m } or {}
+  local eff = claude(e) and (C().effort or {})[e.verifying and "verify" or e.kind or "implement"] -- Pi has no --effort
+  return eff and vim.list_extend(a, { "--effort", eff }) or a
 end
 -- a btw (a question) and an orchestrate (a swarm) read your repo itself and change nothing
 local function readonly(kind) return kind == "btw" or kind == "guide" or kind == "orchestrate" end
@@ -168,20 +170,9 @@ How to answer this (from sepal, not part of the request): produce an implementat
 implementation. The human writes the code; you draw the map and explain the terrain, as a well-written
 onboarding ticket for a senior engineer new to this codebase, not a tutorial.
 
-Hard rules:
-- Don't create, edit or write code, config or tests: investigate and explain only.
-- Read the actual code first. Never guess at file names, signatures or call sites: locate them.
-- The reader is a senior engineer: explain architecture, intent, trade-offs and non-obvious coupling,
-  never language syntax, the standard library or general programming concepts.
-- Point to specific anchors: file path + function/block (and line range if stable).
-- When something is genuinely ambiguous, surface it as a decision for the human; don't silently pick.
-
-Workflow:
-1. Restate the request in 1-2 sentences, what's in and out of scope. Too vague to scope: ask up to 3 sharp questions and stop.
-2. Map only the slice it touches: entry points, modules/functions, data flow, the conventions to mirror.
-3. Trace the change from its entry point to every place it ripples: callers, shared state, persistence,
-   public contracts, tests that will break; note the hidden coupling.
-4. Write the guide in the template below; 5. its verification; 6. its open decisions.
+Don't create, edit or write code, config or tests. Anchor every point to the real code (path +
+function, lines when stable); explain architecture, intent, trade-offs and coupling, not syntax. If the
+request is too vague to scope, ask up to 3 sharp questions and stop.
 
 Answer in exactly this form (markdown):
 # Guide: <short title of the change>
@@ -226,15 +217,10 @@ local function notes(e, again)
   local n = { "", "---", "How to work on this (from sepal, not part of the task):",
     "- You're in a git worktree: edit here, decide instead of asking. Don't commit, push or switch branches.",
     "- Your shell starts in the worktree: never `cd` to its path.",
-    "- The smallest change that fully does the task. First read the code it touches and list every place the change must reach:"
-      .. " callers, tests, fixtures, config, exports.",
-    "- Prefer, in order: not writing it, what this codebase already has (used its way), the standard library, an installed dependency, the minimum new code."
-      .. " No option, abstraction, wrapper or \"for later\" code nobody asked for; deletion beats addition; keep the codebase's structure and conventions.",
-    "- A bug: grep every caller of what you touch and fix the root cause once, in the shared code. Moved code keeps its error handling and validation.",
-    "- New non-trivial logic (a branch, loop or parser) gets one small test. Comment only the why the code can't show.",
-    "- Never cut validation at trust boundaries, error handling that prevents data loss, security or anything the task asked for." }
-  if e.check then n[#n + 1] = ("- Done when `%s` passes. sepal runs it when you end and sends you its failures:"
-    .. " don't run it yourself (its output costs tokens); to try your change, run only the narrowest test of it."):format(e.check) end
+    "- Match the codebase: its structure, conventions and comment density. The smallest change that fully does the task:"
+      .. " no option, abstraction or \"for later\" code nobody asked for." }
+  if e.check then n[#n + 1] = ("- Done when `%s` passes. sepal runs it when you end and sends you its failures,"
+    .. " so try your change with the narrowest test of it, not the whole check."):format(e.check) end
   n[#n + 1] = "- End with only what the user must know, no summary:"
   n[#n + 1] = "Not done:\n- <left undone or unchecked; drop if nothing>"
   n[#n + 1] = "Assumptions:\n- <a decision the task left open, one per line; end it with (path:line) when it is about one line>\n(or \"Assumptions: none\")"
@@ -435,8 +421,8 @@ local function check(e, wt)
     e.attempts = (e.attempts or 0) + 1
     e.status, e.activity = "running", nil -- saved now (a running one with activity isn't): a quit reads in_check = nil
     inbox.changed(e)
-    agent(e, ("`%s` failed (exit %d):\n```\n%s\n```\nFix it so it passes; same rules as before, and end the same way.")
-      :format(e.check, out.code, e.check_out), wt)
+    agent(e, ("`%s` failed (exit %d):\n```\n%s\n```\nFix it so it passes (fix %d of %d, then it fails); same rules as before, and end the same way.")
+      :format(e.check, out.code, e.check_out, e.attempts, C().retries), wt)
   end))
   if not ok then return finish(e, wt, "error", { error = "could not run the check: " .. tostring(job):match("[^\n]*") }) end
   jobs[e.id].job = job
@@ -969,7 +955,7 @@ end
 function M.verify(e)
   if M.running(e) then return notify("it's still verifying") end
   if (e.status == "ready" or e.status == "landed") and e.result then
-    return require("sepal").pick_model(e.title .. " verify model", e.verify_model or (C().models or {}).verify, function(m)
+    local function run(m)
       e.verify_model = m
       inbox.changed(e)
       local a
@@ -981,7 +967,10 @@ function M.verify(e)
         "", "---", "", e.task }, "\n")
       local _, why = M.start(text, e.root, nil, nil, "btw", a)
       if why then notify(why, ERROR) end
-    end)
+    end
+    local v = (C().models or {}).verify -- set: no question each time
+    if v then return run(v) end
+    return require("sepal").pick_model(e.title .. " verify model", e.verify_model, run)
   end
   if e.kind ~= "orchestrate" or e.status ~= "swarmed" then return notify("only a swarmed plan or a ready or landed task verifies") end
   local p = { "Verify the tasks your plan was swarmed into: did each do what you asked of it, and do they fit together?",

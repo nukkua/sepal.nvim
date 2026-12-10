@@ -55,6 +55,7 @@ pngpaste on macOS or xclip on X11 to paste clipboard images.
     task_sharpen = nil,
     max_running = 3,
     models = { btw = "sonnet" },
+    effort = {},
     agents = nil,
     panel_width = 46,
     sakura = true,
@@ -108,7 +109,12 @@ pngpaste on macOS or xclip on X11 to paste clipboard images.
              "sonnet". Setting one keeps the other's default. `guide`:
              a guide's model; `orchestrate`: a swarm planner's model.
              `verify`: the model `v` verifies a swarm or a ready or landed
-             task on (unset: the planner's).
+             task on (unset: the planner's; on a ready or landed task `v`
+             asks which model, set it to skip the question).
+                                                             *sepal-effort*
+`effort`     each task kind's Claude Code `--effort` (low, medium, high,
+             xhigh, max), same kinds as `models`: `{ orchestrate = "high" }`.
+             Unset: Claude Code's default. Pi gets none.
                                                              *sepal-agents*
 `agents`     the agents :Sepal task asks you to pick from after the kind
              by its `key` (unset: 1, 2… its place in the list), each
@@ -218,8 +224,9 @@ pngpaste on macOS or xclip on X11 to paste clipboard images.
                   each task gets the swarm's `Done when:` when it has none, and
                   they land like it was sent (<c-c><c-c> by themselves,
                   <c-c><c-w> on L). A plan with only one task doesn't wait for
-                  `s`: the task starts at once, landing the same way. Any other
-                  key cancels. With a draft open, it goes to the draft.
+                  `s`: the task starts at once, landing the same way. <CR>
+                  picks the kind (and agent) picked last again, marked
+                  with ●. Any other key cancels. With a draft open, it goes to the draft.
                   To try it by hand: `nvim -u tests/demo.lua` (a throwaway
                   repo, a fake agent that plans two tasks), or
                   `SEPAL_DEMO_REAL=1 nvim -u tests/demo.lua` uses the real
@@ -264,7 +271,8 @@ pngpaste on macOS or xclip on X11 to paste clipboard images.
                                                                *:Sepal-inbox*
 :Sepal inbox      Every task of this repo, newest first, with what to read
                   under each (assumptions, why it needs you, the failing
-                  check's output). In it:
+                  check's output). Its top line lists the keys; on a
+                  task, only those that do something on it. In it:
                     <CR>  everything the task changed, in a new tab: each
                           file's base and result in diff mode, all of them in
                           a location list (]q [q or ]l [l next file, ]c next
@@ -299,8 +307,8 @@ pngpaste on macOS or xclip on X11 to paste clipboard images.
                           and git diff command when available. It runs
                           read-only in your repo; <CR> reads the verdict. On
                           `models.verify` (|sepal-models|) or the one m
-                          picks on it. On a ready or landed task: pick a
-                          model (an agent's model runs on that agent); a
+                          picks on it. On a ready or landed task:
+                          `models.verify`, else pick a model (an agent's model runs on that agent); a
                           new btw on it reviews the task's diff against
                           its task, in a chat of its own. The task stays
                           as it is

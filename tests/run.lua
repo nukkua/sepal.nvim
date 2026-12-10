@@ -185,6 +185,8 @@ local function reset()
   for _, f in ipairs({ "args", "prompts", "cwd", "go" }) do os.remove(T .. "/" .. f) end
   for _, k in ipairs({ "SEPAL_EDIT", "SEPAL_FIX", "SEPAL_HOLD", "SEPAL_FAIL", "SEPAL_ASK", "SEPAL_TRUST", "SEPAL_INTERRUPT", "SEPAL_SUB",
     "SEPAL_REPLY", "SEPAL_REPLAY", "SEPAL_PAUSE", "SEPAL_USAGE" }) do vim.env[k] = nil end
+  local last = require("sepal")._last
+  last.kind, last.agent = nil, nil
 end
 -- a paused fake goes on: touch T/go and wait until it consumed it
 local function go()
@@ -840,6 +842,7 @@ test("sepal runs the check itself; when it fails the agent gets the output and t
   assert(prompts():find("never `cd` to its path", 1, true), prompts())
   eq(vim.endswith(a[2], "--resume s1"), true, a[2])
   assert(prompts():find("`grep -q fixed a.txt` failed (exit 1)", 1, true), "the agent never got the failure")
+  assert(prompts():find("(fix 1 of ", 1, true), "the agent never saw its tries left")
   eq(file("a.txt"), "fixed\n")
 end)
 
@@ -1046,6 +1049,9 @@ test("the inbox lists the tasks and survives a restart", function()
   eq(vim.list_slice(lines, 4), { "    · kept the old API", "    · no new deps", "      a.txt +1 −3" })
   vim.api.nvim_win_set_cursor(0, { 4, 0 })
   eq(inbox.current().title, "listed")
+  vim.api.nvim_exec_autocmds("CursorMoved", { buffer = 0 })
+  local hint = vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_create_namespace("sepal.inbox.keys"), 0, 0, { details = true })[1]
+  assert(hint[4].virt_text[1][1]:match("^<CR> diff  U undo  r reply  o chat  v verify  m model  :w apply"), hint[4].virt_text[1][1]) -- a landed task's keys only
   vim.cmd("close")
   newest().status = "running" -- as if nvim quit while it ran
   inbox.changed(newest())
@@ -2545,7 +2551,7 @@ test(":Sepal task shows who works on it: each kind's or agent's provider logo an
   local gpt = draft()
   sepal.setup({ models = {}, agents = nil })
   eq(#shots, 2)
-  eq(shots[1].lines, { "  s  swarm", "  f  feat", "  b  btw", "  g  guide" })
+  eq(shots[1].lines, { "  s  swarm", "  f  feat", "  b  btw  ●", "  g  guide" }) -- b, picked above
   eq(shots[2].lines, { "  1  ✻ claude", "  2  ❖ fusion review  fusion",
     "  3  ❖ pi" .. (" "):rep(13) .. "fusion high", "  t  ֎ pi" .. (" "):rep(13) .. "gpt 5",
     "  5  π pi", "  6  ✻ opus" .. (" "):rep(11) .. "opus 5.5" })
@@ -2566,6 +2572,28 @@ test("the picker closes its split and buffer when getcharstr is interrupted", fu
   eq(sepal.choose({ { key = "x", label = "thing" } }, { title = "interrupted" }), nil)
   eq(#shots, 1)
   picker_closed(shots[1])
+end)
+
+test(":Sepal task: <CR> picks the kind and agent picked last again", function()
+  clean(); reset()
+  sepal.setup({ agents = { { cmd = { claude }, name = "claude" }, { cmd = { pi }, name = "pi" } } })
+  key("g", "2")
+  sepal.pick()
+  vim.api.nvim_feedkeys(vim.keycode("<c-c><c-k>"), "tx", false)
+  key("\r", "\r")
+  sepal.pick()
+  local b = task_buf()
+  eq({ vim.b[b].sepal_kind, vim.b[b].sepal_who[3] }, { "guide", "pi" })
+  vim.api.nvim_feedkeys(vim.keycode("<c-c><c-k>"), "tx", false)
+  sepal.setup({ agents = nil })
+end)
+
+test("effort passes --effort for the kind to Claude Code, not to Pi", function()
+  clean(); reset()
+  sepal.setup({ effort = { implement = "high" } })
+  run({ "Goal: effort", "Done when: true" })
+  assert(args()[1]:find("%-%-effort high"), args()[1])
+  sepal.setup({ effort = {} })
 end)
 
 test(":Sepal task asks which agent with agents set: Pi runs its extension; Esc is caught as aborted", function()

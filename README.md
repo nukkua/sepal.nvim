@@ -56,9 +56,9 @@ vim.keymap.set("n", "<leader>ai", "<cmd>Sepal inbox<cr>", { desc = "Agent: inbox
 
 **2. Write a task.** Select the code you mean (or don't) and press `<leader>as`, then pick what
 kind of task it is: `s` swarm (a bigger job, planned as tasks for an agent swarm, see Swarm), `f`
-feat (a change, below), `b` btw (a question, see Btw) or `g` guide (a guide you code from, see Guide).
-When there's no agent picker, each kind shows the agent's logo and model (or name); with several
-`agents`, you pick the agent next (see Pi). Any other key cancels. A buffer opens above your code:
+feat (a change, below), `b` btw (a question, see Btw) or `g` guide (a guide you code from, see Guide). Each kind shows the logo and model
+of the agent that will run it; with several `agents` you pick the agent next, each shown with its
+logo and model (see Pi). `<CR>` picks the kind (and agent) you picked last, marked with `●`. Any other key cancels. A buffer opens above your code:
 
 ```
 Goal: Finish queued tasks in ThreadPool::shutdown() before stopping, refuse new ones.
@@ -123,6 +123,8 @@ buffers for affected files before landing or undoing.
 ▲ needs you    9m   rename Config          4 files +40 −40
     it overlaps your edits in src/config.rs: L lands it with conflict markers
 ```
+
+The top line lists every key; on a task it shows only those that do something on it.
 
 The inbox is edited like a buffer, as in oil.nvim: `dd` a task's line and `:w` drops it (running tasks stay),
 `u` before `:w` takes it back. Copy a line (`yyp`) and `:w` opens a new task with that task's text,
@@ -224,8 +226,8 @@ as `planned`, its plan unfolded:
   in your repo). It gets each task's instructions, its status, any check outcome and the `git diff`
   command for any saved result, and says whether the task did what it was asked and what to ask of
   it if not. `<CR>` reads the verdict under the swarm. It runs on `models.verify`
-  (unset: the planner's model); `m` on the swarm picks another model. `v` on a ready or landed task: pick a model
-  (an agent's model runs on that agent, `models.verify` comes first) and a new btw on it reviews the
+  (unset: the planner's model); `m` on the swarm picks another model. `v` on a ready or landed task: `models.verify`, or
+  when unset you pick a model (an agent's model runs on that agent) and a new btw on it reviews the
   task's diff against its task, in a chat of its own; the task stays as it is.
 - `r` asks for a different plan, `<CR>` reads the agent's whole reply. A reply without a `Plan:`
   list fails; `r` asks again.
@@ -252,7 +254,8 @@ require("sepal").setup({
   worktrees = vim.fs.joinpath(vim.fn.stdpath("state"), "sepal"), -- where worktrees and the inbox live
   task_sharpen = nil,  -- argv: rough task on stdin -> finished task on stdout (see Tasks)
   max_running = 3,     -- concurrent feats (at least 1); the rest wait as "queued"
-  models = { btw = "sonnet" }, -- each task kind's --model; implement = nil: Claude Code's default (or args'); guide: g's; orchestrate: the swarm planner's; verify: v's (nil: the planner's; on a ready or landed task the one v's picker starts on)
+  models = { btw = "sonnet" }, -- each task kind's --model; implement = nil: Claude Code's default (or args'); guide: g's; orchestrate: the swarm planner's; verify: v's (nil: the planner's; on a ready or landed task v asks which)
+  effort = {},         -- each task kind's Claude Code --effort (low … max), same kinds as models: { orchestrate = "high" }; Pi gets none
   agents = nil,        -- agents :Sepal task asks you to pick from (see Pi)
   panel_width = 46,    -- :Sepal panel's width: columns, or a share of the editor's: "30%" (or 0.3)
   sakura = true,       -- blossom colors for sepal's accents; false: use theme links for those groups

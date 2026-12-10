@@ -18,7 +18,8 @@ local C = {
   worktrees = vim.fs.joinpath(vim.fn.stdpath("state"), "sepal"), -- where worktrees and the inbox live
   task_sharpen = nil,  -- argv: rough task on stdin -> finished task on stdout; <c-c><c-s> in a task runs it
   max_running = 3,     -- tasks running at once, the rest wait in a queue; nil: no limit
-  models = {},         -- task kind -> its --model: implement (nil: the agent's default, or args'), btw, guide, orchestrate (the swarm planner), verify (v on a swarm, nil: the planner's; v on a ready or landed task starts its picker on it)
+  models = {},         -- task kind -> its --model: implement (nil: the agent's default, or args'), btw, guide, orchestrate (the swarm planner), verify (v on a swarm, nil: the planner's; v on a ready or landed task uses it, nil: asks)
+  effort = {},         -- task kind -> Claude Code's --effort (low, medium, high, xhigh, max), same kinds as models: { orchestrate = "high" }; unset: its default
   agents = nil,        -- the agents :Sepal task asks you to pick from, { cmd = "pi", model = "devin/fusion", args = {…}, name = "fusion", key = "p" }; nil: cmd
   panel_width = 46,    -- :Sepal panel's width: columns (46), a share of the editor's ("30%" or 0.3)
   sakura = true,       -- blossom pinks for sepal's accents; false: only your colorscheme's colors
@@ -406,15 +407,11 @@ local HINT = { btw = "ask anything about the project; it answers, nothing change
   orchestrate = "the whole job; it's planned as tasks, each with its model; <c-c><c-s> writes it" }
 local HINT_NS = vim.api.nvim_create_namespace("sepal.hint")
 -- <c-c><c-s> on a feat: this goes to task_sharpen above the task's filled-in fields (M.tidy's)
-local SHARPEN = [[Make this task deeper, not bigger. First work out:
-1. What a top professional in this field would do here that I'm not asking for.
-2. The rawest material they'd start from, instead of what's been digested for me.
-3. The specific methods and tools they'd use.
-4. What, other than you or me, would show the result is right.
-
-Then rewrite my task to ask for exactly that. Have it ask the agent to prototype any choice an
-experiment can settle and recommend an option from what it observed; leave product or preference
-choices no experiment can settle to me.
+local SHARPEN = [[Make this task deeper, not bigger: rewrite it to ask for what a top professional in this
+field would do here that I'm not asking for, from the rawest material they'd start from, with the
+methods and tools they'd use, and checked by something other than you or me. Have it ask the agent
+to prototype any choice an experiment can settle and recommend an option from what it observed;
+leave product or preference choices no experiment can settle to me.
 
 Output only the rewritten task in its fields (Goal:, Done when:, Files: as @path),
 keeping Done when: and Files: unless wrong; no code fences, no filler. The task:
@@ -944,13 +941,15 @@ function M.pick_model(title, cur, set)
     end)
   end
 end
+local last = {} -- the kind and agent :Sepal task picked last: ● marks them, <CR> picks them again
+M._last = last -- tests forget it between tests
 function M.pick(range)
   if M.draft() then return M.task(range) end
   -- each kind with its provider's logo and model, unless the agent is picked next
   local agents = C.agents or {}
   local items = {}
   for _, k in ipairs({ "s", "f", "b", "g" }) do
-    local item = { key = k, label = LABEL[KINDS[k]] }
+    local item = { key = k, label = LABEL[KINDS[k]], current = k == last.kind }
     if #agents < 2 then
       local l, m, name = who(KINDS[k])
       item.detail_icon, item.detail = l, m or name
@@ -958,7 +957,9 @@ function M.pick(range)
     items[#items + 1] = item
   end
   local c = M.choose(items)
+  if c == "\r" then c = last.kind end
   if not KINDS[c] then return end
+  last.kind = c
   if #agents < 2 then return M.task(range, nil, KINDS[c]) end
   -- then which agent: its key, else 1, 2… as listed in the agents option (any other key cancels)
   items = {}
@@ -967,10 +968,12 @@ function M.pick(range)
     local k = a.key or tostring(i)
     by[k] = by[k] or a
     local l, m, name = who(KINDS[c], a)
-    items[#items + 1] = { key = k, icon = l, label = name, detail = m ~= name and m or nil }
+    items[#items + 1] = { key = k, icon = l, label = name, detail = m ~= name and m or nil, current = k == last.agent }
   end
-  local a = by[M.choose(items, { title = LABEL[KINDS[c]] })]
-  if a then M.task(range, nil, KINDS[c], a) end
+  local k = M.choose(items, { title = LABEL[KINDS[c]] })
+  if k == "\r" then k = last.agent end
+  local a = by[k]
+  if a then last.agent = k; M.task(range, nil, KINDS[c], a) end
 end
 
 return M

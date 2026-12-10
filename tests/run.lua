@@ -2593,7 +2593,14 @@ test("effort passes --effort for the kind to Claude Code, not to Pi", function()
   sepal.setup({ effort = { implement = "high" } })
   run({ "Goal: effort", "Done when: true" })
   assert(args()[1]:find("%-%-effort high"), args()[1])
-  sepal.setup({ effort = {} })
+  -- v on a ready task: a btw on verify's effort, not btw's
+  sepal.setup({ effort = { btw = "low", verify = "max" }, models = { verify = "opus" } })
+  local e = newest()
+  e.status, e.result = "ready", e.result or e.base
+  reset()
+  agent.verify(e); idle()
+  assert(args()[1]:find("%-%-effort max"), args()[1])
+  sepal.setup({ effort = {}, models = {} })
 end)
 
 test(":Sepal task asks which agent with agents set: Pi runs its extension; Esc is caught as aborted", function()

@@ -60,7 +60,7 @@ end
 local function model(e)
   local m = e.verifying and (e.verify_model or (C().models or {}).verify) or e.agent and e.agent.model or (C().models or {})[e.kind or "implement"]
   local a = m and { "--model", m } or {}
-  local eff = claude(e) and (C().effort or {})[e.verifying and "verify" or e.kind or "implement"] -- Pi has no --effort
+  local eff = claude(e) and (e.agent and e.agent.effort or (C().effort or {})[e.verifying and "verify" or e.kind or "implement"]) -- Pi has no --effort
   return eff and vim.list_extend(a, { "--effort", eff }) or a
 end
 -- a btw (a question) and an orchestrate (a swarm) read your repo itself and change nothing
@@ -826,7 +826,7 @@ local function entry(text, root, land, kind, agent)
     attempts = 0, land = land, kind = readonly(kind) and kind or nil }
   while inbox.find(root, e.id) do e.id = e.id:sub(1, -5) .. ("%04x"):format((tonumber(e.id:sub(-4), 16) + 1) % 0x10000) end -- several at once
   agent = agent or (C().agents or {})[1]
-  if agent then e.agent = { cmd = agent.cmd, model = agent.model, args = agent.args } end -- kept with the task: r and c use it again
+  if agent then e.agent = { cmd = agent.cmd, model = agent.model, args = agent.args, effort = agent.effort } end -- kept with the task: r and c use it again
   inbox.add(e)
   return e
 end
@@ -960,7 +960,8 @@ function M.verify(e)
       inbox.changed(e)
       local a
       for _, x in ipairs(C().agents or {}) do if m and x.model == m then a = x break end end
-      a = a or { cmd = e.agent and e.agent.cmd, args = e.agent and e.agent.args, model = m }
+      a = vim.tbl_extend("force", a or { cmd = e.agent and e.agent.cmd, args = e.agent and e.agent.args, model = m },
+        { effort = (C().effort or {}).verify }) -- a btw, run on verify's effort
       local text = table.concat({ "Goal: verify " .. e.title,
         "Another agent did the task below. Did it do all the task asked, and is it right?",
         ("Read its changes with `git diff %s %s`; change nothing. Say ok or what's wrong or missing."):format(e.base0 or e.landed and e.landed.from or e.base, e.result),

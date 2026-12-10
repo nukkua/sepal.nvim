@@ -24,6 +24,8 @@ or use the Git tools you already use.
 - `sh` for checks and worktree preparation
 - optional: [fff.nvim](https://github.com/dmtrKovalenko/fff.nvim) to pick files for a task
 - optional: [fidget.nvim](https://github.com/j-hui/fidget.nvim) for progress and info notifications
+- optional: [which-key.nvim](https://github.com/folke/which-key.nvim) names a task draft's `<c-c>` keys "sepal"
+- optional: `notify-send` (Linux) or `osascript` (macOS) for desktop notifications
 - optional: [blink.cmp](https://github.com/Saghen/blink.cmp) for skill completion (see Skills)
 - optional: [diff-ribbons.nvim](https://github.com/nukkua/diff-ribbons.nvim) for review ribbons, hunk actions and weighing hunks against a check
 - optional: `wl-paste` (Wayland), `pngpaste` (macOS), or `xclip` (X11) to paste clipboard images
@@ -259,6 +261,8 @@ require("sepal").setup({
   worktrees = vim.fs.joinpath(vim.fn.stdpath("state"), "sepal"), -- where worktrees and the inbox live
   task_sharpen = nil,  -- argv: rough task on stdin -> finished task on stdout (see Tasks)
   max_running = 3,     -- concurrent feats (at least 1); the rest wait as "queued"
+  timeout = nil,       -- minutes an agent's turn may run before it's stopped (what it did is kept); nil: no limit
+  budget = nil,        -- US dollars a Claude Code turn may spend before it's stopped; nil: no limit
   models = { btw = "sonnet" }, -- each task kind's --model; implement = nil: Claude Code's default (or args'); guide: g's; orchestrate: the swarm planner's; verify: v's (nil: the planner's; on a ready or landed task v asks which)
   effort = {},         -- each task kind's Claude Code --effort (low … max), same kinds as models: { orchestrate = "high" }; Pi gets none
   agents = nil,        -- agents :Sepal task asks you to pick from (see Pi)
@@ -493,7 +497,12 @@ task stops with what it did kept, and `c` continues it.
 
 While you're in an agent or a chat, sepal's notifications wait and show once you leave it. With
 fidget.nvim, info goes there (warnings and errors stay in `vim.notify`), and fidget's window is
-hidden while you're in an agent, the inbox or with the panel open.
+hidden while you're in an agent, the inbox or with the panel open. A warning or error while
+Neovim isn't focused (your terminal reports focus) is also a desktop notification.
+
+With `timeout` or `budget` set, a turn that runs longer, or a Claude Code turn that spends more
+(its statusLine's `cost.total_cost_usd`; Pi doesn't report it), is stopped with a warning: what
+it did so far is kept, and `c` continues it.
 
 At most `max_running` implementation tasks (3 by default) run at once, including preparation and
 checking; the rest wait as `queued`. Btw, guide and swarm planning/verification bypass this limit.

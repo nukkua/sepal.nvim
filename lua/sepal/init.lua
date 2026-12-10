@@ -18,6 +18,8 @@ local C = {
   worktrees = vim.fs.joinpath(vim.fn.stdpath("state"), "sepal"), -- where worktrees and the inbox live
   task_sharpen = nil,  -- argv: rough task on stdin -> finished task on stdout; <c-c><c-s> in a task runs it
   max_running = 3,     -- tasks running at once, the rest wait in a queue; nil: no limit
+  timeout = nil,       -- minutes an agent's turn may run before sepal stops it (what it did is kept); nil: no limit
+  budget = nil,        -- US dollars a Claude Code turn may spend before sepal stops it; nil: no limit
   models = {},         -- task kind -> its --model: implement (nil: the agent's default, or args'), btw, guide, orchestrate (the swarm planner), verify (v on a swarm, nil: the planner's; v on a ready or landed task uses it, nil: asks)
   effort = {},         -- task kind -> Claude Code's --effort (low, medium, high, xhigh, max), same kinds as models: { orchestrate = "high" }; unset: its default
   agents = nil,        -- the agents :Sepal task asks you to pick from, { cmd = "pi", model = "devin/fusion", args = {…}, name = "fusion", key = "p" }; nil: cmd
@@ -153,7 +155,20 @@ M._optional = optional
 vim.api.nvim_create_autocmd("OptionSet", { group = "sepal.hl", pattern = "runtimepath", callback = function() missing = {} end })
 -- while you're in the agent (or a chat) they wait, shown once you leave it
 local held = {}
+-- nvim has the terminal's focus: FocusLost/FocusGained (a terminal that doesn't report focus: always)
+local focused = true
+vim.api.nvim_create_autocmd({ "FocusLost", "FocusGained" }, { group = vim.api.nvim_create_augroup("sepal.focus", {}),
+  callback = function(ev) focused = ev.event == "FocusGained" end })
+-- a warning while you're in another window: a desktop notification too (notify-send, or macOS' osascript)
+local function desktop(msg)
+  local argv = vim.fn.executable("notify-send") == 1 and { "notify-send", "sepal", msg }
+    or vim.fn.executable("osascript") == 1 and { "osascript", "-e", ("display notification %q with title \"sepal\""):format(msg) }
+  if argv then pcall(vim.system, argv) end
+end
+M._focus = function(f) focused = f end -- tests
+
 function M.notify(msg, lvl, o)
+  if not focused and (lvl or 0) >= vim.log.levels.WARN then desktop(msg) end
   if vim.b.sepal_agent then
     held[#held + 1] = { msg, lvl, o }
     if #held == 1 then
@@ -664,6 +679,8 @@ function M.task(range, lines, kind, agent)
   end
 
   local o = { buffer = buf }
+  local wk = optional("which-key")
+  if wk and wk.add then wk.add({ { "<c-c>", group = "sepal", buffer = buf, mode = { "n", "i" } } }) end
   -- land: "auto" lands it by itself once it passes, "manual" has it wait in the inbox for L
   local function send(land)
     local lines, err = M.tidy(vim.api.nvim_buf_get_lines(buf, 0, -1, false))

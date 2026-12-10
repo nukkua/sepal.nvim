@@ -1065,6 +1065,49 @@ test(":Sepal stop stops a running task", function()
   eq(file("a.txt"), "one\ntwo\nthree\n")
 end)
 
+test("timeout: an agent past it is stopped and what it did is kept", function()
+  clean(); reset()
+  sepal.setup({ timeout = 0.002 }) -- ~120ms
+  vim.env.SEPAL_HOLD = "1"
+  local got = notified(function() send({ "Goal: slow" }); idle() end)
+  sepal.config().timeout = nil
+  eq(newest().status, "stopped")
+  assert(msgs(got)[2]:match("^▲ slow: still running after 0%.002 min %(timeout%): stopped"), msgs(got)[2])
+end)
+
+test("budget: a Claude Code turn spending past it is stopped", function()
+  clean(); reset()
+  sepal.setup({ budget = 0.5 })
+  vim.env.SEPAL_HOLD = "1"
+  local got = notified(function()
+    send({ "Goal: pricey" })
+    assert(vim.wait(5000, function() return newest().activity ~= nil end, 5), "the agent never started")
+    local e = newest()
+    local f = assert(io.open(vim.fs.joinpath(T, "state", inbox.key(e.root), e.id) .. ".events", "a"))
+    f:write('{"cost":{"total_cost_usd":0.75}}\n')
+    f:close()
+    idle()
+  end)
+  sepal.config().budget = nil
+  eq(newest().status, "stopped")
+  eq(msgs(got)[2], "▲ pricey: spent $0.75, over budget ($0.50): stopped, what it did is kept · c continues")
+end)
+
+test("a warning while nvim isn't focused is a desktop notification too", function()
+  local sys, ex, sent = vim.system, vim.fn.executable, {}
+  vim.system = function(argv) sent[#sent + 1] = argv end
+  vim.fn.executable = function(x) return x == "notify-send" and 1 or 0 end
+  notified(function()
+    sepal._focus(false)
+    sepal.notify("needs you", vim.log.levels.WARN)
+    sepal.notify("fyi")
+    sepal._focus(true)
+    sepal.notify("again", vim.log.levels.WARN)
+  end)
+  vim.system, vim.fn.executable = sys, ex
+  eq(sent, { { "notify-send", "sepal", "needs you" } })
+end)
+
 test("Esc in the agent (no Stop hook) stops the task and keeps what it did", function()
   clean(); reset()
   vim.env.SEPAL_INTERRUPT, vim.env.SEPAL_EDIT = "1", [[echo half > a.txt]]

@@ -16,8 +16,10 @@ Requirements: Neovim 0.12+, Claude Code or Pi (|sepal-agents|), and
 Git with `git cat-file --batch -Z` support. Checks and preparation use sh.
 Optional: fff.nvim to pick files, fidget.nvim for progress and info
 notifications, blink.cmp for skill completion (|sepal-skills|),
-diff-ribbons.nvim for task review (|sepal-diff_ribbons|); wl-paste on Wayland,
-pngpaste on macOS or xclip on X11 to paste clipboard images.
+diff-ribbons.nvim for task review (|sepal-diff_ribbons|), which-key.nvim
+(names a draft's <c-c> keys "sepal"); wl-paste on Wayland, pngpaste on macOS
+or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
+(macOS): a warning while Neovim isn't focused is a desktop notification too.
 
 ==============================================================================
 2. TUTORIAL                                                   *sepal-tutorial*
@@ -54,6 +56,8 @@ pngpaste on macOS or xclip on X11 to paste clipboard images.
     worktrees = vim.fn.stdpath("state") .. "/sepal",
     task_sharpen = nil,
     max_running = 3,
+    timeout = nil,
+    budget = nil,
     models = { btw = "sonnet" },
     effort = {},
     agents = nil,
@@ -103,6 +107,12 @@ pngpaste on macOS or xclip on X11 to paste clipboard images.
              take a slot too. Btw, guide and swarm planning/verification
              bypass this limit.
              Set a number of at least 1; omitting it keeps the default.
+`timeout`    minutes an agent's turn may run; past it sepal stops it with a
+             warning, what it did is kept and `c` continues it. nil: no
+             limit.
+`budget`     US dollars a Claude Code turn may spend (its statusLine's
+             cost); past it, stopped like `timeout`. Pi doesn't report
+             cost. nil: no limit.
                                                              *sepal-models*
 `models`     each task kind's model, passed as `--model` (over one in `args`):
              `{ implement = "opus", btw = "haiku" }`. `implement` unset:

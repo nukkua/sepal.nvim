@@ -615,6 +615,11 @@ agent = function(e, prompt, wt)
     if over or not ok or type(ev) ~= "table" then return end
     -- a statusLine line (no hook_event_name, a context_window table): the context window only,
     -- and not an event — it must not end the trust-prompt detection
+    local cost = not ev.hook_event_name and type(ev.cost) == "table" and ev.cost.total_cost_usd
+    if C().budget and type(cost) == "number" and cost > C().budget and not j.stopped then
+      notify(("▲ %s: spent $%.2f, over budget ($%.2f): stopped, what it did is kept · c continues"):format(e.title, cost, C().budget), WARN)
+      M.stop(e)
+    end
     if not ev.hook_event_name and type(ev.context_window) == "table" then
       local u = ev.context_window.current_usage
       if type(u) == "table" then
@@ -720,8 +725,13 @@ agent = function(e, prompt, wt)
   if watching(j) then show(b, j.watch.win) end -- a retry, watched
   j.watch = nil
   local asked, btick -- the agent asks to trust each new folder before it starts (no hook runs before that)
+  local t0 = vim.uv.now()
   timer:start(100, 100, vim.schedule_wrap(function()
     if over then return end
+    if C().timeout and not j.stopped and vim.uv.now() - t0 > C().timeout * 60000 then
+      notify(("▲ %s: still running after %g min (timeout): stopped, what it did is kept · c continues"):format(e.title, C().timeout), WARN)
+      return M.stop(e)
+    end
     poll()
     if not over and interrupted() then
       j.stopped = true -- what it did so far is kept, as with x

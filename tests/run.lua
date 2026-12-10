@@ -1136,7 +1136,7 @@ test("the inbox lists the tasks and survives a restart", function()
   eq(inbox.current().title, "listed")
   vim.api.nvim_exec_autocmds("CursorMoved", { buffer = 0 })
   local hint = vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_create_namespace("sepal.inbox.keys"), 0, 0, { details = true })[1]
-  assert(hint[4].virt_text[1][1]:match("^<CR> diff  U undo  B branch  r reply  o chat  v verify  m model  C clean  · a buffer"), hint[4].virt_text[1][1]) -- a landed task's keys only
+  assert(hint[4].virt_text[1][1]:match("^<CR> diff  U undo  B branch  r reply  o chat  v verify  m model  M models  C clean  · a buffer"), hint[4].virt_text[1][1]) -- a landed task's keys only
   vim.cmd("close")
   newest().status = "running" -- as if nvim quit while it ran
   inbox.changed(newest())
@@ -3126,6 +3126,87 @@ test("a cmd that isn't claude or pi fails clearly: in setup, when it runs, in ch
     { "pi", "pi", "pi" })
   require("sepal.health").check()
   sepal.setup({ cmd = { claude } })
+end)
+
+test(":Sepal models edits the agents: render, save, persist; an invalid line saves nothing", function()
+  clean(); reset()
+  local C = sepal.config()
+  local aj = vim.fs.joinpath(C.worktrees, "agents.json")
+  os.remove(aj)
+  local cmd = C.cmd
+  C.agents = { { cmd = { cmd[1], "--verbose" }, model = "opus", name = "lead", key = "l", args = { "--x" }, effort = "high" },
+    { cmd = { pi }, model = "devin/fusion", name = "fusion", key = "p" } }
+  vim.cmd("Sepal models")
+  local b = vim.api.nvim_get_current_buf()
+  eq(vim.api.nvim_buf_get_name(b), "sepal://models")
+  eq({ vim.bo[b].buftype, vim.bo[b].filetype, vim.bo[b].modified }, { "acwrite", "sepal-models", false })
+  local lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
+  eq(#lines, 2)
+  eq(vim.split(lines[1], "%s+"), { "l", "lead", cmd[1], "-", "opus", "high" })
+  eq(vim.split(lines[2], "%s+"), { "p", "fusion", pi, "devin", "fusion", "-" })
+  -- the dim header above line 1 names the columns and the keys
+  local marks = vim.api.nvim_buf_get_extmarks(b, -1, 0, 0, { details = true })
+  eq(marks[1][4].virt_lines[2][1][1], ":w saves  q close")
+  assert(marks[1][4].virt_lines[1][1][1]:match("^key%s+name%s+cmd%s+provider%s+model%s+effort$"), vim.inspect(marks[1][4].virt_lines[1]))
+  -- edit effort and provider on line 1, drop line 2, add one
+  vim.api.nvim_buf_set_lines(b, 0, 1, false, { (lines[1]:gsub(" %-", " devin", 1):gsub("high$", "low")) })
+  vim.api.nvim_buf_set_lines(b, 1, 2, false, {})
+  vim.api.nvim_buf_set_lines(b, 1, 1, false, { "n new " .. pi .. " openai gpt-5 -" })
+  local got = msgs(notified(function() vim.cmd("write") end))
+  eq(got, { "agents saved: 2" })
+  eq(vim.bo[b].modified, false)
+  eq(C.agents, { { cmd = { cmd[1], "--verbose" }, model = "devin/opus", name = "lead", key = "l", args = { "--x" }, effort = "low" },
+    { cmd = pi, model = "openai/gpt-5", name = "new", key = "n" } })
+  lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
+  eq(vim.split(lines[1], "%s+"), { "l", "lead", cmd[1], "devin", "opus", "low" })
+  eq(vim.split(lines[2], "%s+"), { "n", "new", pi, "openai", "gpt-5", "-" })
+  -- persisted: a re-setup reads agents.json over the option
+  assert(read(aj), "no agents.json")
+  sepal.setup({ agents = false })
+  C = sepal.config() -- setup() merges into a new table
+  eq(#C.agents, 2)
+  eq(C.agents[2].model, "openai/gpt-5")
+  -- q closes; M in the inbox opens it again, reused
+  vim.api.nvim_buf_set_lines(b, 0, 1, false, { "x dirty" })
+  vim.cmd("normal q")
+  assert(vim.fn.bufwinid(b) == -1)
+  vim.cmd("Sepal inbox")
+  vim.cmd("normal M")
+  eq(vim.api.nvim_get_current_buf(), b)
+  eq(vim.bo[b].modified, true) -- your edits are kept, not re-rendered away
+  vim.api.nvim_buf_set_lines(b, 0, 1, false, { "l lead " .. cmd[1] .. " devin opus low" })
+  vim.bo[b].modified = false
+  vim.cmd("close")
+  -- a bad effort, a bad cmd, effort on pi, a provider without a model: an error, nothing saved
+  local before = vim.deepcopy(C.agents)
+  for _, bad in ipairs({ "l lead " .. cmd[1] .. " devin opus nope", "l lead sh devin opus low",
+    "n new " .. pi .. " openai gpt-5 high", "l lead " .. cmd[1] .. " devin - low" }) do
+    vim.cmd("Sepal models")
+    vim.api.nvim_buf_set_lines(b, 0, 1, false, { bad })
+    got = notified(function() vim.cmd("write") end)
+    eq(#got, 1)
+    eq(got[1][2], vim.log.levels.ERROR)
+    assert(got[1][1]:match("^line 1: "), got[1][1])
+    eq(vim.bo[b].modified, true)
+    eq(C.agents, before)
+    vim.api.nvim_buf_set_lines(b, 0, 1, false, { "l lead " .. cmd[1] .. " devin opus low" })
+    vim.bo[b].modified = false
+    vim.cmd("close")
+  end
+  os.remove(aj)
+  C.agents = nil
+  clean()
+end)
+
+test("setup() ignores a broken agents.json", function()
+  reset()
+  local C = sepal.config()
+  local aj = vim.fs.joinpath(C.worktrees, "agents.json")
+  vim.fn.mkdir(C.worktrees, "p")
+  put(aj, "not json")
+  sepal.setup({})
+  eq(sepal.config().agents, nil) -- bad JSON is ignored, the option (unset here) stays
+  os.remove(aj)
 end)
 
 print(("%d/%d passed"):format(n - fails, n))

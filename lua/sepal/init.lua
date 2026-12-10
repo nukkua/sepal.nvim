@@ -44,6 +44,13 @@ function M.setup(opts)
   local sakura, hl = C.sakura, C.highlights
   C = vim.tbl_extend("force", C, opts or {})
   C.models = vim.tbl_extend("force", MODELS, (opts or {}).models or {}) -- models = { implement = "opus" } keeps btw's
+  -- agents.json (:Sepal models saved it) wins over the agents option; delete it to go back
+  local aj = io.open(vim.fs.joinpath(C.worktrees, "agents.json"))
+  if aj then
+    local ok, data = pcall(vim.json.decode, aj:read("a"))
+    aj:close()
+    if ok and type(data) == "table" then C.agents = data end
+  end
   local function check(c, where) -- anything else can't run: sepal knows both agents' hooks
     if c and not cmd_kind(c) then
       M.notify(("%s %s isn't a supported agent: sepal runs claude or pi")
@@ -273,6 +280,8 @@ function M.inbox()
   local _, root = entries()
   if root then require("sepal.inbox").open(root) end
 end
+-- :Sepal models: the agents option as an editable buffer, :w saves it
+function M.models() require("sepal.models").open() end
 -- :Sepal qf: the quickfix list as a planned swarm, one task per file, then the inbox
 function M.qf()
   local e, why = require("sepal.agent").plan_from_qf(vim.fn.getcwd())

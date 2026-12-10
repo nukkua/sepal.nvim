@@ -144,7 +144,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              agent's args is replaced with
              `--tools +grep,+find,+ls,-edit,-write`, and the extension
              blocks writes, unsafe shell commands and destructive tools.
-             The same gate is added when those chats are opened. >lua
+             The same gate is added when those chats are opened.
+             |:Sepal-models| edits them in a buffer; what it saves
+             (agents.json in `worktrees`) wins over this option. >lua
                agents = {
                  { cmd = "claude", model = "claude-opus-5-5", key = "c" },
                  { cmd = "pi", model = "devin/fusion", key = "p" },
@@ -342,6 +344,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                           Picking an agent's model also selects that agent.
                           Switching between Claude Code and Pi clears the
                           saved chat reference for that task.
+                    M     edit the agents themselves (|:Sepal-models|)
                     dd    drop it, once you :w (u before :w takes it
                           back): the inbox is edited like oil.nvim.
                           Running tasks stay
@@ -361,6 +364,24 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                     C     drop the tasks that are over (:Sepal clean)
                     za    expand/collapse a task's fold (zM/zR: all)
                     q     close the inbox
+                                                             *:Sepal-models*
+:Sepal models     The |sepal-agents| as a buffer, edited like the inbox
+                  (also `M` there): one line per agent, as
+                  `key name cmd provider model effort` — aligned columns,
+                  `-` for an empty field; the provider is the part of the
+                  model before the first / (pi's devin/fusion: provider
+                  devin, model fusion), cmd the command's first word.
+                  Edit the lines, delete one to drop the agent, add one
+                  for a new agent (missing trailing fields are `-`). :w
+                  checks every line — a supported agent (claude or pi),
+                  effort one of low, medium, high, xhigh, max, no effort
+                  on a pi agent, no provider without a model; on an error
+                  nothing is saved — then saves the list, keeping each
+                  agent's `args` and the extra arguments of a table `cmd`,
+                  and writes it to agents.json in the `worktrees`
+                  directory, which setup() reads over the `agents` option
+                  from then on. Delete that file to go back to the option.
+                  q closes.
                                                               *:Sepal-panel*
 :Sepal panel      A board at the right that only shows: each task as a card
                   with its status, what the agent is doing right now (a
@@ -411,7 +432,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 Lua: `require("sepal").task(range, lines, kind, agent)` (no picker; kind
 "implement", "btw", "guide" or "orchestrate"; agent: an entry in `agents`).
 `.pick(range)` is :Sepal task; `.inbox()`, `.land()`, `.undo()`, `.open()`,
-`.panel()`, `.stop()`, `.clean()`, `.qf()`, `.weigh()` are the other commands.
+`.panel()`, `.stop()`, `.clean()`, `.qf()`, `.weigh()`, `.models()` are the other commands.
 `.draft()` returns the open draft buffer or nil.
 
                                                   *sepal-status* *SepalChanged*

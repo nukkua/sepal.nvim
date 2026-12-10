@@ -116,7 +116,7 @@ buffers for affected files before landing or undoing.
 **6. When something needs you,** you get a warning instead. Open `<leader>ai`:
 
 ```
-<CR> diff  L land  U undo  r reply  c continue  o watch/chat  x stop  s swarm  v verify  m model  C clean  · a buffer: dd, yyp, :w
+<CR> diff  L land  U undo  r reply  c continue  o watch/chat  x stop  s swarm  v verify  m model  M models  C clean  · a buffer: dd, yyp, :w
 
 ✔ landed       2m   Finish queued tasks…   2 files +31 −4  make test ✔
     · shutdown() blocks until the queue is empty
@@ -156,6 +156,13 @@ subagents`).
   Switching between Claude Code and Pi clears the task's saved chat reference, since the new agent
   can't resume it. On a planned swarm, `m` picks a plan item's model (all of them on the plan's own
   line); on a swarmed plan, it picks the verification model.
+- `M` edits the agents themselves (`:Sepal models`), in a buffer edited like the inbox: one line per
+  agent as `key name cmd provider model effort` (`-` for an empty field; the provider is the part of
+  the model before the `/`, as in Pi's `devin/fusion`). Edit lines, `dd` one to delete the agent, add
+  a line for a new one; `:w` checks every line (a supported agent, effort `low`…`max`, no effort on
+  Pi, no provider without a model) and saves the list, keeping each agent's `args` and extra `cmd`
+  arguments. It is kept in `agents.json` in the `worktrees` directory, which wins over the `agents`
+  option from then on; delete that file to go back to it. `q` closes.
 - `L` lands a task, `U` takes a landed one back out, `C` drops the tasks that are over (`:Sepal clean`).
 - `B` makes branch `sepal/<id>` of a task's result instead: one commit titled like the task, on the
   `HEAD` it started from (with what you hadn't committed then), ready to push for a PR.
@@ -342,6 +349,7 @@ vim.o.statusline = "%f %= %{v:lua.require'sepal'.status()}"
 | `:Sepal undo`        | take the newest landed task back out                                     |
 | `:Sepal open`        | watch the newest running task or task with a chat, in its agent         |
 | `:Sepal stop`        | stop running and queued tasks, and close their chats                    |
+| `:Sepal models`      | edit the `agents` as a buffer: one line per agent, `:w` saves and keeps them (agents.json) |
 | `:Sepal qf`          | the quickfix list as a planned swarm: one task per file, with its lines (`s` swarms it) |
 | `:Sepal weigh`       | in a task review, weigh the hunks against its check (again to cancel) |
 | `:Sepal clean`       | drop landed, no changes, undone, stopped, interrupted, answered and swarmed tasks |

@@ -116,7 +116,6 @@ function M.counts_raw(root)
   end
   return n1, n2, n3
 end
-function M.counts(root) return { M.counts_raw(root) } end
 function M.roots_ver() return roots_version end
 M.cache = cache
 
@@ -199,7 +198,7 @@ function M.spin() return SPIN[frame] end
 function M.tick() return ticks end
 local function cfg_icon(...) return require("sepal").icon(...) end
 local NS = vim.api.nvim_create_namespace("sepal.inbox")
-local HELP = "<CR> diff  L land  U undo  r reply  c continue  o watch/chat  x stop  s swarm  v verify  m model  C clean  · a buffer: dd, yyp, :w"
+local HELP = "<CR> diff  L land  U undo  B branch  r reply  c continue  o watch/chat  x stop  s swarm  v verify  m model  C clean  · a buffer: dd, yyp, :w"
 local KEYS_NS = vim.api.nvim_create_namespace("sepal.inbox.keys")
 -- the keys that do something on e (the same guards as agent.lua's), then those for the whole inbox;
 -- vim's own (u, za, q) go unsaid: the inbox is a buffer
@@ -210,6 +209,7 @@ function M.keys(e)
   add(not live and (ro and e.answer or not ro and e.result), "<CR> diff")
   add(not live and not ro and e.result and e.status ~= "landed", "L land")
   add(not live and e.status == "landed", "U undo")
+  add(not live and not ro and e.result, "B branch")
   add(not live and e.session, "r reply")
   add(not live and vim.tbl_contains({ "interrupted", "stopped", "error" }, e.status), "c continue")
   add(live or e.session, live and "o watch" or "o chat")
@@ -706,9 +706,10 @@ function M.open(root)
     local agent = require("sepal.agent")
     local function on(f) return function() local e = M.current(); if e then f(e) end end end
     local o = function(desc) return { buffer = b, desc = desc, nowait = true } end
-    vim.keymap.set("n", "<CR>", on(agent.show), o("Show what the task changed"))
+    vim.keymap.set("n", "<CR>", on(require("sepal.review").show), o("Show what the task changed"))
     vim.keymap.set("n", "L", on(agent.land), o("Land it in your work tree"))
     vim.keymap.set("n", "U", on(agent.undo), o("Take a landed task back out")) -- u is vim's undo: the buffer is edited
+    vim.keymap.set("n", "B", on(agent.branch), o("Make a branch of its result"))
     vim.keymap.set("n", "r", on(agent.reply), o("Reply: the agent continues this task"))
     vim.keymap.set("n", "c", on(agent.resume), o("Continue a task that was cut short (quit, stopped, crashed)"))
     vim.keymap.set("n", "o", on(agent.open), o("Watch the agent, or open the task's chat"))

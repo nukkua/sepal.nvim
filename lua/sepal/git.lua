@@ -71,6 +71,15 @@ function M.commit_bg(root, tree, parent, ref, cb)
   end)
 end
 
+-- branch name at one commit of result's tree with msg, on top of the HEAD base was saved on (its
+-- parent), off the main loop, to cb(err or nil)
+function M.branch_bg(root, name, base, result, msg, cb)
+  bg(root, { "commit-tree", result .. "^{tree}", "-p", base .. "^", "-m", msg }, { env = ENV }, function(r)
+    if r.code ~= 0 then return cb(vim.trim(r.stderr)) end
+    bg(root, { "branch", name, vim.trim(r.stdout) }, nil, function(b) cb(b.code ~= 0 and vim.trim(b.stderr) or nil) end)
+  end)
+end
+
 -- the work tree (untracked files too, ignored ones not) as a commit on top of HEAD, through a copy of
 -- the index, to on_done (nil if git failed); ref: where to keep it. add -A reads the whole work tree,
 -- so it and write-tree run in the background: sending a task answers at once

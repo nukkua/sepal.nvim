@@ -1,0 +1,246 @@
+-- sepal.review — what a task changed, in a tab: before | after in diff mode, its files in a location
+-- list, hunks to weigh or copy, and comments on lines that go back to the agent as a reply
+
+local M = {}
+local git = require("sepal.git")
+
+local function sepal() return require("sepal") end
+local function C() return require("sepal").config() end
+local function notify(...) return sepal().notify(...) end
+local WARN = vim.log.levels.WARN
+local function plural(n, word) return ("%d %s%s"):format(n, word, n == 1 and "" or "s") end
+
+-- a read-only scratch buffer with lines; q closes the tab it's in
+local function scratch(lines, name, ft)
+  local b = vim.api.nvim_create_buf(false, true)
+  vim.bo[b].bufhidden = "wipe"
+  vim.api.nvim_buf_set_lines(b, 0, -1, false, lines)
+  vim.bo[b].modifiable = false
+  if name then pcall(vim.api.nvim_buf_set_name, b, name) end -- taken: the same task in another tab
+  if ft then vim.bo[b].filetype = ft end
+  vim.keymap.set("n", "q", function() if not pcall(vim.cmd.tabclose) then sepal().close() end end, { buffer = b, desc = "Close it" })
+  return b
+end
+
+local reviews = {}
+
+function M.weigh()
+  local view = reviews[vim.api.nvim_get_current_tabpage()]
+  if not view then return notify("Open a Sepal task review to weigh its hunks", WARN) end
+  require("sepal.weigh").toggle(view)
+end
+
+-- everything the task changed, in a new tab: the file before | after in diff mode, all its files in
+-- the after window's location list (]q [q or ]l [l next file, ]c next change, gf the file in your
+-- work tree). A btw's answer, an orchestrate's reply with its plan
+function M.show(e)
+  local btw = e.kind == "btw" or e.kind == "guide" or e.kind == "orchestrate" -- read-only: an answer, no diff
+  if btw and not e.answer then return notify("no answer yet") end
+  if not btw and not e.result then return notify("no changes yet") end
+  if btw then
+    vim.cmd.tabnew()
+    local text = e.verdict and e.answer .. "\n\n---\n\n# Verified\n\n" .. e.verdict or e.answer -- v's verdict under its plan
+    vim.api.nvim_win_set_buf(0, scratch(vim.split(text, "\n"), nil, "markdown"))
+    vim.wo.wrap, vim.wo.linebreak = true, true -- not the inbox's nowrap (a tab copies it)
+    return
+  end
+  local a, z = e.base0 or e.base, e.result
+  -- the two diffs run concurrently; once the file list is in, one cat-file starts for every
+  -- file's before and after contents, overlapping the -U0 diff and the window setup below
+  local spec_idx = { {}, {} } -- rev side (after, before) -> file index -> batch index; binaries aren't read
+  local st, first, cat, regular = git.review(e.root, a, z, function(s)
+    local specs = {}
+    for side, rev in ipairs({ z, a }) do
+      for i, p in ipairs(s.paths) do
+        if s.list[i]:sub(-7) == " binary" then spec_idx[side][i] = false
+        else
+          specs[#specs + 1] = rev .. ":" .. p
+          spec_idx[side][i] = #specs
+        end
+      end
+    end
+    return git.files_start(e.root, specs)
+  end)
+  if st.files == 0 then return notify("no changes") end
+  vim.cmd.tabnew()
+  local tab, new = vim.api.nvim_get_current_tabpage(), vim.api.nvim_get_current_win()
+  vim.cmd("leftabove vsplit")
+  local old = vim.api.nvim_get_current_win()
+  local function gf() -- the same line: off a bit if you edited it since, or on the before side
+    local rel, l = vim.b.sepal_path, vim.fn.line(".")
+    local p = vim.fs.joinpath(e.root, rel)
+    if not vim.uv.fs_stat(p) then return notify(rel .. " isn't in your work tree", WARN) end
+    local buf = vim.fn.bufnr(p)
+    if buf ~= -1 and vim.bo[buf].modified then
+      local win = vim.fn.win_findbuf(buf)[1]
+      if win then vim.api.nvim_set_current_win(win)
+      else vim.cmd("tab sbuffer " .. buf) end
+    else
+      vim.cmd("tab drop " .. vim.fn.fnameescape(p))
+    end
+    pcall(vim.api.nvim_win_set_cursor, 0, { l, 0 })
+  end
+  local comments, cns = {}, vim.api.nvim_create_namespace("sepal.comments")
+  local function comment() -- gc: a note on this line, for gC to send back to the agent
+    local b, l = vim.api.nvim_get_current_buf(), vim.fn.line(".")
+    local before = vim.startswith(vim.api.nvim_buf_get_name(b), ("sepal://%s/base/"):format(e.id))
+    local at = vim.b[b].sepal_path .. ":" .. l .. (before and " (before)" or "")
+    vim.ui.input({ prompt = at .. ": " }, function(text)
+      text = vim.trim(text or "")
+      if text == "" then return end
+      comments[#comments + 1] = at .. ": " .. text
+      if vim.api.nvim_buf_is_valid(b) then
+        vim.api.nvim_buf_set_extmark(b, cns, l - 1, 0, { virt_lines = { { { "✎ " .. text, "SepalAccent" } } } })
+      end
+    end)
+  end
+  local function send() -- gC: the comments as a reply (r): the agent addresses them, sepal checks again
+    local agent = require("sepal.agent")
+    if #comments == 0 then return notify("no comments yet: gc on a line adds one", WARN) end
+    if not e.session then return notify("this task has no chat to continue", WARN) end
+    if agent.running(e) then return notify("it's still running") end
+    local text = "Review comments on your changes (path:line: comment), address each one:\n"
+      .. table.concat(vim.tbl_map(function(c) return "- " .. c end, comments), "\n")
+    pcall(vim.cmd.tabclose)
+    agent.continue(e, text)
+  end
+  local function keys(b) -- the list is the after window's: from the before side too
+    vim.keymap.set("n", "gf", gf, { buffer = b, desc = "The file in your work tree" })
+    vim.keymap.set("n", "gc", comment, { buffer = b, desc = "Comment on this line" })
+    vim.keymap.set("n", "gC", send, { buffer = b, desc = "Send the comments to the agent" })
+    vim.keymap.set("n", "gW", M.weigh, { buffer = b, desc = "Weigh hunks or cancel weighing" })
+    for k, d in pairs({ ["]q"] = "lnext", ["[q"] = "lprevious" }) do
+      vim.keymap.set("n", k, function() vim.api.nvim_win_call(new, function() pcall(vim.cmd, vim.v.count1 .. d) end) end, { buffer = b })
+    end
+  end
+  local all = git.files_wait(cat) -- a missing side reads as ""
+  local view = { root = e.root, id = e.id, base = a, result = z, check = e.check, paths = st.paths }
+  reviews[tab] = view
+  local function blob(rev, i)
+    local idx = spec_idx[rev == a and 2 or 1][i]
+    return idx and all[idx] or ""
+  end
+  local function line_ending(raw)
+    if not raw:find("\r\n", 1, true) then return "unix" end
+    return (raw:sub(1, 1) == "\n" or raw:find("[^\r]\n")) and "mixed" or "dos"
+  end
+  local function content(rev, i)
+    if st.list[i]:match(" binary$") then return { "binary file" } end
+    local raw = blob(rev, i)
+    if raw == "" then return {} end
+    if line_ending(raw) == "dos" then raw = raw:gsub("\r\n", "\n") end
+    return vim.split((raw:gsub("\n$", "")), "\n")
+  end
+  -- the after side of each file, for the quickfix list to point at. Filled now: filling it later
+  -- would move the list's line numbers; the before buffers are made lazily, from the same batch
+  local group = vim.api.nvim_create_augroup("sepal.review." .. tab, { clear = true })
+  local after, idx, busy = {}, {}, false
+  for i, path in ipairs(st.paths) do
+    local b = scratch(content(z, i), ("sepal://%s/result/%s"):format(e.id, path))
+    vim.bo[b].bufhidden, vim.b[b].sepal_path = "hide", path
+    keys(b)
+    after[i], idx[b] = b, i
+  end
+  local dns, at = vim.api.nvim_create_namespace("sepal.decisions"), {}
+  for i, p in ipairs(st.paths) do at[p] = i end
+  view.blobs = function(path)
+    local i = at[path]
+    return all[spec_idx[2][i]], all[spec_idx[1][i]]
+  end
+  for _, d in ipairs(e.assumptions or {}) do -- each decision above the line it's about
+    local p, l = require("sepal.agent").where(d)
+    local b = p and after[at[p]]
+    if b then
+      l = math.max(1, math.min(l, vim.api.nvim_buf_line_count(b)))
+      vim.api.nvim_buf_set_extmark(b, dns, l - 1, 0, { virt_lines_above = true, virt_lines = { { { "· " .. d, "SepalAccent" } } } })
+    end
+  end
+  vim.api.nvim_create_autocmd("BufWinEnter", { group = group, callback = function(ev)
+    local i = idx[ev.buf]
+    if not i then return end
+    local b, path = ev.buf, st.paths[i]
+    if busy or not (vim.api.nvim_win_is_valid(old) and vim.api.nvim_win_is_valid(new)) then return end
+    busy = true -- setting the windows' buffers below fires this again
+    if vim.bo[b].filetype == "" then vim.bo[b].filetype = vim.filetype.match({ filename = path }) or "" end -- once shown: it may start a parser
+    local w = vim.api.nvim_get_current_win()
+    local before = scratch(content(a, i), ("sepal://%s/base/%s"):format(e.id, path), vim.bo[b].filetype)
+    vim.b[before].sepal_path = path
+    keys(before)
+    -- after on the right, before on the left, whichever window the quickfix list opened it in
+    local filename = path:gsub("%%", "%%%%")
+    for _, s in ipairs({ { old, before, "base" }, { new, b, "result" } }) do
+      vim.api.nvim_win_call(s[1], function() vim.cmd("diffoff"); vim.api.nvim_win_set_buf(s[1], s[2]); vim.cmd("diffthis") end)
+      vim.wo[s[1]].winbar = "%#Comment# " .. s[3] .. " · %*" .. filename
+    end
+    if w == old then vim.api.nvim_set_current_win(new) end
+    busy = false
+  end })
+  -- a hidden buffer stays in the diff (unless 'diffopt' has hiddenoff): every line would look changed
+  vim.api.nvim_create_autocmd("BufWinLeave", { group = group, callback = function(ev)
+    if not idx[ev.buf] then return end
+    for _, w in ipairs(vim.fn.win_findbuf(ev.buf)) do vim.api.nvim_win_call(w, function() vim.cmd("diffoff") end) end
+  end })
+  vim.api.nvim_create_autocmd("TabClosed", { callback = function()
+    if vim.api.nvim_tabpage_is_valid(tab) then return end
+    reviews[tab] = nil
+    for _, b in ipairs(after) do pcall(vim.api.nvim_buf_delete, b, { force = true }) end
+    pcall(vim.api.nvim_del_augroup_by_id, group)
+    return true
+  end })
+  local items = {}
+  for i, b in ipairs(after) do items[i] = { bufnr = b, lnum = first[st.paths[i]] or 1 } end
+  vim.fn.setloclist(new, {}, " ", { title = ("%s · +%d −%d · %s"):format(e.title or e.id, st.add, st.del, plural(st.files, "file")),
+    items = items, quickfixtextfunc = function(info)
+      local lines = {}
+      for i = info.start_idx, info.end_idx do lines[#lines + 1] = st.list[i] end
+      return lines
+    end })
+  vim.api.nvim_win_call(new, function() vim.cmd("botright lopen " .. math.min(st.files, 10)) end)
+  local qb, ns = vim.fn.getloclist(new, { qfbufnr = 1 }).qfbufnr, vim.api.nvim_create_namespace("sepal.review")
+  vim.api.nvim_buf_clear_namespace(qb, ns, 0, -1)
+  for i, l in ipairs(st.list) do
+    for c, d in l:gmatch("()%+%d+()") do vim.api.nvim_buf_set_extmark(qb, ns, i - 1, c - 1, { end_col = d - 1, hl_group = "SepalAdded" }) end
+    for c, d in l:gmatch("()−%d+()") do vim.api.nvim_buf_set_extmark(qb, ns, i - 1, c - 1, { end_col = d - 1, hl_group = "SepalRemoved" }) end
+  end
+  vim.api.nvim_set_current_win(new)
+  vim.cmd.lfirst()
+  if C().diff_ribbons then
+    local ribbons = sepal()._optional("diff_ribbons")
+    if ribbons then
+      view.ribbons = ribbons
+      local function edit_hunk(hunk, reverse)
+        local path = vim.b[hunk.after.buf].sepal_path
+        if not regular[path] then return notify("Hunk actions require an existing text file on both sides", WARN) end
+        local i = idx[hunk.after.buf]
+        local before, after = blob(a, i), blob(z, i)
+        local before_format, after_format = line_ending(before), line_ending(after)
+        if before_format == "mixed" or after_format == "mixed"
+          or (before ~= "" and after ~= "" and before_format ~= after_format)
+          or (before == "" or before:sub(-1) == "\n") ~= (after == "" or after:sub(-1) == "\n") then
+          return notify("Hunk actions cannot change file line endings", WARN)
+        end
+        local root = vim.uv.fs_realpath(e.root)
+        local abs = root and vim.fs.joinpath(root, path)
+        local file = abs and vim.uv.fs_lstat(abs)
+        if not file or file.type ~= "file" or vim.uv.fs_realpath(abs) ~= abs then
+          return notify("Hunk actions require a regular file in your work tree", WARN)
+        end
+        local buf = vim.fn.bufadd(abs)
+        vim.fn.bufload(buf)
+        local ok, err = ribbons.copy_hunk(hunk, buf, reverse)
+        if not ok then return notify(err, WARN) end
+        vim.bo[buf].buflisted = true
+        notify((reverse and "Hunk reverted" or "Hunk applied") .. " in your work tree buffer · gf opens it; write to save")
+      end
+      ribbons.attach(old, new, { decorate = function(h)
+        local weigh = package.loaded["sepal.weigh"]
+        if weigh then return weigh.decorate(view, vim.b[h.after.buf].sepal_path, h) end
+      end, actions = ribbons.copy_hunk and {
+        apply = function(hunk) edit_hunk(hunk, false) end,
+        revert = function(hunk) edit_hunk(hunk, true) end,
+      } or nil })
+    end
+  end
+end
+
+return M

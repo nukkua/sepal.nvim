@@ -436,7 +436,7 @@ git add a b; git -c user.name=t -c user.email=t@t commit -qm result; git rev-par
     eq(#vim.split(shell("git worktree list"), "\n"), 1, "scratch worktree left behind")
     eq(shell("git status --porcelain"), "", "main worktree was touched")
   end
-  agent.show(e)
+  require("sepal.review").show(e)
   vim.cmd("Sepal weigh")
   assert(vim.wait(10000, check_message("2 of 3 hunks not needed by the check"), 10), tostring(summary))
   eq(refreshed, 1)
@@ -451,14 +451,14 @@ git add a b; git -c user.name=t -c user.email=t@t commit -qm result; git rev-par
   eq(status(added), { faded = true })
   is_clean()
   vim.cmd.tabclose()
-  agent.show(e)
+  require("sepal.review").show(e)
   eq(status(last), { faded = true })
   local got = notified(function() vim.cmd("Sepal weigh") end)
   eq(msgs(got), { "2 of 3 hunks not needed by the check" })
   eq(refreshed, 1)
   vim.cmd.tabclose()
   e.check = "false"
-  agent.show(e)
+  require("sepal.review").show(e)
   local log = notified(function()
     summary = nil
     vim.cmd("Sepal weigh")
@@ -468,7 +468,7 @@ git add a b; git -c user.name=t -c user.email=t@t commit -qm result; git rev-par
   eq(status(last), nil)
   vim.cmd.tabclose()
   e.check = "touch " .. vim.fn.shellescape(vim.fs.joinpath(T, "weigh-check-started")) .. "; sleep 30"
-  agent.show(e)
+  require("sepal.review").show(e)
   vim.api.nvim_feedkeys("gW", "x", false)
   assert(vim.wait(10000, function() return vim.uv.fs_stat(vim.fs.joinpath(T, "weigh-check-started")) end, 10))
   vim.api.nvim_feedkeys("gW", "x", false)
@@ -480,7 +480,7 @@ end)
 
 test("<CR> shows the file before | after in diff mode, its files in a location list; ]q next, gf the real one", function()
   local e = newest() -- the one above: a.txt changed, b.txt added
-  agent.show(e)
+  require("sepal.review").show(e)
   local wins = vim.api.nvim_tabpage_list_wins(0)
   local function names() return vim.tbl_map(function(w) return vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w)):match("[^/]+/[^/]+$") or vim.bo[vim.api.nvim_win_get_buf(w)].buftype end, wins) end
   local function bars()
@@ -518,7 +518,7 @@ test("<CR> shows the file before | after in diff mode, its files in a location l
     attach = function(before, after, opts) attached, actions = { before, after }, opts.actions end,
     copy_hunk = function(hunk, buf, reverse) copied = { hunk, vim.api.nvim_buf_get_name(buf), reverse }; return true end,
   }
-  agent.show(e)
+  require("sepal.review").show(e)
   local diff_wins = vim.tbl_filter(function(w) return vim.wo[w].diff end, vim.api.nvim_tabpage_list_wins(0))
   eq(attached, diff_wins)
   eq(#vim.fn.getloclist(attached[2]), 2)
@@ -546,7 +546,7 @@ test("<CR> shows the file before | after in diff mode, its files in a location l
   vim.cmd.tabclose()
   sepal.setup({ diff_ribbons = false })
   attached = nil
-  agent.show(e)
+  require("sepal.review").show(e)
   eq(attached, nil, "review opened a gutter despite diff_ribbons=false")
   vim.cmd.tabclose()
   sepal.setup({ diff_ribbons = true })
@@ -585,7 +585,7 @@ test("review hunk actions normalize tracked CRLF and refuse final newline change
       return true
     end,
   }
-  agent.show({ id = "line-endings", root = work, base = base, result = result })
+  require("sepal.review").show({ id = "line-endings", root = work, base = base, result = result })
   local function apply()
     change = nil
     actions.apply({ after = { buf = vim.api.nvim_win_get_buf(win) } })
@@ -640,7 +640,7 @@ test("review preserves non-ASCII and escaped filenames and their first changed l
   eq(empty.files, 0)
   local missing = git.review(work, "refs/sepal/missing", result, function() end)
   eq(missing.files, 0)
-  agent.show(e)
+  require("sepal.review").show(e)
   for i = 1, #paths do
     local path = vim.b.sepal_path
     eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), vim.split(vim.trim(after[path]), "\n"))
@@ -925,6 +925,48 @@ test("a reply continues the task's chat from what it did, and lands only what's 
   eq(msgs(got)[1]:match("^landed"), "landed")
 end)
 
+test("gc in the review comments a line; gC sends the comments to the agent's chat", function()
+  local e = newest()
+  reset()
+  require("sepal.review").show(e)
+  local input = vim.ui.input
+  vim.ui.input = function(o, cb) eq(o.prompt, "a.txt:2: "); cb("say more") end
+  vim.api.nvim_win_set_cursor(0, { 2, 0 })
+  vim.api.nvim_feedkeys("gc", "x", false)
+  vim.ui.input = input
+  notified(function() vim.api.nvim_feedkeys("gC", "x", false); idle() end)
+  eq(vim.endswith(args()[1], "--resume s1"), true)
+  assert(prompts():find("Review comments on your changes (path:line: comment), address each one:\n- a.txt:2: say more\n", 1, true), prompts())
+  eq(#vim.api.nvim_list_tabpages(), 1, "the review stayed open")
+end)
+
+test("B makes a branch of a task's result: one commit on the HEAD it started from", function()
+  local e = newest()
+  local said
+  notified(function()
+    local n = vim.notify
+    vim.notify = function(msg) said = msg end
+    agent.branch(e)
+    assert(vim.wait(10000, function() return said end, 10), "no branch made")
+    vim.notify = n
+  end)
+  eq(said, "branch sepal/" .. e.id .. ": " .. e.title)
+  eq(vim.trim(sh("git log -1 --format=%s sepal/" .. e.id).stdout), e.title)
+  eq(vim.trim(sh("git rev-parse sepal/" .. e.id .. "~1").stdout), vim.trim(sh("git rev-parse HEAD").stdout))
+  eq(sh(("git diff --quiet sepal/%s %s"):format(e.id, e.result)).code, 0)
+  sh("git branch -qD sepal/" .. e.id)
+end)
+
+test("without prepare, your ignored deps are linked into the worktree and aren't the agent's work", function()
+  reset()
+  clean()
+  sh("mkdir node_modules && echo x > node_modules/m && echo 'node_modules/' > .git/info/exclude")
+  vim.env.SEPAL_EDIT = [[test -L node_modules && cat node_modules/m > c.txt]]
+  local got = run({ "Goal: use deps" })
+  sh("rm -rf node_modules c.txt && : > .git/info/exclude")
+  eq(got[#got]:match("^[^\n]*"), "landed: use deps · 1 file +1 −0")
+end)
+
 test("<c-c><c-w> sends a task that waits in the inbox; <c-c><c-c> lands even with land = manual", function()
   clean(); reset()
   vim.env.SEPAL_EDIT = [[echo waits > a.txt]]
@@ -1051,7 +1093,7 @@ test("the inbox lists the tasks and survives a restart", function()
   eq(inbox.current().title, "listed")
   vim.api.nvim_exec_autocmds("CursorMoved", { buffer = 0 })
   local hint = vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_create_namespace("sepal.inbox.keys"), 0, 0, { details = true })[1]
-  assert(hint[4].virt_text[1][1]:match("^<CR> diff  U undo  r reply  o chat  v verify  m model  C clean  · a buffer"), hint[4].virt_text[1][1]) -- a landed task's keys only
+  assert(hint[4].virt_text[1][1]:match("^<CR> diff  U undo  B branch  r reply  o chat  v verify  m model  C clean  · a buffer"), hint[4].virt_text[1][1]) -- a landed task's keys only
   vim.cmd("close")
   newest().status = "running" -- as if nvim quit while it ran
   inbox.changed(newest())
@@ -1488,7 +1530,7 @@ test("a decision ending in (path:line) shows on that line of the review; an edit
   run({ "Goal: decide" })
   local e = newest()
   eq(e.assumptions, { "uses X (a.txt:3)", "no new deps" })
-  agent.show(e)
+  require("sepal.review").show(e)
   local ns = vim.api.nvim_create_namespace("sepal.decisions")
   local marks = vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })
   eq(#marks, 1)
@@ -2165,7 +2207,7 @@ test(":Sepal task picks the kind: b asks a btw in your repo, read-only, with its
   eq(vim.uv.fs_stat(work) ~= nil and file("a.txt"), "one\ntwo\nthree\n")
   sepal.setup({ max_running = 2 })
   assert(prompts():find("not a change", 1, true), prompts())
-  agent.show(e)
+  require("sepal.review").show(e)
   eq({ vim.bo.filetype, vim.api.nvim_buf_get_lines(0, 0, 1, false)[1], vim.wo.wrap }, { "markdown", "Did it.", true })
   vim.cmd("tabclose")
   -- yyp + :w: the answer becomes the context of an implement draft; copying a task too opens its

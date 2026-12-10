@@ -264,7 +264,7 @@ function M.qf()
   if not e then return M.notify(why, vim.log.levels.WARN) end
   require("sepal.inbox").open(e.root)
 end
-function M.weigh() require("sepal.agent").weigh() end
+function M.weigh() require("sepal.review").weigh() end
 -- :Sepal panel: a board at the right that shows each task and what its agent is doing (a toggle)
 function M.panel()
   local _, root = entries()

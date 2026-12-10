@@ -94,7 +94,8 @@ pngpaste on macOS or xclip on X11 to paste clipboard images.
 `prepare`    shell command run in each new worktree before the agent, to
              bring in what git doesn't have: `ln -s "$SEPAL_ROOT/node_modules"
              node_modules`. $SEPAL_ROOT is your repo. What it makes isn't
-             counted as the agent's work.
+             counted as the agent's work. Unset: your repo's node_modules,
+             .venv, venv and .env are linked in, when they're there.
 `worktrees`  where the worktrees and each repo's inbox (JSON) live.
                                                         *sepal-max_running*
 `max_running` tasks running at once; the rest wait in the inbox as
@@ -277,13 +278,17 @@ pngpaste on macOS or xclip on X11 to paste clipboard images.
                           file's base and result in diff mode, all of them in
                           a location list (]q [q or ]l [l next file, ]c next
                           change, gf the file in your work tree, gW weighs
-                          hunks (|:Sepal-weigh|), q closes);
+                          hunks (|:Sepal-weigh|), gc comments on a line, gC
+                          sends the comments to its chat as a reply (r),
+                          q closes);
                           a decision ending in (path:line) shows above
                           that line. For a btw or guide, it reads the
                           answer; for a swarm, the plan reply and verdict
                     L     land it; overlapping text edits can leave
                           conflict markers
                     U     take a landed task back out
+                    B     make branch sepal/<id> of its result: one commit
+                          titled like the task on the HEAD it started from
                     r     open a reply to the task's chat: <c-c><c-c>
                           sends it, <c-c><c-k> discards it. The agent
                           continues in the same chat; a feat is checked

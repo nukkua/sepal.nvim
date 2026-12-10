@@ -155,9 +155,13 @@ subagents`).
   can't resume it. On a planned swarm, `m` picks a plan item's model (all of them on the plan's own
   line); on a swarmed plan, it picks the verification model.
 - `L` lands a task, `U` takes a landed one back out, `C` drops the tasks that are over (`:Sepal clean`).
+- `B` makes branch `sepal/<id>` of a task's result instead: one commit titled like the task, on the
+  `HEAD` it started from (with what you hadn't committed then), ready to push for a PR.
 - `<CR>` reviews what the task changed in a new tab: each file's `base` and `result` side by side, all of them
   in a location list (it looks like the quickfix one) with their `+`/`−` counts (`]q` `[q` or `]l` `[l` next file, `]c` next change, `gf` the file in
   your work tree, `q` closes). A decision that ends in `(path:line)` shows above that line.
+  `gc` comments on the line under the cursor, `gC` sends the comments to the task's chat as a reply
+  (`path:line: comment` each), like `r`: the agent addresses them and the check runs again.
   With [diff-ribbons.nvim](https://github.com/nukkua/diff-ribbons.nvim), ribbons connect matching
   changes across the panes. With hunk actions supported, `:DiffRibbonsApply` applies the current hunk and
   `:DiffRibbonsRevert` reverses it in your local buffer (`gf` opens it; write to save). These
@@ -440,8 +444,9 @@ require("sepal").setup({
 ## Worktrees need your dependencies
 
 A new worktree has your tracked and untracked files, but not ignored ones like `node_modules`,
-`target` or `.env`. Use `prepare` to bring them in. Whatever it creates isn't counted as the
-agent's work:
+`target` or `.env`. Without `prepare`, sepal links your repo's `node_modules`, `.venv`, `venv` and
+`.env` into it, when they're there. Use `prepare` for anything else (it replaces those links).
+Whatever either makes isn't counted as the agent's work:
 
 ```lua
 require("sepal").setup({ prepare = 'ln -s "$SEPAL_ROOT/node_modules" node_modules' })

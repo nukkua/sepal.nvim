@@ -370,7 +370,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   `key name cmd provider model effort` — aligned columns,
                   `-` for an empty field; the provider is the part of the
                   model before the first / (pi's devin/fusion: provider
-                  devin, model fusion), cmd the command's first word.
+                  devin, model fusion), cmd the command's first word. A dim
+                  header names the columns and says what each one holds.
                   Edit the lines, delete one to drop the agent, add one
                   for a new agent (missing trailing fields are `-`). :w
                   checks every line — a supported agent (claude or pi),

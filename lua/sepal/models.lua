@@ -53,6 +53,7 @@ local function render(b)
   vim.api.nvim_buf_clear_namespace(b, NS, 0, -1)
   vim.api.nvim_buf_set_extmark(b, NS, 0, 0, { virt_lines_above = true, virt_lines = {
     { { fmt(COLS), "SepalDim" } },
+    { { "key: picks it in a task  cmd: claude or pi  provider/model: devin fusion  effort: low…max (claude)  -: none", "SepalDim" } },
     { { ":w saves  q close", "SepalDim" } },
   } })
 end
@@ -126,13 +127,13 @@ function M.open()
   if not vim.bo[b].modified then render(b) end
   local w = vim.fn.bufwinid(b)
   if w == -1 then
-    w = vim.api.nvim_open_win(b, true, { split = "below", win = -1, height = math.min(12, math.max(3, #(cfg().agents or {}) + 2)) })
+    w = vim.api.nvim_open_win(b, true, { split = "below", win = -1, height = math.min(12, math.max(3, #(cfg().agents or {}) + 3)) })
   end
   vim.api.nvim_set_current_win(w)
   vim.wo[w].wrap, vim.wo[w].cursorline = false, true
   vim.wo[w].number, vim.wo[w].relativenumber, vim.wo[w].signcolumn, vim.wo[w].foldcolumn = false, false, "no", "0"
   vim.wo[w].fillchars = "eob: "
-  vim.fn.winrestview({ topline = 1, topfill = 2 }) -- lines above line 1 only show with topfill
+  vim.fn.winrestview({ topline = 1, topfill = 3 }) -- lines above line 1 only show with topfill
 end
 
 return M

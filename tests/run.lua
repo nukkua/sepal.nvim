@@ -3144,9 +3144,10 @@ test(":Sepal models edits the agents: render, save, persist; an invalid line sav
   eq(#lines, 2)
   eq(vim.split(lines[1], "%s+"), { "l", "lead", cmd[1], "-", "opus", "high" })
   eq(vim.split(lines[2], "%s+"), { "p", "fusion", pi, "devin", "fusion", "-" })
-  -- the dim header above line 1 names the columns and the keys
+  -- the dim header above line 1 names the columns, says what each holds, and the keys
   local marks = vim.api.nvim_buf_get_extmarks(b, -1, 0, 0, { details = true })
-  eq(marks[1][4].virt_lines[2][1][1], ":w saves  q close")
+  assert(marks[1][4].virt_lines[2][1][1]:match("^key: picks it"), vim.inspect(marks[1][4].virt_lines[2]))
+  eq(marks[1][4].virt_lines[3][1][1], ":w saves  q close")
   assert(marks[1][4].virt_lines[1][1][1]:match("^key%s+name%s+cmd%s+provider%s+model%s+effort$"), vim.inspect(marks[1][4].virt_lines[1]))
   -- edit effort and provider on line 1, drop line 2, add one
   vim.api.nvim_buf_set_lines(b, 0, 1, false, { (lines[1]:gsub(" %-", " devin", 1):gsub("high$", "low")) })

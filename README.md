@@ -158,11 +158,11 @@ subagents`).
   line); on a swarmed plan, it picks the verification model.
 - `M` edits the agents themselves (`:Sepal models`), in a buffer edited like the inbox: one line per
   agent as `key name cmd provider model effort` (`-` for an empty field; the provider is the part of
-  the model before the `/`, as in Pi's `devin/fusion`). Edit lines, `dd` one to delete the agent, add
-  a line for a new one; `:w` checks every line (a supported agent, effort `low`…`max`, no effort on
-  Pi, no provider without a model) and saves the list, keeping each agent's `args` and extra `cmd`
-  arguments. It is kept in `agents.json` in the `worktrees` directory, which wins over the `agents`
-  option from then on; delete that file to go back to it. `q` closes.
+  the model before the `/`, as in Pi's `devin/fusion`; a dim header names each field). Edit lines,
+  `dd` one to delete the agent, add a line for a new one; `:w` checks every line (a supported agent,
+  effort `low`…`max`, no effort on Pi, no provider without a model) and saves the list, keeping each
+  agent's `args` and extra `cmd` arguments. It is kept in `agents.json` in the `worktrees` directory,
+  which wins over the `agents` option from then on; delete that file to go back to it. `q` closes.
 - `L` lands a task, `U` takes a landed one back out, `C` drops the tasks that are over (`:Sepal clean`).
 - `B` makes branch `sepal/<id>` of a task's result instead: one commit titled like the task, on the
   `HEAD` it started from (with what you hadn't committed then), ready to push for a PR.

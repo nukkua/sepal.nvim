@@ -2574,6 +2574,18 @@ test("the picker closes its split and buffer when getcharstr is interrupted", fu
   picker_closed(shots[1])
 end)
 
+test("the picker hides floats (a dashboard's) while it waits and shows them again", function()
+  local fbuf = vim.api.nvim_create_buf(false, true)
+  local float = vim.api.nvim_open_win(fbuf, false, { relative = "editor", row = 0, col = 0, width = 10, height = 5 })
+  local during
+  local g = vim.fn.getcharstr
+  vim.fn.getcharstr = function() vim.fn.getcharstr = g; during = vim.api.nvim_win_get_config(float).hide; return "x" end
+  eq(sepal.choose({ { key = "x", label = "thing" } }), "x")
+  eq({ during, vim.api.nvim_win_get_config(float).hide }, { true, false })
+  vim.api.nvim_win_close(float, true)
+  vim.api.nvim_buf_delete(fbuf, { force = true })
+end)
+
 test(":Sepal task: <CR> picks the kind and agent picked last again", function()
   clean(); reset()
   sepal.setup({ agents = { { cmd = { claude }, name = "claude" }, { cmd = { pi }, name = "pi" } } })

@@ -882,8 +882,20 @@ function M.choose(items, opts)
   vim.wo[win].wrap, vim.wo[win].cursorline = false, false
   vim.wo[win].number, vim.wo[win].relativenumber, vim.wo[win].signcolumn, vim.wo[win].foldcolumn = false, false, "no", "0"
   vim.wo[win].fillchars = "eob: "
+  -- floats (a dashboard's) draw over any split: hide them while the picker waits
+  local hidden = {}
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    local cfg = vim.api.nvim_win_get_config(w)
+    if cfg.relative ~= "" and not cfg.hide then
+      vim.api.nvim_win_set_config(w, { hide = true })
+      hidden[#hidden + 1] = w
+    end
+  end
   vim.cmd.redraw()
   local ok, c = pcall(vim.fn.getcharstr)
+  for _, w in ipairs(hidden) do
+    if vim.api.nvim_win_is_valid(w) then vim.api.nvim_win_set_config(w, { hide = false }) end
+  end
   if vim.api.nvim_win_is_valid(win) then vim.api.nvim_win_close(win, true) end
   if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
   vim.cmd.redraw()

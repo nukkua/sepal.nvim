@@ -199,9 +199,10 @@ function M.spin() return SPIN[frame] end
 function M.tick() return ticks end
 local function cfg_icon(...) return require("sepal").icon(...) end
 local NS = vim.api.nvim_create_namespace("sepal.inbox")
-local HELP = "<CR> diff  L land  U undo  :w apply  u revert  r reply  c continue  o watch/chat  x stop  s swarm  v verify  m model  C clean  za fold  q close"
+local HELP = "<CR> diff  L land  U undo  r reply  c continue  o watch/chat  x stop  s swarm  v verify  m model  C clean  · a buffer: dd, yyp, :w"
 local KEYS_NS = vim.api.nvim_create_namespace("sepal.inbox.keys")
--- the keys that do something on e (the same guards as agent.lua's), then those for the whole inbox
+-- the keys that do something on e (the same guards as agent.lua's), then those for the whole inbox;
+-- vim's own (u, za, q) go unsaid: the inbox is a buffer
 function M.keys(e)
   local agent, k = require("sepal.agent"), {}
   local function add(on, key) if on then k[#k + 1] = key end end
@@ -216,7 +217,7 @@ function M.keys(e)
   add(e.kind == "orchestrate" and e.status == "planned", "s swarm")
   add(not live and ((e.status == "ready" or e.status == "landed") and e.result or e.kind == "orchestrate" and e.status == "swarmed"), "v verify")
   add(true, "m model")
-  return table.concat(k, "  ") .. "  :w apply  u revert  C clean  za fold  q close"
+  return table.concat(k, "  ") .. "  C clean  · a buffer: dd, yyp, :w"
 end
 -- over the help line: the keys for the task under the cursor (every key on no task)
 local function keys_hint(b, w)

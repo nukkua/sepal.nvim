@@ -1051,7 +1051,7 @@ test("the inbox lists the tasks and survives a restart", function()
   eq(inbox.current().title, "listed")
   vim.api.nvim_exec_autocmds("CursorMoved", { buffer = 0 })
   local hint = vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_create_namespace("sepal.inbox.keys"), 0, 0, { details = true })[1]
-  assert(hint[4].virt_text[1][1]:match("^<CR> diff  U undo  r reply  o chat  v verify  m model  :w apply"), hint[4].virt_text[1][1]) -- a landed task's keys only
+  assert(hint[4].virt_text[1][1]:match("^<CR> diff  U undo  r reply  o chat  v verify  m model  C clean  · a buffer"), hint[4].virt_text[1][1]) -- a landed task's keys only
   vim.cmd("close")
   newest().status = "running" -- as if nvim quit while it ran
   inbox.changed(newest())

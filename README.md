@@ -114,7 +114,7 @@ buffers for affected files before landing or undoing.
 **6. When something needs you,** you get a warning instead. Open `<leader>ai`:
 
 ```
-<CR> diff  L land  U undo  :w apply  u revert  r reply  c continue  o watch/chat  x stop  s swarm  v verify  m model  C clean  za fold  q close
+<CR> diff  L land  U undo  r reply  c continue  o watch/chat  x stop  s swarm  v verify  m model  C clean  · a buffer: dd, yyp, :w
 
 ✔ landed       2m   Finish queued tasks…   2 files +31 −4  make test ✔
     · shutdown() blocks until the queue is empty
@@ -124,7 +124,8 @@ buffers for affected files before landing or undoing.
     it overlaps your edits in src/config.rs: L lands it with conflict markers
 ```
 
-The top line lists every key; on a task it shows only those that do something on it.
+The top line lists the inbox's keys; on a task it shows only those that do something on it. The rest
+is a buffer's: `u`, `za`, `q` work as anywhere in vim.
 
 The inbox is edited like a buffer, as in oil.nvim: `dd` a task's line and `:w` drops it (running tasks stay),
 `u` before `:w` takes it back. Copy a line (`yyp`) and `:w` opens a new task with that task's text,

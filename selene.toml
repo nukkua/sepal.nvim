@@ -1,0 +1,9 @@
+std = "vim"
+
+# the codebase's style: one-line ifs, nil-filling assignments, { text, hl, priority = … } chunks
+[lints]
+multiple_statements = "allow"
+shadowing = "allow"
+mixed_table = "allow"
+unbalanced_assignments = "allow"
+if_same_then_else = "allow"

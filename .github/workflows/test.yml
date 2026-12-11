@@ -14,3 +14,11 @@ jobs:
           neovim: true
           version: ${{ matrix.nvim }}
       - run: nvim -l tests/run.lua
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: NTBBloodbath/selene-action@v1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          args: lua plugin tests

@@ -1,5 +1,6 @@
 -- nvim -l tests/run.lua  (from the repo root)
-local FIXTURES = vim.fn.getcwd() .. "/tests/fixtures" -- real sessions, recorded; read, never written
+local REPO = vim.fn.getcwd()
+local FIXTURES = REPO .. "/tests/fixtures" -- real sessions, recorded; read, never written
 vim.opt.rtp:prepend(vim.fn.getcwd())
 vim.cmd.runtime("plugin/sepal.lua")
 
@@ -3208,6 +3209,63 @@ test("setup() ignores a broken agents.json", function()
   sepal.setup({})
   eq(sepal.config().agents, nil) -- bad JSON is ignored, the option (unset here) stays
   os.remove(aj)
+end)
+
+-- AGENTS.md's rules as checks: an agent copies the code next to it, not the prose
+
+test("no new blocking git or :wait() outside the baseline (use the _bg versions)", function()
+  -- the baseline: calls that block on purpose. Lower it when one goes; never raise it for new code
+  local BASELINE = { ["lua/sepal/git.lua"] = 7, ["lua/sepal/init.lua"] = 1, ["lua/sepal/weigh.lua"] = 2 }
+  local files = vim.list_extend(vim.fn.glob(REPO .. "/lua/sepal/*.lua", false, true), vim.fn.glob(REPO .. "/plugin/*.lua", false, true))
+  local got = {}
+  for _, p in ipairs(files) do
+    local c = 0
+    for l in read(p):gmatch("[^\n]+") do
+      if not l:match("^%s*%-%-") then
+        c = c + select(2, l:gsub(":wait%(", "")) + select(2, l:gsub("%f[%w_][%w_]+%.run%(", ""))
+      end
+    end
+    if c > 0 then got[p:sub(#REPO + 2)] = c end
+  end
+  eq(got, BASELINE, "git.run(), M.run() and :wait() block the editor: use git's _bg functions")
+end)
+
+test("every status has its panel hint, its doc entry and its README label", function()
+  local panel = require("sepal.panel")
+  local doc, readme = read(REPO .. "/" .. "doc/sepal.txt"), read(REPO .. "/" .. "README.md")
+  local listed = doc:match("Statuses: (.-)%.\n"):gsub("%s+", " ")
+  for s, st in pairs(inbox.STATUS) do
+    assert(panel.HINT[s], "panel.lua HINT has no " .. s)
+    assert((" " .. listed .. ","):find(" " .. s .. ",", 1, true), "doc/sepal.txt's Statuses: list lacks " .. s)
+    assert(readme:find(st[2], 1, true), "README.md never says " .. st[2])
+  end
+  for s in pairs(panel.HINT) do assert(inbox.STATUS[s], "panel.lua HINT has an unknown status " .. s) end
+  for _, c in ipairs(panel.COUNTS) do
+    for s in pairs(c[2]) do assert(inbox.STATUS[s], "panel.lua COUNTS has an unknown status " .. s) end
+  end
+  for s in pairs(inbox.COUNTS) do assert(inbox.STATUS[s], "inbox.lua COUNTS has an unknown status " .. s) end
+end)
+
+test("README and doc/sepal.txt list every option with its default", function()
+  local function opts(text, from) -- key -> default of each `  key = default,` line in the block after `from`
+    local o, keys = {}, {}
+    local block = text:match(vim.pesc(from) .. "\n(.-)\n%s*}%)?\n")
+    for l in block:gmatch("[^\n]+") do
+      local k, v = l:match("^%s+([%w_]+) = (.-),%s*%-%-")
+      if not k then k, v = l:match("^%s+([%w_]+) = (.-),%s*$") end
+      if k then o[k] = v; keys[#keys + 1] = k end
+    end
+    return o, keys
+  end
+  local src, order = opts(read(REPO .. "/" .. "lua/sepal/init.lua"), "local C = {")
+  for _, f in ipairs({ "README.md", "doc/sepal.txt" }) do
+    local o, keys = opts(read(REPO .. "/" .. f), 'require("sepal").setup({')
+    eq(keys, order, f .. " lists other options than lua/sepal/init.lua")
+    for k, v in pairs(src) do
+      -- tables and expressions are written for the reader; literals must match
+      if v:match('^[%w"%.%-]+$') then eq(o[k], v, f .. ": " .. k) end
+    end
+  end
 end)
 
 print(("%d/%d passed"):format(n - fails, n))

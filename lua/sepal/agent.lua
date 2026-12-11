@@ -137,6 +137,7 @@ end
 local function ref(e, what) return "refs/sepal/" .. e.id .. "/" .. what end
 local function wtdir(e)
   local dir = vim.fs.joinpath(C().worktrees, inbox.key(e.root), e.id)
+  -- legacy fallback for worktrees made before inbox.key, don't copy: new paths use inbox.key
   local legacy = vim.fs.joinpath(C().worktrees, (e.root:gsub("[^%w]", "-")), e.id)
   return not vim.uv.fs_stat(dir) and vim.uv.fs_stat(legacy) and legacy or dir
 end

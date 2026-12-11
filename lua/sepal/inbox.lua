@@ -60,6 +60,7 @@ function M.list(root)
   local list = {}
   local f = io.open(file(root))
   local legacy = not f
+  -- legacy fallback (path-named inbox shared by every repo), don't copy: new data goes through M.key
   if legacy then f = io.open(vim.fs.joinpath(cfg().worktrees, (root:gsub("[^%w]", "-")) .. ".json")) end
   if f then
     local ok, data = pcall(vim.json.decode, f:read("a"), { luanil = { object = true, array = true } })
@@ -116,6 +117,7 @@ function M.counts_raw(root)
   end
   return n1, n2, n3
 end
+M.COUNTS = COUNTS -- tests check it names only known statuses
 function M.roots_ver() return roots_version end
 M.cache = cache
 

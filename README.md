@@ -444,9 +444,9 @@ Set `task_sharpen` to a command that reads a prompt on stdin and prints the task
 the prompt, so give it only the command. A swarm starts as just your idea and `Files:`, and
 `<c-c><c-s>` has the command write the task from it. A feat keeps its fields, and `<c-c><c-s>`
 sharpens them: clearer, not bigger. The command reads the code, names the real files and functions
-in `Goal:`, makes `Done when:` one command that proves it (keeping yours unless wrong), keeps your
-`Files:`, and leaves product choices to you as questions under `Open:`, adding nothing you didn't
-ask for. The answer replaces the buffer; `u` undoes it:
+in `Goal:`, adds `Constraints:` only where they must hold, makes `Done when:` one command that
+proves it (keeping yours unless wrong), keeps your `Files:` and a `Selection:` block, and adds
+nothing you didn't ask for. The answer replaces the buffer; `u` undoes it:
 
 ```lua
 require("sepal").setup({

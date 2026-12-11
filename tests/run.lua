@@ -1661,7 +1661,7 @@ test("with task_sharpen a feat keeps its fields; a swarm starts as the idea", fu
   assert(vim.wait(5000, function() return vim.api.nvim_buf_get_lines(b, 0, 1, false)[1] == "Scope: from the idea" end, 20), "task not written")
   -- the idea goes under sepal's prompt for writing a swarm's task
   local got = vim.api.nvim_buf_get_lines(b, 0, -1, false)
-  eq(vim.list_slice(got, #got - 3), { "- got: Output only the task in its fields, no code fences, no filler. The idea:",
+  eq(vim.list_slice(got, #got - 3), { "- got: The idea:",
     "- got: graceful shutdown", "- got: ", "- got: Files:" })
   vim.api.nvim_feedkeys(vim.keycode("<c-c><c-k>"), "tx", false)
 end)
@@ -1688,7 +1688,7 @@ test("<c-c><c-s> sharpens a feat's filled-in fields; a swarm's idea is written a
   vim.api.nvim_feedkeys(vim.keycode("<c-c><c-s>"), "tx", false)
   assert(vim.wait(5000, function() return vim.api.nvim_buf_get_lines(b, 0, 1, false)[1] == "Scope: from the idea" end, 20), "not sharpened")
   local got = vim.api.nvim_buf_get_lines(b, 0, -1, false)
-  eq(vim.list_slice(got, #got - 4), { "- got: Output only the task in its fields, no code fences, no filler. The task:",
+  eq(vim.list_slice(got, #got - 4), { "- got: The task:",
     "- got: Goal: retry flaky uploads", "- got: ", "- got: Files:" , "- got: - @a.lua" })
   vim.api.nvim_feedkeys(vim.keycode("<c-c><c-k>"), "tx", false)
   sepal.task(nil, { "big idea", "", "Files:" }, "orchestrate")
@@ -1696,9 +1696,9 @@ test("<c-c><c-s> sharpens a feat's filled-in fields; a swarm's idea is written a
   vim.api.nvim_feedkeys(vim.keycode("<c-c><c-s>"), "tx", false)
   assert(vim.wait(5000, function() return vim.api.nvim_buf_get_lines(b, 0, 1, false)[1] == "Scope: from the idea" end, 20), "not written")
   got = vim.api.nvim_buf_get_lines(b, 0, -1, false)
-  eq(vim.list_slice(got, #got - 3), { "- got: Output only the task in its fields, no code fences, no filler. The idea:",
+  eq(vim.list_slice(got, #got - 3), { "- got: The idea:",
     "- got: big idea", "- got: ", "- got: Files:" })
-  assert(not table.concat(got, "\n"):find("Sharpen this task", 1, true), "a swarm got the feat's prompt")
+  assert(not table.concat(got, "\n"):find("Rewrite this task", 1, true), "a swarm got the feat's prompt")
   vim.api.nvim_buf_delete(b, { force = true })
 end)
 

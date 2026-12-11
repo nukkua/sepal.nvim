@@ -190,26 +190,22 @@ local HINT = { btw = "ask anything about the project; it answers, nothing change
   guide = "a bug, feature or change; it writes you a step-by-step guide, you write the code",
   orchestrate = "the whole job; it's planned as tasks, each with its model; <c-c><c-s> writes it" }
 local HINT_NS = vim.api.nvim_create_namespace("sepal.hint")
+local OUTPUT = [[
+Reply with only the task, from Goal: on, in this shape (no questions, notes or code fences):
+Goal: <the change in a few sentences, naming the real files and functions>
+Constraints: <only the ones that must hold, one "- " line each; leave it out if none>
+Done when: <one shell command that passes only when it's done>
+<the input's Selection: block, unchanged, if it has one>
+Files: <one "- @path" line each>
+]]
 -- <c-c><c-s>: what task_sharpen gets above a feat's filled-in fields (M.tidy's) or a swarm's idea
-local SHARPEN = [[Sharpen this task without making it bigger. Read the code it touches, then rewrite it so an
-agent can do it without guessing:
-- Goal: the concrete change, naming the real files and functions; add nothing I didn't ask for.
-- Done when: one shell command that proves it works (the test to run); keep mine unless wrong.
-- Files: the files it touches, as @path; keep mine.
-A choice an experiment can settle: have the agent try it and pick from what it saw. A product or
-preference choice: leave it to me as a question under Open:.
-
-Output only the task in its fields, no code fences, no filler. The task:
-]]
-local WRITE = [[Write this idea as a task for an agent that plans it as smaller tasks. Read the code it
-touches, then write:
-- Goal: the whole change, naming the real files and functions; keep the idea's scope.
-- Done when: one shell command that proves it works (the test to run).
-- Files: the files it touches, as @path; keep mine.
-A product or preference choice the idea leaves open: leave it to me as a question under Open:.
-
-Output only the task in its fields, no code fences, no filler. The idea:
-]]
+local SHARPEN = [[Rewrite this task for a coding agent. Read the code it touches first. Make it clearer, not bigger:
+add no requirement it doesn't ask for; keep its Constraints:, Done when: and Files: unless the code shows
+they're wrong. If an experiment can settle a choice, tell the agent to try it and pick from the result.
+]] .. OUTPUT .. "The task:\n"
+local WRITE = [[Write this idea as one task for a coding agent that splits it into smaller tasks. Read the
+code it touches first. Cover all of it, cutting or deferring no part, and add to Files: what it needs.
+]] .. OUTPUT .. "The idea:\n"
 
 -- add "- @path" at the end of the Files: list (once)
 local function add_file(buf, path)

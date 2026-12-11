@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: NTBBloodbath/selene-action@v1
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          args: lua plugin tests
+      - run: |
+          curl -fsSL https://github.com/Kampfkarren/selene/releases/download/0.32.0/selene-0.32.0-linux.zip -o selene.zip
+          unzip -q selene.zip && chmod +x selene
+      - run: ./selene lua plugin tests

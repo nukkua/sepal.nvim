@@ -3215,7 +3215,7 @@ end)
 
 test("no new blocking git or :wait() outside the baseline (use the _bg versions)", function()
   -- the baseline: calls that block on purpose. Lower it when one goes; never raise it for new code
-  local BASELINE = { ["lua/sepal/git.lua"] = 7, ["lua/sepal/init.lua"] = 1, ["lua/sepal/weigh.lua"] = 2 }
+  local BASELINE = { ["lua/sepal/git.lua"] = 7, ["lua/sepal/task.lua"] = 1, ["lua/sepal/weigh.lua"] = 2 }
   local files = vim.list_extend(vim.fn.glob(REPO .. "/lua/sepal/*.lua", false, true), vim.fn.glob(REPO .. "/plugin/*.lua", false, true))
   local got = {}
   for _, p in ipairs(files) do

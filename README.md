@@ -266,7 +266,7 @@ require("sepal").setup({
   land = "auto",       -- fallback when no mode was chosen (e.g. :Sepal qf); "manual" waits for L
   prepare = nil,       -- shell command run in each new worktree first ($SEPAL_ROOT is your repo)
   worktrees = vim.fs.joinpath(vim.fn.stdpath("state"), "sepal"), -- where worktrees and the inbox live
-  task_sharpen = nil,  -- argv: rough task on stdin -> finished task on stdout (see Tasks)
+  task_sharpen = nil,  -- argv: sepal's prompt on stdin -> finished task on stdout (see Tasks)
   max_running = 3,     -- concurrent feats (at least 1); the rest wait as "queued"
   timeout = nil,       -- minutes an agent's turn may run before it's stopped (what it did is kept); nil: no limit
   budget = nil,        -- US dollars a Claude Code turn may spend before it's stopped; nil: no limit
@@ -278,7 +278,7 @@ require("sepal").setup({
   diff_ribbons = true, -- use the optional diff-ribbons.nvim gutter in task review
   highlights = {},     -- Sepal* group -> nvim_set_hl spec, over everything: { SepalOk = { fg = "#a3be8c" } }
   icons = {},          -- inbox status -> icon: { landed = "✔", running = "~" }
-  skills = {},         -- name -> SKILL.md path or text, over ~/.claude/skills and ~/.pi/agent/skills; /name in a task sends it along: { how = "~/.claude/skills/how/SKILL.md" }
+  skills = {},         -- name -> SKILL.md path or text, over ~/.claude/skills and ~/.pi/agent/skills; /name in a task makes the agent use it: { how = "~/.claude/skills/how/SKILL.md" }
 })
 ```
 
@@ -394,7 +394,7 @@ it does not rerun the check. Dropping a task removes its refs, chat and pasted i
 | ------------ | ---------------------------------------------------------------------- |
 | `<c-c><c-c>` | send the task and close the buffer; it lands by itself once it passes  |
 | `<c-c><c-w>` | send the task and close the buffer; it waits in the inbox for `L`      |
-| `<c-c><c-s>` | feat: have `task_sharpen` sharpen it (deeper, not bigger); swarm: write it (`u` undoes) |
+| `<c-c><c-s>` | feat: have `task_sharpen` sharpen it (clearer, not bigger); swarm: write it (`u` undoes) |
 | `<c-c><c-a>` | pick the model it runs on (your agents' models by each agent's key, as in `:Sepal task`, or its number; the models option's; default `d` or one you type `o`, which move to `-` and `/` when an agent uses those keys; an agents' model runs on that agent) |
 | `<c-c><c-f>` | add a file under `Files:` (fff.nvim if installed, else a prompt)       |
 | `<c-c><c-p>` | paste the clipboard's image (wl-paste, xclip or pngpaste)             |
@@ -416,8 +416,11 @@ deleted with the task; images of discarded drafts go after a day.
 
 ### Skills
 
-`skills` names skills a task can ask for: `/name` as a word in the task appends that skill to what
-the agent gets (`Skill /name:` and its text, the frontmatter dropped), once per skill. Each value is
+`skills` names skills a task can force: Claude Code and Pi already pick your skills on their own, and
+`/name` as a word in the task makes the agent use that one. Below the task, once per skill, a `SKILL.md`
+file is named for the agent to read (`Skill /name: read <path> first…`, so the files next to it still
+work; Claude Code is allowed to read that folder), and a skill given as text is sent along
+(`Skill /name:` and the text). Each value is
 a path to a `SKILL.md` or the skill's text itself. Your Claude Code and Pi user skills
 (`~/.claude/skills/<name>/SKILL.md`, `~/.pi/agent/skills/<name>/SKILL.md`) are found by name
 without listing them. The roots follow `$CLAUDE_CONFIG_DIR` and `$PI_CODING_AGENT_DIR`. Claude's skill
@@ -437,19 +440,18 @@ sources = { default = { "lsp", "path", "buffer", "sepal" }, providers = { sepal 
 
 ### Writing the task for you
 
-Set `task_sharpen` and a swarm starts as just your idea and `Files:`, and `<c-c><c-s>` has
-the command write the task. A feat keeps its fields, and `<c-c><c-s>` sharpens them: its
-filled-in fields go to the command under a prompt asking for a deeper task, not a bigger one (what
-an expert would do, from the rawest material, with which methods, and what would prove it right),
-keeping its `Done when:` and `Files:`. The answer replaces the buffer; `u` undoes it:
+Set `task_sharpen` to a command that reads a prompt on stdin and prints the task. sepal writes
+the prompt, so give it only the command. A swarm starts as just your idea and `Files:`, and
+`<c-c><c-s>` has the command write the task from it. A feat keeps its fields, and `<c-c><c-s>`
+sharpens them: clearer, not bigger. The command reads the code, names the real files and functions
+in `Goal:`, makes `Done when:` one command that proves it (keeping yours unless wrong), keeps your
+`Files:`, and leaves product choices to you as questions under `Open:`, adding nothing you didn't
+ask for. The answer replaces the buffer; `u` undoes it:
 
 ```lua
 require("sepal").setup({
   task_sharpen = { "claude", "-p", "--model", "opus", "--effort", "medium",
-    "--no-session-persistence", "--tools=Read,Grep,Glob",
-    "Turn the rough idea on stdin into a short task: Goal, Done when "
-    .. "(one shell command that proves it works, e.g. the test to run), Files (as @path). "
-    .. "Read the files so it matches the code. Output only the task, no code fences, no filler." },
+    "--no-session-persistence", "--tools=Read,Grep,Glob" },
 })
 ```
 

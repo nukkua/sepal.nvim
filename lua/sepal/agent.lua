@@ -506,6 +506,8 @@ agent = function(e, prompt, wt)
   for l in vim.gsplit(e.task, "\n") do
     local f = l:match("^%s*%- @(/.-)%s*$")
     if f then allow[#allow + 1] = "Read(/" .. f .. ")" end -- Claude Code's "//" is an absolute path
+    local skill = l:match("^Skill /[%w_%-]+: read .- first and follow it; paths in it are relative to (/.-)/$")
+    if skill then allow[#allow + 1] = "Read(/" .. skill .. "/**)" end
   end
   local argv
   if is_pi then

@@ -298,7 +298,7 @@ test("a repo root ending in whitespace still starts tasks", function()
   agent.drop(e)
 end)
 
-test("/name in a task sends the skill along: from a SKILL.md path (no frontmatter) or its text", function()
+test("/name in a task sends the skill along: a SKILL.md path as a pointer to it, or its text", function()
   reset()
   local skill = vim.fs.joinpath(T, "SKILL.md")
   local f = assert(io.open(skill, "w")); f:write("---\nname: how\n---\n\n# How\nExplore it.\n"); f:close()
@@ -306,8 +306,9 @@ test("/name in a task sends the skill along: from a SKILL.md path (no frontmatte
   run({ "Goal: /how does a.txt load", "", "Files:", "- @src/how" })
   sepal.setup({ skills = {} })
   local p = prompts()
-  assert(p:find("Skill /how:\n# How\nExplore it.", 1, true), p)
-  assert(not p:find("name: how", 1, true) and not p:find("Ask why.", 1, true), p)
+  assert(p:find("Skill /how: read " .. skill .. " first and follow it; paths in it are relative to " .. T .. "/", 1, true), p)
+  assert(not p:find("Explore it.", 1, true) and not p:find("Ask why.", 1, true), p)
+  assert(args()[1]:find("--allowedTools Read(/" .. T .. "/**)", 1, true), args()[1]) -- it can read the skill's folder
 end)
 
 test("/name finds Claude Code's and Pi's user skills by name; the skills option wins", function()
@@ -324,7 +325,8 @@ test("/name finds Claude Code's and Pi's user skills by name; the skills option 
   sepal.setup({ skills = {} })
   vim.fn.delete(vim.fs.joinpath(T, "pi", "skills"), "rf")
   vim.fn.delete(vim.fs.joinpath(T, "claude", "skills"), "rf")
-  assert(p:find("Skill /reframe:\nReframe it.", 1, true) and p:find("Skill /tidy:\nTidy mine.", 1, true), p)
+  assert(p:find("Skill /reframe: read " .. vim.fs.joinpath(T, "pi", "skills", "reframe", "SKILL.md"), 1, true), p)
+  assert(p:find("Skill /tidy:\nTidy mine.", 1, true) and not p:find("Reframe it.", 1, true), p)
   assert(vim.deep_equal(words, { "/reframe", "/tidy" }), vim.inspect(words))
 end)
 
@@ -1657,8 +1659,10 @@ test("with task_sharpen a feat keeps its fields; a swarm starts as the idea", fu
   vim.api.nvim_buf_set_lines(b, 0, 1, false, { "graceful shutdown" })
   vim.api.nvim_feedkeys(vim.keycode("<c-c><c-s>"), "tx", false)
   assert(vim.wait(5000, function() return vim.api.nvim_buf_get_lines(b, 0, 1, false)[1] == "Scope: from the idea" end, 20), "task not written")
-  -- the idea went as written: no sharpen prompt for a swarm
-  eq(vim.api.nvim_buf_get_lines(b, 0, -1, false), { "Scope: from the idea", "- got: graceful shutdown", "- got: ", "- got: Files:" })
+  -- the idea goes under sepal's prompt for writing a swarm's task
+  local got = vim.api.nvim_buf_get_lines(b, 0, -1, false)
+  eq(vim.list_slice(got, #got - 3), { "- got: Output only the task in its fields, no code fences, no filler. The idea:",
+    "- got: graceful shutdown", "- got: ", "- got: Files:" })
   vim.api.nvim_feedkeys(vim.keycode("<c-c><c-k>"), "tx", false)
 end)
 
@@ -1678,20 +1682,23 @@ test("<c-c><c-s> shows a spinner in the task's keys while it sharpens", function
   vim.api.nvim_feedkeys(vim.keycode("<c-c><c-k>"), "tx", false)
 end)
 
-test("<c-c><c-s> sharpens a feat's filled-in fields; a swarm's goes as written", function()
+test("<c-c><c-s> sharpens a feat's filled-in fields; a swarm's idea is written as a task", function()
   sepal.task(nil, { "Goal: retry flaky uploads", "", "Constraints:", "- ", "", "Done when: ", "", "Files:", "- @a.lua" })
   local b = task_buf()
   vim.api.nvim_feedkeys(vim.keycode("<c-c><c-s>"), "tx", false)
   assert(vim.wait(5000, function() return vim.api.nvim_buf_get_lines(b, 0, 1, false)[1] == "Scope: from the idea" end, 20), "not sharpened")
   local got = vim.api.nvim_buf_get_lines(b, 0, -1, false)
-  eq(vim.list_slice(got, #got - 4), { "- got: keeping Done when: and Files: unless wrong; no code fences, no filler. The task:",
+  eq(vim.list_slice(got, #got - 4), { "- got: Output only the task in its fields, no code fences, no filler. The task:",
     "- got: Goal: retry flaky uploads", "- got: ", "- got: Files:" , "- got: - @a.lua" })
   vim.api.nvim_feedkeys(vim.keycode("<c-c><c-k>"), "tx", false)
   sepal.task(nil, { "big idea", "", "Files:" }, "orchestrate")
   b = task_buf()
   vim.api.nvim_feedkeys(vim.keycode("<c-c><c-s>"), "tx", false)
   assert(vim.wait(5000, function() return vim.api.nvim_buf_get_lines(b, 0, 1, false)[1] == "Scope: from the idea" end, 20), "not written")
-  eq(vim.api.nvim_buf_get_lines(b, 0, -1, false), { "Scope: from the idea", "- got: big idea", "- got: ", "- got: Files:" })
+  got = vim.api.nvim_buf_get_lines(b, 0, -1, false)
+  eq(vim.list_slice(got, #got - 3), { "- got: Output only the task in its fields, no code fences, no filler. The idea:",
+    "- got: big idea", "- got: ", "- got: Files:" })
+  assert(not table.concat(got, "\n"):find("Sharpen this task", 1, true), "a swarm got the feat's prompt")
   vim.api.nvim_buf_delete(b, { force = true })
 end)
 

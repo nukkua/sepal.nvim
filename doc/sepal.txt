@@ -152,18 +152,27 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                  { cmd = "pi", model = "devin/fusion", key = "p" },
                }
 <                                                      *sepal-task_sharpen*
-`task_sharpen` argv that gets the task buffer on stdin and prints the
-             finished task. <c-c><c-s> runs it; a swarm's buffer is your
-             idea and Files:, a feat's is a sharpen prompt above its
-             filled-in fields. For Claude Code, pass -p and
-             --no-session-persistence.
+`task_sharpen` argv that gets a prompt on stdin and prints the finished
+             task. <c-c><c-s> runs it. sepal writes the prompt: a feat's
+             filled-in fields to sharpen (clearer, not bigger: the real
+             files and functions, a Done when: command, Files:, open
+             product choices as questions under Open:), or a swarm's idea
+             to write as a task. Give it only the command, no prompt of
+             its own. For Claude Code, pass -p, --no-session-persistence
+             and read-only tools: >lua
+               task_sharpen = { "claude", "-p", "--no-session-persistence",
+                 "--tools=Read,Grep,Glob" }
+<
                                                              *sepal-skills*
 `skills`     name -> a SKILL.md path or the skill's text, added to (and
              over) the user skills found by folder name in
              `~/.claude/skills/` ($CLAUDE_CONFIG_DIR) and
              `~/.pi/agent/skills/` ($PI_CODING_AGENT_DIR). Write /name in a
-             task (`Goal: /how does the inbox save?`) and the skill is sent
-             with it, below the task, its frontmatter dropped. Claude's
+             task (`Goal: /how does the inbox save?`) to make the agent use
+             it: below the task, a SKILL.md file is named for it to read
+             (its folder's files stay usable, Claude Code may read that
+             folder) and a skill given as text is sent with it. Agents
+             already pick your skills on their own; /name forces one. Claude's
              skill wins over Pi's for the same name; `skills` wins over
              both. Typing / at the start of a word in the draft pops up the
              names (its 'omnifunc', CTRL-X CTRL-O). When blink.cmp is loaded,
@@ -262,7 +271,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                     <c-c><c-w>  send it and close the buffer; it waits in
                                 the inbox for L
                     <c-c><c-s>  feat: have |sepal-task_sharpen| sharpen
-                                it (its filled-in fields, deeper not bigger);
+                                it (its filled-in fields, clearer not bigger);
                                 swarm: write it
                     <c-c><c-a>  pick the model it runs on (your agents'
                                 models by each agent's key, as in :Sepal

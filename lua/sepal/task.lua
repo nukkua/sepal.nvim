@@ -143,12 +143,19 @@ local function skill_body(s)
   return vim.trim((s:gsub("\r\n", "\n"):gsub("^%-%-%-\n.-\n%-%-%-\n", "")))
 end
 
--- the task with each skill it names as /name (the skills option) appended, frontmatter dropped, once each
+-- the task with each skill it names as /name appended once: a SKILL.md on disk as a pointer to it (its
+-- folder's files stay usable, its text isn't copied), a skill given as text with that text
 function M.skills(text)
   local out, seen, all = text, {}, all_skills()
   for name in (" " .. text):gmatch("%s/([%w_%-]+)") do
-    local body = not seen[name] and skill_body(all[name])
-    if body then
+    local s = not seen[name] and all[name]
+    local path = type(s) == "string" and not s:find("\n") and vim.fs.normalize(s)
+    local body = s and skill_body(s)
+    if path and vim.fn.filereadable(path) == 1 then
+      seen[name] = true
+      out = ("%s\n\nSkill /%s: read %s first and follow it; paths in it are relative to %s/"):format(out, name, path,
+        vim.fs.dirname(path))
+    elseif body then
       seen[name] = true
       out = out .. "\n\nSkill /" .. name .. ":\n" .. body
     end
@@ -183,15 +190,25 @@ local HINT = { btw = "ask anything about the project; it answers, nothing change
   guide = "a bug, feature or change; it writes you a step-by-step guide, you write the code",
   orchestrate = "the whole job; it's planned as tasks, each with its model; <c-c><c-s> writes it" }
 local HINT_NS = vim.api.nvim_create_namespace("sepal.hint")
--- <c-c><c-s> on a feat: this goes to task_sharpen above the task's filled-in fields (M.tidy's)
-local SHARPEN = [[Make this task deeper, not bigger: rewrite it to ask for what a top professional in this
-field would do here that I'm not asking for, from the rawest material they'd start from, with the
-methods and tools they'd use, and checked by something other than you or me. Have it ask the agent
-to prototype any choice an experiment can settle and recommend an option from what it observed;
-leave product or preference choices no experiment can settle to me.
+-- <c-c><c-s>: what task_sharpen gets above a feat's filled-in fields (M.tidy's) or a swarm's idea
+local SHARPEN = [[Sharpen this task without making it bigger. Read the code it touches, then rewrite it so an
+agent can do it without guessing:
+- Goal: the concrete change, naming the real files and functions; add nothing I didn't ask for.
+- Done when: one shell command that proves it works (the test to run); keep mine unless wrong.
+- Files: the files it touches, as @path; keep mine.
+A choice an experiment can settle: have the agent try it and pick from what it saw. A product or
+preference choice: leave it to me as a question under Open:.
 
-Output only the rewritten task in its fields (Goal:, Done when:, Files: as @path),
-keeping Done when: and Files: unless wrong; no code fences, no filler. The task:
+Output only the task in its fields, no code fences, no filler. The task:
+]]
+local WRITE = [[Write this idea as a task for an agent that plans it as smaller tasks. Read the code it
+touches, then write:
+- Goal: the whole change, naming the real files and functions; keep the idea's scope.
+- Done when: one shell command that proves it works (the test to run).
+- Files: the files it touches, as @path; keep mine.
+A product or preference choice the idea leaves open: leave it to me as a question under Open:.
+
+Output only the task in its fields, no code fences, no filler. The idea:
 ]]
 
 -- add "- @path" at the end of the Files: list (once)
@@ -514,6 +531,8 @@ function M.task(range, lines, kind, agent)
       local filled, err = M.tidy(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
       if not filled then return M.notify(err:gsub(", nothing sent", ", nothing to sharpen"), vim.log.levels.WARN) end
       text = SHARPEN .. table.concat(filled, "\n")
+    else
+      text = WRITE .. text
     end
     vim.cmd.stopinsert()
     local label = kind == "implement" and "sharpening the task" or "writing the task"

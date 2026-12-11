@@ -16,7 +16,7 @@ local C = {
   land = "auto",       -- "auto": a task that passes lands by itself; "manual": it waits in the inbox for L
   prepare = nil,       -- shell command run in each new worktree before the agent, $SEPAL_ROOT is your repo
   worktrees = vim.fs.joinpath(vim.fn.stdpath("state"), "sepal"), -- where worktrees and the inbox live
-  task_sharpen = nil,  -- argv: rough task on stdin -> finished task on stdout; <c-c><c-s> in a task runs it
+  task_sharpen = nil,  -- argv: sepal's prompt on stdin -> finished task on stdout; <c-c><c-s> in a task runs it
   max_running = 3,     -- tasks running at once, the rest wait in a queue; nil: no limit
   timeout = nil,       -- minutes an agent's turn may run before sepal stops it (what it did is kept); nil: no limit
   budget = nil,        -- US dollars a Claude Code turn may spend before sepal stops it; nil: no limit
@@ -28,7 +28,7 @@ local C = {
   diff_ribbons = true, -- add a ribbon gutter to task review when diff-ribbons.nvim is installed
   highlights = {},     -- Sepal* group -> nvim_set_hl spec, over everything else: { SepalOk = { fg = "#a3be8c" } }
   icons = {},          -- inbox status -> icon: { landed = "✔", running = "~" }
-  skills = {},         -- name -> a SKILL.md path or its text, over ~/.claude/skills and ~/.pi/agent/skills; /name in a task sends the skill along: { how = "~/.claude/skills/how/SKILL.md" }
+  skills = {},         -- name -> a SKILL.md path or its text, over ~/.claude/skills and ~/.pi/agent/skills; /name in a task makes the agent use it: { how = "~/.claude/skills/how/SKILL.md" }
 }
 local MODELS = { btw = "sonnet" } -- a question needs no top-tier model
 C.models = vim.tbl_extend("force", {}, MODELS)

@@ -114,11 +114,13 @@ local loading = {} -- cwd -> true: its inbox is being loaded, once
 local status_cwd, status_ver = {}, nil
 local STATUS_PARTS = { { "running", "~" }, { "ready", "●" }, { "needs", "▲" } }
 function M.status()
-  local cwd, inbox = vim.fn.getcwd(), require("sepal.inbox")
-  local ver = inbox.roots_ver()
+  -- the statusline draws before sepal's inbox is loaded: loading it (and git) waits until after the draw
+  local cwd, inbox = vim.fn.getcwd(), package.loaded["sepal.inbox"]
+  local ver = inbox and inbox.roots_ver()
   if status_ver ~= ver then status_cwd, status_ver = {}, ver end
   local root = status_cwd[cwd]
-  if root == nil then
+  if not inbox then root = nil
+  elseif root == nil then
     for r in pairs(inbox.cache) do
       if (cwd == r or vim.startswith(cwd, r .. "/")) and (not root or #r > #root) then root = r end
     end
@@ -128,8 +130,10 @@ function M.status()
     -- not loaded yet (a restart): find it outside the statusline, which can't run git
     if not loading[cwd] then
       loading[cwd] = true
-      require("sepal.git").root_bg(cwd, function(r)
-        if r then inbox.list(r); inbox.render() end
+      vim.schedule(function()
+        require("sepal.git").root_bg(cwd, function(r)
+          if r then local i = require("sepal.inbox"); i.list(r); i.render() end
+        end)
       end)
     end
     return ""

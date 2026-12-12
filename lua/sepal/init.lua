@@ -39,7 +39,6 @@ local function cmd_kind(c)
   local b = vim.fs.basename(c1)
   return b:match("^claude") and "claude" or (b == "pi" or b:match("^pi[%-%._]")) and "pi" or nil
 end
-M._cmd_kind = cmd_kind
 function M.setup(opts)
   local sakura, hl = C.sakura, C.highlights
   C = vim.tbl_extend("force", C, opts or {})

@@ -150,14 +150,16 @@ function M.skills(text)
   for name in (" " .. text):gmatch("%s/([%w_%-]+)") do
     local s = not seen[name] and all[name]
     local path = type(s) == "string" and not s:find("\n") and vim.fs.normalize(s)
-    local body = s and skill_body(s)
     if path and vim.fn.filereadable(path) == 1 then
       seen[name] = true
       out = ("%s\n\nSkill /%s: read %s first and follow it; paths in it are relative to %s/"):format(out, name, path,
         vim.fs.dirname(path))
-    elseif body then
-      seen[name] = true
-      out = out .. "\n\nSkill /" .. name .. ":\n" .. body
+    else
+      local body = skill_body(s)
+      if body then
+        seen[name] = true
+        out = out .. "\n\nSkill /" .. name .. ":\n" .. body
+      end
     end
   end
   return out

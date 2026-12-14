@@ -303,8 +303,16 @@ test("/name in a task sends the skill along: a SKILL.md path as a pointer to it,
   local skill = vim.fs.joinpath(T, "SKILL.md")
   local f = assert(io.open(skill, "w")); f:write("---\nname: how\n---\n\n# How\nExplore it.\n"); f:close()
   sepal.setup({ skills = { how = skill, why = "Ask why." } })
-  run({ "Goal: /how does a.txt load", "", "Files:", "- @src/how" })
+  local open, reads = io.open, 0
+  io.open = function(path, mode)
+    if path == skill then reads = reads + 1 end
+    return open(path, mode)
+  end
+  local ok, err = pcall(run, { "Goal: /how does a.txt load", "", "Files:", "- @src/how" })
+  io.open = open
   sepal.setup({ skills = {} })
+  assert(ok, err)
+  eq(reads, 0)
   local p = prompts()
   assert(p:find("Skill /how: read " .. skill .. " first and follow it; paths in it are relative to " .. T .. "/", 1, true), p)
   assert(not p:find("Explore it.", 1, true) and not p:find("Ask why.", 1, true), p)

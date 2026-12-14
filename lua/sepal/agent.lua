@@ -17,24 +17,16 @@ local function base(e)
   local c = e and e.agent and e.agent.cmd or C().cmd
   return vim.list_extend({}, type(c) == "string" and { c } or c)
 end
--- the two supported agents, by the executable's basename
-local function raw_cmd(e)
-  local c = e and e.agent and e.agent.cmd or C().cmd
-  return type(c) == "string" and c or type(c) == "table" and c[1] or ""
-end
 M.AGENT_NAMES = { claude = "Claude Code", pi = "Pi" }
 local kind_cache = {} -- executable string -> claude/pi/false: the panel asks once per card per render
 -- e's agent kind ("claude" | "pi"), nil when unsupported. e may be nil (then cmd)
 -- or a pseudo-entry { agent = { cmd = c } }, for setup/health
 function M.kind(e)
-  local c = raw_cmd(e)
-  local k = kind_cache[c]
-  if k == nil then
-    local b = vim.fs.basename(c)
-    k = b:match("^claude") and "claude" or (b == "pi" or b:match("^pi[%-%._]")) and "pi" or false
-    kind_cache[c] = k
-  end
-  return k or nil
+  local c = e and e.agent and e.agent.cmd or C().cmd
+  c = type(c) == "table" and c[1] or c
+  if type(c) ~= "string" then return nil end
+  if kind_cache[c] == nil then kind_cache[c] = sepal()._cmd_kind(c) or false end
+  return kind_cache[c] or nil
 end
 local function claude(e) return M.kind(e) == "claude" end
 local function pi(e) return M.kind(e) == "pi" end
@@ -55,11 +47,13 @@ local function cmd(extra, mode, e)
   end
   return vim.list_extend(base(e), a)
 end
--- the model for e's kind (models option), after args: it wins over a --model there
+-- the model and effort for e's kind (models and effort options), after args: they win over args'
 -- a swarm verifying its tasks (v): its verify model (m on it), else models.verify, else its own
 local function model(e)
   local m = e.verifying and (e.verify_model or (C().models or {}).verify) or e.agent and e.agent.model or (C().models or {})[e.kind or "implement"]
-  return m and { "--model", m } or {}
+  local a = m and { "--model", m } or {}
+  local eff = claude(e) and (e.agent and e.agent.effort or (C().effort or {})[e.verifying and "verify" or e.kind or "implement"]) -- Pi has no --effort
+  return eff and vim.list_extend(a, { "--effort", eff }) or a
 end
 -- a btw (a question) and an orchestrate (a swarm) read your repo itself and change nothing
 local function readonly(kind) return kind == "btw" or kind == "guide" or kind == "orchestrate" end
@@ -82,7 +76,7 @@ local function pi_args(e)
   return a
 end
 
--- running work per entry id: { job (the agent, check or prepare), buf (the agent's terminal), stopped, done, update }
+-- running work per entry id: { job (the agent, check or prepare), buf (the agent's terminal), stopped }
 local jobs = {}
 local queue = {} -- { e, prompt, from } waiting for a free slot (max_running), oldest first
 local landing = {} -- id -> "being landed"/"being taken back": its plan runs off the main loop
@@ -143,6 +137,7 @@ end
 local function ref(e, what) return "refs/sepal/" .. e.id .. "/" .. what end
 local function wtdir(e)
   local dir = vim.fs.joinpath(C().worktrees, inbox.key(e.root), e.id)
+  -- legacy fallback for worktrees made before inbox.key, don't copy: new paths use inbox.key
   local legacy = vim.fs.joinpath(C().worktrees, (e.root:gsub("[^%w]", "-")), e.id)
   return not vim.uv.fs_stat(dir) and vim.uv.fs_stat(legacy) and legacy or dir
 end
@@ -168,20 +163,9 @@ How to answer this (from sepal, not part of the request): produce an implementat
 implementation. The human writes the code; you draw the map and explain the terrain, as a well-written
 onboarding ticket for a senior engineer new to this codebase, not a tutorial.
 
-Hard rules:
-- Don't create, edit or write code, config or tests: investigate and explain only.
-- Read the actual code first. Never guess at file names, signatures or call sites: locate them.
-- The reader is a senior engineer: explain architecture, intent, trade-offs and non-obvious coupling,
-  never language syntax, the standard library or general programming concepts.
-- Point to specific anchors: file path + function/block (and line range if stable).
-- When something is genuinely ambiguous, surface it as a decision for the human; don't silently pick.
-
-Workflow:
-1. Restate the request in 1-2 sentences, what's in and out of scope. Too vague to scope: ask up to 3 sharp questions and stop.
-2. Map only the slice it touches: entry points, modules/functions, data flow, the conventions to mirror.
-3. Trace the change from its entry point to every place it ripples: callers, shared state, persistence,
-   public contracts, tests that will break; note the hidden coupling.
-4. Write the guide in the template below; 5. its verification; 6. its open decisions.
+Don't create, edit or write code, config or tests. Anchor every point to the real code (path +
+function, lines when stable); explain architecture, intent, trade-offs and coupling, not syntax. If the
+request is too vague to scope, ask up to 3 sharp questions and stop.
 
 Answer in exactly this form (markdown):
 # Guide: <short title of the change>
@@ -226,15 +210,10 @@ local function notes(e, again)
   local n = { "", "---", "How to work on this (from sepal, not part of the task):",
     "- You're in a git worktree: edit here, decide instead of asking. Don't commit, push or switch branches.",
     "- Your shell starts in the worktree: never `cd` to its path.",
-    "- The smallest change that fully does the task. First read the code it touches and list every place the change must reach:"
-      .. " callers, tests, fixtures, config, exports.",
-    "- Prefer, in order: not writing it, what this codebase already has (used its way), the standard library, an installed dependency, the minimum new code."
-      .. " No option, abstraction, wrapper or \"for later\" code nobody asked for; deletion beats addition; keep the codebase's structure and conventions.",
-    "- A bug: grep every caller of what you touch and fix the root cause once, in the shared code. Moved code keeps its error handling and validation.",
-    "- New non-trivial logic (a branch, loop or parser) gets one small test. Comment only the why the code can't show.",
-    "- Never cut validation at trust boundaries, error handling that prevents data loss, security or anything the task asked for." }
-  if e.check then n[#n + 1] = ("- Done when `%s` passes. sepal runs it when you end and sends you its failures:"
-    .. " don't run it yourself (its output costs tokens); to try your change, run only the narrowest test of it."):format(e.check) end
+    "- Match the codebase: its structure, conventions and comment density. The smallest change that fully does the task:"
+      .. " no option, abstraction or \"for later\" code nobody asked for." }
+  if e.check then n[#n + 1] = ("- Done when `%s` passes. sepal runs it when you end and sends you its failures,"
+    .. " so try your change with the narrowest test of it, not the whole check."):format(e.check) end
   n[#n + 1] = "- End with only what the user must know, no summary:"
   n[#n + 1] = "Not done:\n- <left undone or unchecked; drop if nothing>"
   n[#n + 1] = "Assumptions:\n- <a decision the task left open, one per line; end it with (path:line) when it is about one line>\n(or \"Assumptions: none\")"
@@ -385,7 +364,6 @@ local function finish(e, wt, status, extra)
   e.status, e.activity, e.subagents = status, nil, nil -- usage stays: the card shows what the run used
   for k, v in pairs(extra or {}) do e[k] = v end
   local auto = status == "planned" and #(e.plan or {}) == 1
-  if j and j.done then j.done(true) end
   if auto then
     inbox.batch(function()
       inbox.changed(e)
@@ -426,7 +404,6 @@ end
 local function check(e, wt)
   e.status, e.in_check = "checking", true
   inbox.changed(e)
-  jobs[e.id].update(e.title .. ": " .. e.check)
   local ok, job = pcall(vim.system, { "sh", "-c", e.check }, { cwd = wt, text = true }, vim.schedule_wrap(function(out)
     if not jobs[e.id] or jobs[e.id].stopped then return finish(e, wt, "stopped") end
     e.in_check = nil
@@ -437,8 +414,8 @@ local function check(e, wt)
     e.attempts = (e.attempts or 0) + 1
     e.status, e.activity = "running", nil -- saved now (a running one with activity isn't): a quit reads in_check = nil
     inbox.changed(e)
-    agent(e, ("`%s` failed (exit %d):\n```\n%s\n```\nFix it so it passes; same rules as before, and end the same way.")
-      :format(e.check, out.code, e.check_out), wt)
+    agent(e, ("`%s` failed (exit %d):\n```\n%s\n```\nFix it so it passes (fix %d of %d, then it fails); same rules as before, and end the same way.")
+      :format(e.check, out.code, e.check_out, e.attempts, C().retries), wt)
   end))
   if not ok then return finish(e, wt, "error", { error = "could not run the check: " .. tostring(job):match("[^\n]*") }) end
   jobs[e.id].job = job
@@ -529,6 +506,8 @@ agent = function(e, prompt, wt)
   for l in vim.gsplit(e.task, "\n") do
     local f = l:match("^%s*%- @(/.-)%s*$")
     if f then allow[#allow + 1] = "Read(/" .. f .. ")" end -- Claude Code's "//" is an absolute path
+    local skill = l:match("^Skill /[%w_%-]+: read .- first and follow it; paths in it are relative to (/.-)/$")
+    if skill then allow[#allow + 1] = "Read(/" .. skill .. "/**)" end
   end
   local argv
   if is_pi then
@@ -639,6 +618,11 @@ agent = function(e, prompt, wt)
     if over or not ok or type(ev) ~= "table" then return end
     -- a statusLine line (no hook_event_name, a context_window table): the context window only,
     -- and not an event — it must not end the trust-prompt detection
+    local cost = not ev.hook_event_name and type(ev.cost) == "table" and ev.cost.total_cost_usd
+    if C().budget and type(cost) == "number" and cost > C().budget and not j.stopped then
+      notify(("▲ %s: spent $%.2f, over budget ($%.2f): stopped, what it did is kept · c continues"):format(e.title, cost, C().budget), WARN)
+      M.stop(e)
+    end
     if not ev.hook_event_name and type(ev.context_window) == "table" then
       local u = ev.context_window.current_usage
       if type(u) == "table" then
@@ -662,7 +646,6 @@ agent = function(e, prompt, wt)
     local name = ev.hook_event_name
     if name == "PreToolUse" then
       e.activity = about({ name = ev.tool_name, input = ev.tool_input }, wt)
-      j.update(e.title .. ": " .. e.activity)
       dirty = true
     elseif name == "Notification" then
       e.activity = "needs you"
@@ -745,8 +728,13 @@ agent = function(e, prompt, wt)
   if watching(j) then show(b, j.watch.win) end -- a retry, watched
   j.watch = nil
   local asked, btick -- the agent asks to trust each new folder before it starts (no hook runs before that)
+  local t0 = vim.uv.now()
   timer:start(100, 100, vim.schedule_wrap(function()
     if over then return end
+    if C().timeout and not j.stopped and vim.uv.now() - t0 > C().timeout * 60000 then
+      notify(("▲ %s: still running after %g min (timeout): stopped, what it did is kept · c continues"):format(e.title, C().timeout), WARN)
+      return M.stop(e)
+    end
     poll()
     if not over and interrupted() then
       j.stopped = true -- what it did so far is kept, as with x
@@ -766,14 +754,11 @@ agent = function(e, prompt, wt)
   end))
 end
 
--- no spinner while a task runs: finish notifies when it's over
-local function quiet() end
-
 -- a fresh worktree of `from` for e, prepared (C.prepare), then the agent on prompt;
 -- with max_running tasks already running it waits in the queue
 local function launch(e, prompt, from)
   if readonly(e.kind) then -- a question or a swarm: in your repo, read-only, at once; no worktree, prepare or slot
-    jobs[e.id] = { update = quiet, btw = true }
+    jobs[e.id] = { btw = true }
     e.status = "running"
     inbox.changed(e)
     vim.fn.mkdir(vim.fs.dirname(wtdir(e)), "p") -- for its events file
@@ -786,7 +771,7 @@ local function launch(e, prompt, from)
   end
   local wt = wtdir(e)
   if vim.uv.fs_stat(wt) then git.remove_worktree(e.root, wt) end
-  jobs[e.id] = { update = quiet } -- from here it counts as running: x stops it, max_running counts it
+  jobs[e.id] = {} -- from here it counts as running: x stops it, max_running counts it
   e.status = "running"
   inbox.changed(e)
   local ok, job = pcall(git.add_worktree, e.root, wt, from, function(made, err)
@@ -800,21 +785,14 @@ local function launch(e, prompt, from)
   jobs[e.id].job = job
 end
 
--- C.prepare in the new worktree (if set), then the agent on prompt (nil: only the check, see M.resume)
+-- your repo's installed deps: ignored, so not in a fresh worktree; linked in when prepare isn't set
+local DEPS = { "node_modules", ".venv", "venv", ".env" }
+-- C.prepare in the new worktree (else DEPS linked), then the agent on prompt (nil: only the check, see M.resume)
 function M._prepare(e, prompt, wt)
-  local update = jobs[e.id].update
   local prepare = C().prepare
   local function go() if prompt then return agent(e, prompt, wt) end check(e, wt) end
   e.exclude = nil -- on e, not the job: c salvages a worktree left by a quit after a restart
-  if not prepare then return go() end
-  update(e.title .. ": preparing")
-  local pok, job = pcall(vim.system, { "sh", "-c", prepare }, { cwd = wt, text = true, env = { SEPAL_ROOT = e.root } }, vim.schedule_wrap(function(out)
-    local j = jobs[e.id]
-    if not j or j.stopped then return finish(e, wt, "stopped") end
-    if out.code ~= 0 then
-      return finish(e, wt, "error", { error = "prepare failed: " .. (first((out.stderr or "") .. "\n" .. (out.stdout or ""), 200) or ("exit " .. out.code)) })
-    end
-    -- whatever prepare made (node_modules links, builds…) isn't the agent's work
+  local function exclude() -- whatever prepare made (node_modules links, builds…) isn't the agent's work
     git.status_bg(wt, function(st)
       local j = jobs[e.id]
       if not j or j.stopped then return finish(e, wt, "stopped") end
@@ -822,6 +800,23 @@ function M._prepare(e, prompt, wt)
       for entry in st:gmatch("[^%z]+") do e.exclude[#e.exclude + 1] = entry:sub(4) end
       go()
     end)
+  end
+  if not prepare then
+    local linked = false
+    for _, d in ipairs(DEPS) do
+      local src, dst = vim.fs.joinpath(e.root, d), vim.fs.joinpath(wt, d)
+      if vim.uv.fs_stat(src) and not vim.uv.fs_lstat(dst) then linked = vim.uv.fs_symlink(src, dst) or linked end
+    end
+    if linked then return exclude() end
+    return go()
+  end
+  local pok, job = pcall(vim.system, { "sh", "-c", prepare }, { cwd = wt, text = true, env = { SEPAL_ROOT = e.root } }, vim.schedule_wrap(function(out)
+    local j = jobs[e.id]
+    if not j or j.stopped then return finish(e, wt, "stopped") end
+    if out.code ~= 0 then
+      return finish(e, wt, "error", { error = "prepare failed: " .. (first((out.stderr or "") .. "\n" .. (out.stdout or ""), 200) or ("exit " .. out.code)) })
+    end
+    exclude()
   end))
   if not pok then return finish(e, wt, "error", { error = "could not run prepare: " .. tostring(job):match("[^\n]*") }) end
   jobs[e.id].job = job
@@ -848,7 +843,7 @@ local function entry(text, root, land, kind, agent)
     attempts = 0, land = land, kind = readonly(kind) and kind or nil }
   while inbox.find(root, e.id) do e.id = e.id:sub(1, -5) .. ("%04x"):format((tonumber(e.id:sub(-4), 16) + 1) % 0x10000) end -- several at once
   agent = agent or (C().agents or {})[1]
-  if agent then e.agent = { cmd = agent.cmd, model = agent.model, args = agent.args } end -- kept with the task: r and c use it again
+  if agent then e.agent = { cmd = agent.cmd, model = agent.model, args = agent.args, effort = agent.effort } end -- kept with the task: r and c use it again
   inbox.add(e)
   return e
 end
@@ -971,10 +966,31 @@ function M.swarm(e)
 end
 
 -- v: the planner checks what each swarmed task did against what it asked of it, in its own chat
--- (read-only, in your repo), on the verify model (see model). The plan stays swarmed
+-- (read-only, in your repo), on the verify model (see model). The plan stays swarmed.
+-- On a ready or landed feat: a btw on the model you pick (an agent's model runs on that agent) reviews
+-- its changes against its task, in a chat of its own; the feat stays as it is
 function M.verify(e)
-  if e.kind ~= "orchestrate" or e.status ~= "swarmed" then return notify("only a swarmed plan verifies its tasks") end
   if M.running(e) then return notify("it's still verifying") end
+  if (e.status == "ready" or e.status == "landed") and e.result then
+    local function run(m)
+      e.verify_model = m
+      inbox.changed(e)
+      local a
+      for _, x in ipairs(C().agents or {}) do if m and x.model == m then a = x break end end
+      a = vim.tbl_extend("force", a or { cmd = e.agent and e.agent.cmd, args = e.agent and e.agent.args, model = m },
+        { effort = (C().effort or {}).verify }) -- a btw, run on verify's effort
+      local text = table.concat({ "Goal: verify " .. e.title,
+        "Another agent did the task below. Did it do all the task asked, and is it right?",
+        ("Read its changes with `git diff %s %s`; change nothing. Say ok or what's wrong or missing."):format(e.base0 or e.landed and e.landed.from or e.base, e.result),
+        "", "---", "", e.task }, "\n")
+      local _, why = M.start(text, e.root, nil, nil, "btw", a)
+      if why then notify(why, ERROR) end
+    end
+    local v = (C().models or {}).verify -- set: no question each time
+    if v then return run(v) end
+    return require("sepal").pick_model(e.title .. " verify model", e.verify_model, run)
+  end
+  if e.kind ~= "orchestrate" or e.status ~= "swarmed" then return notify("only a swarmed plan or a ready or landed task verifies") end
   local p = { "Verify the tasks your plan was swarmed into: did each do what you asked of it, and do they fit together?",
     "Read each one's changes with the git diff under it; change nothing. For each task, say ok or what's wrong or missing,"
       .. " then what to ask of it to fix that.", "" }
@@ -1109,6 +1125,17 @@ function M.undo(e)
   end)
 end
 
+-- B: e's result as branch sepal/<id>, one commit titled like the task, for a PR instead of landing
+function M.branch(e)
+  if M.running(e) then return notify("it's still running") end
+  if not e.result then return notify("nothing to branch") end
+  local name = "sepal/" .. e.id
+  git.branch_bg(e.root, name, e.base0 or e.base, e.result, e.title, function(err)
+    if err then return notify("no branch: " .. e.title .. ": " .. err, WARN) end
+    notify("branch " .. name .. ": " .. e.title)
+  end)
+end
+
 function M.stop(e)
   if chat(e) then
     endchat(e)
@@ -1230,6 +1257,7 @@ end
 -- for-each-ref + update-ref per repo for all its dropped tasks, one pass for all chats,
 -- and one inbox save + render at the end
 function M.drop_many(list)
+  local weigh = package.loaded["sepal.weigh"]
   local dropped = {}
   local pastes = "@(" .. vim.pesc(M.PASTES) .. "/paste%-%d+%.png)"
   inbox.batch(function()
@@ -1237,6 +1265,7 @@ function M.drop_many(list)
       if M.running(e) then notify("it's running: x stops it first")
       elseif landing[e.id] then notify("a moment: it's " .. landing[e.id]) -- dropping deletes the refs its plan reads
       else
+        if weigh then weigh.forget(e) end
         endchat(e)
         local wt = wtdir(e)
         if vim.uv.fs_stat(wt) then git.remove_worktree(e.root, wt) end
@@ -1257,193 +1286,6 @@ end
 
 -- forget e: its commits, its chat, its pasted images and its line in the inbox
 function M.drop(e) M.drop_many({ e }) end
-
--- a read-only scratch buffer with lines; q closes the tab it's in
-local function scratch(lines, name, ft)
-  local b = vim.api.nvim_create_buf(false, true)
-  vim.bo[b].bufhidden = "wipe"
-  vim.api.nvim_buf_set_lines(b, 0, -1, false, lines)
-  vim.bo[b].modifiable = false
-  if name then pcall(vim.api.nvim_buf_set_name, b, name) end -- taken: the same task in another tab
-  if ft then vim.bo[b].filetype = ft end
-  vim.keymap.set("n", "q", function() if not pcall(vim.cmd.tabclose) then sepal().close() end end, { buffer = b, desc = "Close it" })
-  return b
-end
-
--- everything the task changed, in a new tab: the file before | after in diff mode, all its files in
--- the after window's location list (]q [q or ]l [l next file, ]c next change, gf the file in your
--- work tree). A btw's answer, an orchestrate's reply with its plan
-function M.show(e)
-  local btw = readonly(e.kind)
-  if btw and not e.answer then return notify("no answer yet") end
-  if not btw and not e.result then return notify("no changes yet") end
-  if btw then
-    vim.cmd.tabnew()
-    local text = e.verdict and e.answer .. "\n\n---\n\n# Verified\n\n" .. e.verdict or e.answer -- v's verdict under its plan
-    vim.api.nvim_win_set_buf(0, scratch(vim.split(text, "\n"), nil, "markdown"))
-    vim.wo.wrap, vim.wo.linebreak = true, true -- not the inbox's nowrap (a tab copies it)
-    return
-  end
-  local a, z = e.base0 or e.base, e.result
-  -- the two diffs run concurrently; once the file list is in, one cat-file starts for every
-  -- file's before and after contents, overlapping the -U0 diff and the window setup below
-  local spec_idx = { {}, {} } -- rev side (after, before) -> file index -> batch index; binaries aren't read
-  local st, first, cat, regular = git.review(e.root, a, z, function(s)
-    local specs = {}
-    for side, rev in ipairs({ z, a }) do
-      for i, p in ipairs(s.paths) do
-        if s.list[i]:sub(-7) == " binary" then spec_idx[side][i] = false
-        else
-          specs[#specs + 1] = rev .. ":" .. p
-          spec_idx[side][i] = #specs
-        end
-      end
-    end
-    return git.files_start(e.root, specs)
-  end)
-  if st.files == 0 then return notify("no changes") end
-  vim.cmd.tabnew()
-  local tab, new = vim.api.nvim_get_current_tabpage(), vim.api.nvim_get_current_win()
-  vim.cmd("leftabove vsplit")
-  local old = vim.api.nvim_get_current_win()
-  local function gf() -- the same line: off a bit if you edited it since, or on the before side
-    local rel, l = vim.b.sepal_path, vim.fn.line(".")
-    local p = vim.fs.joinpath(e.root, rel)
-    if not vim.uv.fs_stat(p) then return notify(rel .. " isn't in your work tree", WARN) end
-    local buf = vim.fn.bufnr(p)
-    if buf ~= -1 and vim.bo[buf].modified then
-      local win = vim.fn.win_findbuf(buf)[1]
-      if win then vim.api.nvim_set_current_win(win)
-      else vim.cmd("tab sbuffer " .. buf) end
-    else
-      vim.cmd("tab drop " .. vim.fn.fnameescape(p))
-    end
-    pcall(vim.api.nvim_win_set_cursor, 0, { l, 0 })
-  end
-  local function keys(b) -- the list is the after window's: from the before side too
-    vim.keymap.set("n", "gf", gf, { buffer = b, desc = "The file in your work tree" })
-    for k, d in pairs({ ["]q"] = "lnext", ["[q"] = "lprevious" }) do
-      vim.keymap.set("n", k, function() vim.api.nvim_win_call(new, function() pcall(vim.cmd, vim.v.count1 .. d) end) end, { buffer = b })
-    end
-  end
-  local all = git.files_wait(cat) -- a missing side reads as ""
-  local function blob(rev, i)
-    local idx = spec_idx[rev == a and 2 or 1][i]
-    return idx and all[idx] or ""
-  end
-  local function line_ending(raw)
-    if not raw:find("\r\n", 1, true) then return "unix" end
-    return (raw:sub(1, 1) == "\n" or raw:find("[^\r]\n")) and "mixed" or "dos"
-  end
-  local function content(rev, i)
-    if st.list[i]:match(" binary$") then return { "binary file" } end
-    local raw = blob(rev, i)
-    if raw == "" then return {} end
-    if line_ending(raw) == "dos" then raw = raw:gsub("\r\n", "\n") end
-    return vim.split((raw:gsub("\n$", "")), "\n")
-  end
-  -- the after side of each file, for the quickfix list to point at. Filled now: filling it later
-  -- would move the list's line numbers; the before buffers are made lazily, from the same batch
-  local group = vim.api.nvim_create_augroup("sepal.review." .. tab, { clear = true })
-  local after, idx, busy = {}, {}, false
-  for i, path in ipairs(st.paths) do
-    local b = scratch(content(z, i), ("sepal://%s/result/%s"):format(e.id, path))
-    vim.bo[b].bufhidden, vim.b[b].sepal_path = "hide", path
-    keys(b)
-    after[i], idx[b] = b, i
-  end
-  local dns, at = vim.api.nvim_create_namespace("sepal.decisions"), {}
-  for i, p in ipairs(st.paths) do at[p] = i end
-  for _, d in ipairs(e.assumptions or {}) do -- each decision above the line it's about
-    local p, l = M.where(d)
-    local b = p and after[at[p]]
-    if b then
-      l = math.max(1, math.min(l, vim.api.nvim_buf_line_count(b)))
-      vim.api.nvim_buf_set_extmark(b, dns, l - 1, 0, { virt_lines_above = true, virt_lines = { { { "· " .. d, "SepalAccent" } } } })
-    end
-  end
-  vim.api.nvim_create_autocmd("BufWinEnter", { group = group, callback = function(ev)
-    local i = idx[ev.buf]
-    if not i then return end
-    local b, path = ev.buf, st.paths[i]
-    if busy or not (vim.api.nvim_win_is_valid(old) and vim.api.nvim_win_is_valid(new)) then return end
-    busy = true -- setting the windows' buffers below fires this again
-    if vim.bo[b].filetype == "" then vim.bo[b].filetype = vim.filetype.match({ filename = path }) or "" end -- once shown: it may start a parser
-    local w = vim.api.nvim_get_current_win()
-    local before = scratch(content(a, i), ("sepal://%s/base/%s"):format(e.id, path), vim.bo[b].filetype)
-    vim.b[before].sepal_path = path
-    keys(before)
-    -- after on the right, before on the left, whichever window the quickfix list opened it in
-    local filename = path:gsub("%%", "%%%%")
-    for _, s in ipairs({ { old, before, "base" }, { new, b, "result" } }) do
-      vim.api.nvim_win_call(s[1], function() vim.cmd("diffoff"); vim.api.nvim_win_set_buf(s[1], s[2]); vim.cmd("diffthis") end)
-      vim.wo[s[1]].winbar = "%#Comment# " .. s[3] .. " · %*" .. filename
-    end
-    if w == old then vim.api.nvim_set_current_win(new) end
-    busy = false
-  end })
-  -- a hidden buffer stays in the diff (unless 'diffopt' has hiddenoff): every line would look changed
-  vim.api.nvim_create_autocmd("BufWinLeave", { group = group, callback = function(ev)
-    if not idx[ev.buf] then return end
-    for _, w in ipairs(vim.fn.win_findbuf(ev.buf)) do vim.api.nvim_win_call(w, function() vim.cmd("diffoff") end) end
-  end })
-  vim.api.nvim_create_autocmd("TabClosed", { callback = function()
-    if vim.api.nvim_tabpage_is_valid(tab) then return end
-    for _, b in ipairs(after) do pcall(vim.api.nvim_buf_delete, b, { force = true }) end
-    pcall(vim.api.nvim_del_augroup_by_id, group)
-    return true
-  end })
-  local items = {}
-  for i, b in ipairs(after) do items[i] = { bufnr = b, lnum = first[st.paths[i]] or 1 } end
-  vim.fn.setloclist(new, {}, " ", { title = ("%s · +%d −%d · %s"):format(e.title or e.id, st.add, st.del, plural(st.files, "file")),
-    items = items, quickfixtextfunc = function(info)
-      local lines = {}
-      for i = info.start_idx, info.end_idx do lines[#lines + 1] = st.list[i] end
-      return lines
-    end })
-  vim.api.nvim_win_call(new, function() vim.cmd("botright lopen " .. math.min(st.files, 10)) end)
-  local qb, ns = vim.fn.getloclist(new, { qfbufnr = 1 }).qfbufnr, vim.api.nvim_create_namespace("sepal.review")
-  vim.api.nvim_buf_clear_namespace(qb, ns, 0, -1)
-  for i, l in ipairs(st.list) do
-    for c, d in l:gmatch("()%+%d+()") do vim.api.nvim_buf_set_extmark(qb, ns, i - 1, c - 1, { end_col = d - 1, hl_group = "SepalAdded" }) end
-    for c, d in l:gmatch("()−%d+()") do vim.api.nvim_buf_set_extmark(qb, ns, i - 1, c - 1, { end_col = d - 1, hl_group = "SepalRemoved" }) end
-  end
-  vim.api.nvim_set_current_win(new)
-  vim.cmd.lfirst()
-  if C().diff_ribbons then
-    local ribbons = sepal()._optional("diff_ribbons")
-    if ribbons then
-      local function edit_hunk(hunk, reverse)
-        local path = vim.b[hunk.after.buf].sepal_path
-        if not regular[path] then return notify("Hunk actions require an existing text file on both sides", WARN) end
-        local i = idx[hunk.after.buf]
-        local before, after = blob(a, i), blob(z, i)
-        local before_format, after_format = line_ending(before), line_ending(after)
-        if before_format == "mixed" or after_format == "mixed"
-          or (before ~= "" and after ~= "" and before_format ~= after_format)
-          or (before == "" or before:sub(-1) == "\n") ~= (after == "" or after:sub(-1) == "\n") then
-          return notify("Hunk actions cannot change file line endings", WARN)
-        end
-        local root = vim.uv.fs_realpath(e.root)
-        local abs = root and vim.fs.joinpath(root, path)
-        local file = abs and vim.uv.fs_lstat(abs)
-        if not file or file.type ~= "file" or vim.uv.fs_realpath(abs) ~= abs then
-          return notify("Hunk actions require a regular file in your work tree", WARN)
-        end
-        local buf = vim.fn.bufadd(abs)
-        vim.fn.bufload(buf)
-        local ok, err = ribbons.copy_hunk(hunk, buf, reverse)
-        if not ok then return notify(err, WARN) end
-        vim.bo[buf].buflisted = true
-        notify((reverse and "Hunk reverted" or "Hunk applied") .. " in your work tree buffer · gf opens it; write to save")
-      end
-      ribbons.attach(old, new, { actions = ribbons.copy_hunk and {
-        apply = function(hunk) edit_hunk(hunk, false) end,
-        revert = function(hunk) edit_hunk(hunk, true) end,
-      } or nil })
-    end
-  end
-end
 
 -- b in a full-screen float, the size its terminal started at whatever tabs, splits or statusline there
 -- are: no resize, no redraw. Leaving it (<c-w>w…) hides it. w: the loading float to show it in

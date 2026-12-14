@@ -33,6 +33,9 @@ function M.check()
   else h.ok("land: " .. C.land) end
   if C.prepare ~= nil and type(C.prepare) ~= "string" then h.error("prepare must be a shell command") end
   h.info("worktrees and the inbox: " .. tostring(C.worktrees))
+  for _, k in ipairs({ "timeout", "budget" }) do
+    if C[k] ~= nil and (type(C[k]) ~= "number" or C[k] <= 0) then h.error(k .. " must be a number over 0") end
+  end
   if C.max_running == nil then h.info("max_running not set: every task runs at once")
   elseif type(C.max_running) ~= "number" or C.max_running < 1 then h.error("max_running must be a number, 1 or more")
   else h.ok("max_running: " .. C.max_running .. " at once, the rest wait") end

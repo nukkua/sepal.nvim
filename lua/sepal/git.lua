@@ -456,7 +456,12 @@ function M.apply(changes)
   end
   for _, c in ipairs(changes) do
     if not c.preserve then
-      if c.content == nil then os.remove(c.path)
+      if c.content == nil then
+        -- and the directories it leaves empty, as git does (the repo's top never is: .git)
+        if os.remove(c.path) then
+          local dir = vim.fs.dirname(c.path)
+          while vim.uv.fs_rmdir(dir) do dir = vim.fs.dirname(dir) end
+        end
       else
         local st = vim.uv.fs_lstat(c.path)
         if st and st.type == "link" then assert(vim.uv.fs_unlink(c.path)) end

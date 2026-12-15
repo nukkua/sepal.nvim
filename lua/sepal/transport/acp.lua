@@ -109,10 +109,16 @@ function M.start(o)
     -- its model: set through the config option it lists ours in, else the unstable set_model (asked
     -- only for a listed modelId); a request it refuses leaves it on its current one, warned of in started
     local after, model = {}, opt and opt.currentValue or models and models.currentModelId
-    if o.model and opt then -- only one it offers: another would fail or be a different model
-      if vim.tbl_contains(values(opt), o.model) then
-        after[#after + 1] = { "session/set_config_option", { sessionId = sid, configId = opt.id, value = o.model },
-          function(err) if not err then model = o.model end end }
+    local want = o.model
+    if want and opt then -- only one it offers: another would fail or be a different model
+      local vals = values(opt)
+      if not vim.tbl_contains(vals, want) then -- pi-acp lists "devin/fusion": "fusion" is it when only one ends so
+        local hits = vim.tbl_filter(function(v) return type(v) == "string" and vim.endswith(v, "/" .. want) end, vals)
+        want = #hits == 1 and hits[1] or want
+      end
+      if vim.tbl_contains(vals, want) then
+        after[#after + 1] = { "session/set_config_option", { sessionId = sid, configId = opt.id, value = want },
+          function(err) if not err then model = want end end }
       end
     elseif o.model and models then
       local avail = type(models.availableModels) == "table" and models.availableModels or nil
@@ -163,7 +169,7 @@ function M.start(o)
       local d = model == "default" and opt and entry(opt, model)
       if d and type(d.description) == "string" and d.description ~= "" then model = d.description end
       emit({ type = "started", session_id = sid, resumed = resumed, model = type(model) == "string" and model or nil,
-        wanted = o.model, no_mode = no_mode, no_options = #no_opts > 0 and table.concat(no_opts, ", ") or nil })
+        wanted = want, no_mode = no_mode, no_options = #no_opts > 0 and table.concat(no_opts, ", ") or nil })
       if resumed then return flush() end
       -- pi-acp sends a banner as message text right after session/new: prompt once it's quiet
       -- (200ms without an update, 2s at most), so the banner falls outside the turn

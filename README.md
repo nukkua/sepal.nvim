@@ -316,7 +316,7 @@ dropped).
   the task's worktree with its own tools. The panel shows its tool calls, its `usage_update`s fill
   the context bar, and `o` opens a read-only chat of the run (kept while Neovim runs). A model is
   set through the session's model option when the adapter offers that model (`claude-agent-acp`
-  takes `opus`, `sonnet`, `haiku` or a full id; `pi-acp` its `provider/model` ids); one it doesn't
+  takes `opus`, `sonnet`, `haiku` or a full id; `pi-acp` its `provider/model` ids, or the id alone when one provider has it: `fusion`); one it doesn't
   offer warns `▲ …: the agent has no model sonnet: it runs on devin/fusion` and the task runs on
   the agent's own. Each turn is a
   session; the next one (a retry, `r`, `c`) loads it when the adapter can, else starts a new one

@@ -131,7 +131,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              tools; its tool calls reach the panel, its usage the context
              bar, and `o` opens a read-only chat of the run (kept while
              Neovim runs). `model` is set through the session's model
-             option when the adapter offers it; one it doesn't warns and
+             option when the adapter offers it (or one provider/`model`
+             of it: fusion is devin/fusion); one it doesn't warns and
              the run uses the agent's own model. A next turn (retry, r, c) loads its session when the
              adapter can, else starts one with the task again.
              `mode`: the agent's mode for feats (set_mode), so it asks

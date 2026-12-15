@@ -320,13 +320,15 @@ run = function(e, prompt, wt)
       text[#text + 1] = ev.text
       chat.add(e.id, ev.text)
     elseif t == "tool" then
+      local was = e.activity
       e.activity = (tostring(ev.title):gsub(vim.pesc(wt .. "/"), ""))
       -- in the chat once it's over: its first title is often only the tool's name ("bash")
       if (ev.status == "completed" or ev.status == "failed") and not seen[ev.id] then
         seen[ev.id] = true
         chat.add(e.id, "\n" .. (ev.status == "failed" and "✘ " or "● ") .. e.activity .. "\n")
       end
-      inbox.render_soon()
+      -- pi-acp sends an update per streamed argument and output chunk: redraw only when the line changes
+      if e.activity ~= was then inbox.render_soon() end
     elseif t == "usage" then
       e.usage = { used = ev.used, limit = type(ev.size) == "number" and ev.size or nil }
       local cost = type(ev.cost) == "table" and ev.cost.currency == "USD" and tonumber(ev.cost.amount)

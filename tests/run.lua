@@ -2898,6 +2898,12 @@ test("an ACP agent's model is its model config option's: one it offers is set, a
   eq({ e.status, e.model }, { "ready", "claude-opus-5-5[1m]" })
   eq(acp(), "initialize\nsession/new\nsession/prompt\n")
   assert(vim.tbl_contains(got, "▲ on gpt: the agent has no model gpt-9: it runs on claude-opus-5-5[1m]"), vim.inspect(got))
+  reset()
+  vim.env.SEPAL_EDIT = "echo f > a.txt"
+  got = msgs(notified(function() e = start("Goal: on fusion", nil, vim.tbl_extend("force", ACP, { model = "fusion" })) end))
+  eq({ e.status, e.model }, { "ready", "devin/fusion" }) -- the one value that is provider/fusion
+  eq(acp(), "initialize\nsession/new\nsession/set_config_option devin/fusion\nsession/prompt\n")
+  for _, m in ipairs(got) do assert(not m:find("no model", 1, true), m) end
   clean()
 end)
 

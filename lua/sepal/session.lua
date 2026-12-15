@@ -772,9 +772,21 @@ local function screen()
     width = vim.o.columns, height = math.max(vim.o.lines - vim.o.cmdheight, 1) }
 end
 
+-- the agent window's winbar: which task, what it's doing, its model, how to leave
+function M.bar(b)
+  local r = vim.api.nvim_buf_is_valid(b) and vim.b[b].sepal_entry
+  local e = r and inbox.find(r[1], r[2])
+  if not e then return "" end
+  local now = M.asking(e) and "needs you · o answers" or e.activity or e.status
+  local s = e.title .. "\0" .. now .. (e.model and " · " .. e.model or "") .. " · q hides"
+  return " " .. s:gsub("%%", "%%%%"):gsub("%z", " %%#SepalDim#· ") -- a % in a title isn't a statusline item
+end
+
 -- b (a term agent's terminal, an ACP agent's chat) in a full-screen float: no resize, no redraw.
 -- Leaving it (<c-w>w…) hides it
-show = function(b)
+show = function(b, e)
+  vim.b[b].sepal_agent, vim.b[b].sepal_entry = true, { e.root, e.id } -- :Sepal open from here leaves it
+  vim.keymap.set("n", "q", function() require("sepal").close() end, { buffer = b, desc = "Hide the agent" })
   local w = vim.fn.bufwinid(b)
   if w ~= -1 then vim.api.nvim_set_current_win(w) else
     w = vim.api.nvim_open_win(b, true, screen())
@@ -785,6 +797,8 @@ show = function(b)
       return true
     end })
   end
+  vim.wo[w].winbar = "%{%v:lua.require'sepal.session'.bar(" .. b .. ")%}"
+  vim.wo[w].linebreak = vim.bo[b].buftype ~= "terminal"
   vim.wo[w].number, vim.wo[w].relativenumber = false, false -- after the buffer: a window takes a buffer's options from where it was last shown
   -- a terminal window follows the output only with the cursor on its last line; a new one starts at the top
   vim.api.nvim_win_set_cursor(w, { vim.api.nvim_buf_line_count(b), 0 })
@@ -797,10 +811,12 @@ end
 function M.open(e)
   local j = jobs[e.id]
   if j and j.asking and j.asking.respond then return M.answer(e) end -- its chat is read-only: answer here
-  if j and j.buf and vim.api.nvim_buf_is_valid(j.buf) then return show(j.buf) end
+  if j and j.buf and vim.api.nvim_buf_is_valid(j.buf) then return show(j.buf, e) end
   if queued(e) then return notify("it's queued, it starts when a running task is done") end
-  local c = require("sepal.chat").get(e.id)
-  if c then return show(c) end
+  local chat = require("sepal.chat")
+  if not chat.get(e.id) and not j and e.answer then chat.add(e.id, "› " .. (first(e.task, 200) or "") .. "\n\n" .. e.answer) end -- nvim restarted: its answer is kept
+  local c = chat.get(e.id)
+  if c then return show(c, e) end
   if j then return notify("it's starting: making its worktree") end
   notify(e.session and "no chat kept for it (nvim restarted): r replies to it" or "this task has no chat yet")
 end

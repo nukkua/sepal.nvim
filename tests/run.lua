@@ -1319,6 +1319,7 @@ test(":Sepal open shows the agent's chat at work, and keeps it once it's done", 
     vim.cmd("Sepal open")
     eq({ vim.bo.buftype, vim.api.nvim_buf_get_name(0) }, { "nofile", "sepal://chat/" .. id })
     eq(vim.wo.number, false, "line numbers on the chat")
+    local bar = vim.api.nvim_eval_statusline(vim.wo.winbar, { winid = 0, use_winbar = true }).str; eq(bar:match("^ watched · Edit a%.txt · .* · q hides$") ~= nil, true, bar)
     go()
     idle()
   end)
@@ -2004,6 +2005,10 @@ test(":Sepal task picks the kind: b asks a btw read-only, with its model; f impl
   local e = newest()
   eq({ e.kind, e.status, e.answer, e.check }, { "btw", "answered", "Did it.\n\nAssumptions:\n- kept the old API\n- no new deps", nil })
   eq(got[1], "asking: how does landing work? · :Sepal open watches")
+  require("sepal.chat").forget(e.id) -- as if nvim restarted: its answer is the chat
+  require("sepal.agent").open(e)
+  eq(vim.api.nvim_buf_get_lines(0, 0, 3, false), { "› how does landing work?", "", "Did it." })
+  sepal.close()
   assert(vim.tbl_contains(got, "● how does landing work?: Did it. · <CR> in :Sepal inbox reads it"), vim.inspect(got))
   assert(acp():find("session/set_config_option sonnet", 1, true), acp())
   eq(file("a.txt"), "one\ntwo\nthree\n")

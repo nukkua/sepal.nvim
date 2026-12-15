@@ -438,10 +438,13 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 :Sepal open       The newest running task's or finished task's chat in a
                   float: your prompt, the agent's messages and tool calls,
                   live while it runs. `q` hides it, the agent keeps going.
-                  The chat is kept while Neovim runs; after a restart, `r`
+                  Its winbar shows the task, what it's doing, its model
+                  and `q hides`. The chat is kept while Neovim runs; after
+                  a restart, a btw or guide shows its answer and `r`
                   continues the task in its session. A `term` agent shows
-                  its terminal instead, where you can type to it. From the
-                  chat it's a toggle: it leaves, like `q`.
+                  its terminal instead, where you can type to it (`q` in
+                  normal mode hides it too). From the chat it's a toggle:
+                  it leaves, like `q`.
                                                               *:Sepal-weigh*
 :Sepal weigh      In a task review (also gW), run the task's check in a
                   disposable worktree, first on the full result and then

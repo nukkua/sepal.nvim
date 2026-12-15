@@ -14,9 +14,7 @@ local function buf(id)
   if b then return b end
   b = vim.api.nvim_create_buf(false, true)
   vim.bo[b].bufhidden, vim.bo[b].filetype, vim.bo[b].modifiable = "hide", "markdown", false
-  vim.b[b].sepal_agent = true -- like the agent's terminal: :Sepal open from here leaves it
   pcall(vim.api.nvim_buf_set_name, b, "sepal://chat/" .. id)
-  vim.keymap.set("n", "q", function() require("sepal").close() end, { buffer = b, desc = "Hide the chat" })
   bufs[id] = b
   return b
 end

@@ -283,6 +283,24 @@ end
 
 M.ago, M.fit = ago, fit
 
+-- the colored parts of a line's facts (with checks: also ✔ ✘), byte spans { from, to, hl }: memoized
+-- like fit, render runs on every tool call
+local SPANS = { { "()%+%d+()", "+", "SepalAdded" }, { "()−%d+()", "−", "SepalRemoved" }, { "()✔()", "✔", "SepalOk" }, { "()✘()", "✘", "SepalError" } }
+local span_c, span_n = {}, 0
+local function spans(s, checks)
+  local k = (checks and "1" or "0") .. s
+  local v = span_c[k]
+  if v then return v end
+  if span_n > 4096 then span_c, span_n = {}, 0 end
+  v = {}
+  for i = 1, checks and 4 or 2 do
+    local p = SPANS[i]
+    if s:find(p[2], 1, true) then for a, z in s:gmatch(p[1]) do v[#v + 1] = { a, z, p[3] } end end
+  end
+  span_c[k], span_n = v, span_n + 1
+  return v
+end
+
 -- the facts after the title as columns: { "3 files", "+42", "−8", "make test ✔" }
 local function facts(e)
   local s, f = e.stat and e.stat.files > 0 and e.stat, {}
@@ -435,18 +453,14 @@ draw = function()
     mark(hrow, 0, #head - 1, st[3])
     -- the age dimmed, the diff counts colored like a diff
     mark(hrow, #head, #head + 3, "SepalDim")
-    if f:find("+", 1, true) then for a, z in f:gmatch("()%+%d+()") do mark(hrow, #pre + a - 1, #pre + z - 1, "SepalAdded") end end
-    if f:find("−", 1, true) then for a, z in f:gmatch("()−%d+()") do mark(hrow, #pre + a - 1, #pre + z - 1, "SepalRemoved") end end
-    if f:find("✔", 1, true) then for a, z in f:gmatch("()✔()") do mark(hrow, #pre + a - 1, #pre + z - 1, "SepalOk") end end
-    if f:find("✘", 1, true) then for a, z in f:gmatch("()✘()") do mark(hrow, #pre + a - 1, #pre + z - 1, "SepalError") end end
+    for _, m in ipairs(spans(f, true)) do mark(hrow, #pre + m[1] - 1, #pre + m[2] - 1, m[3]) end
     for _, d in ipairs(details(e)) do
       lines[#lines + 1] = "    " .. d; rows[#lines] = e.id
       if d:match("^· ") then -- nor a decision: what you read, plain text after an accent bullet
         plans[#lines] = true
         mark(#lines, 4, 4 + #"·", "SepalAccent")
       elseif d:match("^  ") then -- a file: dimmed, its counts colored like a diff
-        for a, z in d:gmatch("()%+%d+()") do mark(#lines, 3 + a, 3 + z, "SepalAdded") end
-        for a, z in d:gmatch("()−%d+()") do mark(#lines, 3 + a, 3 + z, "SepalRemoved") end
+        for _, m in ipairs(spans(d)) do mark(#lines, 3 + m[1], 3 + m[2], m[3]) end
       elseif e.status == "planned" and lines[#lines]:match(PLAN) then -- nor these: what s makes, the model to edit in color
         plans[#lines] = true
         local aa, zz = lines[#lines]:find("%[[^%]]*%]")
@@ -536,6 +550,14 @@ draw = function()
   end)
 end
 M.render = function() render() end
+-- one render after this loop iteration, however many ask: an agent's events come in bursts (a
+-- read of its output is many lines), each a tool call that would redraw both views
+local soon = false
+function M.render_soon()
+  if soon then return end
+  soon = true
+  vim.schedule(function() soon = false; render() end)
+end
 
 -- the entry under the cursor in the inbox
 function M.current()

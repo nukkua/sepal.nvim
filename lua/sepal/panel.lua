@@ -157,6 +157,8 @@ local function bar(u)
   return full, empty, { " " .. fmt(u.used) .. "/" .. fmt(u.limit) .. " · " .. p .. "%" .. (u.used > u.limit and " · over the limit" or ""), hl }
 end
 
+-- the agent's program: all card shows of its command
+local function cmd1(c) return type(c) == "table" and c[1] or c end
 -- everything card reads of e, as a string: the cache key for its rows
 local function card_sig(e, w, now, C, icons_sig)
   local s, subs, u = e.stat, {}, e.usage
@@ -168,7 +170,7 @@ local function card_sig(e, w, now, C, icons_sig)
     tostring(e.activity), table.concat(subs, "\1"), tostring(e.why), tostring(e.error), tostring(e.summary),
     tostring(not e.summary and e.task), #(e.assumptions or {}), tostring(e.model),
     tostring(u and u.used), tostring(u and u.limit), tostring(u and u.out),
-    vim.inspect(e.agent and e.agent.cmd), tostring(require("sepal").icon(e.status, "?")),
+    tostring(cmd1(e.agent and e.agent.cmd or C.cmd)), tostring(require("sepal").icon(e.status, "?")),
     tostring(C.retries), tostring(C.sakura), icons_sig }, "\0")
 end
 
@@ -229,8 +231,7 @@ local function card(e, w, now, C, icons_sig)
   }
   local function row(...) out[#out + 1] = { pad, rail, ... } end
   -- who works on it, under its name: its model's provider logo, else its agent's command's
-  local c = e.agent and e.agent.cmd or C.cmd
-  local who = e.model and model(e.model) or vim.fs.basename(tostring(type(c) == "table" and c[1] or c))
+  local who = e.model and model(e.model) or vim.fs.basename(tostring(cmd1(e.agent and e.agent.cmd or C.cmd)))
   local l, hl = logo(e.model or who)
   row({ l, hl }, { (inbox.fit(" " .. who, inner - dw(l)):gsub("%s+$", "")), "SepalDim" })
   -- status · try · check

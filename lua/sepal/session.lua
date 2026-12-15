@@ -326,7 +326,7 @@ run = function(e, prompt, wt)
         seen[ev.id] = true
         chat.add(e.id, "\n" .. (ev.status == "failed" and "✘ " or "● ") .. e.activity .. "\n")
       end
-      inbox.render()
+      inbox.render_soon()
     elseif t == "usage" then
       e.usage = { used = ev.used, limit = type(ev.size) == "number" and ev.size or nil }
       local cost = type(ev.cost) == "table" and ev.cost.currency == "USD" and tonumber(ev.cost.amount)
@@ -334,7 +334,7 @@ run = function(e, prompt, wt)
         notify(("▲ %s: spent $%.2f, over budget ($%.2f): stopped, what it did is kept · c continues"):format(e.title, cost, C().budget), WARN)
         M.stop(e)
       end
-      inbox.render()
+      inbox.render_soon()
     elseif t == "permission" then permission(ev)
     elseif t == "turn_end" then ended(ev.reason, ev.error)
     elseif t == "exit" then

@@ -8,7 +8,7 @@ local M = {}
 -- callback runs on the main loop. The rpc, or nil, why when argv can't run
 function M.start(argv, cwd, h, env)
   local rpc, pending, id, closed = {}, {}, 0, false
-  local partial, err = "", {}
+  local partial, err = {}, {} -- partial: the chunks of a line not ended yet
   local proc
   local function send(msg)
     if closed then return false end
@@ -35,23 +35,29 @@ function M.start(argv, cwd, h, env)
   local ok, p = pcall(vim.system, argv, { cwd = cwd, env = env, stdin = true,
     stdout = function(_, data)
       if not data then return end
-      -- plain finds, from where the last one ended: a pattern retries from every byte of a line
-      -- with no newline after it, seconds for a tool call's 64KB of output
-      local s, lines, from = partial .. data, {}, 1
-      local nl = s:find("\n", #partial + 1, true)
+      -- plain finds: a pattern retries from every byte of a line with no newline after it, seconds
+      -- for a tool call's 64KB of output. A line's chunks wait in a list, joined once it ends:
+      -- joining each to the last re-copies a long line on every chunk
+      local nl = data:find("\n", 1, true)
+      if not nl then partial[#partial + 1] = data return end
+      partial[#partial + 1] = data:sub(1, nl - 1)
+      local lines, from = { table.concat(partial) }, nl + 1
+      nl = data:find("\n", from, true)
       while nl do
-        lines[#lines + 1] = s:sub(from, nl - 1)
+        lines[#lines + 1] = data:sub(from, nl - 1)
         from = nl + 1
-        nl = s:find("\n", from, true)
+        nl = data:find("\n", from, true)
       end
-      partial = s:sub(from)
+      partial = { data:sub(from) }
       if #lines > 0 then vim.schedule(function() for _, l in ipairs(lines) do handle(l) end end) end
     end,
     stderr = function(_, data) if data then err[#err + 1] = data end end,
   }, function(out)
     vim.schedule(function()
       closed = true
-      if partial ~= "" then handle(partial); partial = "" end
+      local rest = table.concat(partial)
+      partial = {}
+      if rest ~= "" then handle(rest) end
       h.on_exit(out.code, table.concat(err)) -- first: why it exited, before the requests it leaves unanswered
       for k, cb in pairs(pending) do pending[k] = nil; cb(nil, { code = -32000, message = "the agent exited" }) end
     end)

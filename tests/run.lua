@@ -2870,6 +2870,26 @@ test("ACP warm start: the agent boots while its worktree is made, and one stoppe
   clean()
 end)
 
+test("stopping an ACP agent before its first prompt does not run the task", function()
+  reset()
+  vim.env.SEPAL_EDIT = "echo should-not-run > a.txt"
+  local e = assert(agent.start("Goal: stop before the prompt", work, "manual", nil, nil, ACP))
+  local render = inbox.render
+  inbox.render = function()
+    if e.session then
+      inbox.render = render
+      vim.schedule(function() agent.stop(e) end)
+    end
+    render()
+  end
+  idle()
+  inbox.render = render
+  local got = { e.status, acp(), e.stat and e.stat.files or 0 }
+  reset()
+  clean()
+  eq(got, { "stopped", "initialize\nsession/new\n", 0 })
+end)
+
 test("an ACP agent runs a feat in its worktree: result.md over its reply, .sepal/ never lands", function()
   reset()
   vim.env.SEPAL_EDIT, vim.env.SEPAL_ACP_RESULT = "echo acp > a.txt", "1"

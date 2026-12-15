@@ -9,22 +9,39 @@ function M.check()
   h.start("sepal")
   if vim.fn.has("nvim-0.12") == 1 then h.ok("Neovim " .. tostring(vim.version())) else h.error("Neovim 0.12+ is required") end
   if vim.fn.executable("git") == 1 then h.ok("git found") else h.error("git not found: tasks run in git worktrees") end
-  local kind = require("sepal.agent").kind
-  local unsupported = "%s isn't a supported agent: sepal runs claude or pi"
-  if not argv(C.cmd) then
-    h.error("cmd must be an argv list, e.g. { \"claude\" }")
-  elseif not kind({ agent = { cmd = C.cmd } }) then
-    h.error(unsupported:format("cmd " .. vim.inspect(C.cmd)))
-  elseif vim.fn.executable(C.cmd[1]) == 0 then
-    h.error("cmd: " .. C.cmd[1] .. " is not executable")
-  else
-    h.ok("cmd: " .. table.concat(C.cmd, " "))
+  -- an agent: its command runs, and an ACP one answers initialize (5s at most)
+  local function agent(a, label)
+    local c = a.cmd
+    if not argv(c) and type(c) ~= "string" then return h.error(label .. ": cmd must be an argv list, e.g. { \"claude-agent-acp\" }") end
+    c = require("sepal.transport").argv(c)
+    local tp = a.transport or "acp"
+    if not require("sepal.transport").NAMES[tp] then return h.error(("%s: transport %s: acp or term"):format(label, vim.inspect(tp))) end
+    if vim.fn.executable(c[1]) == 0 then return h.error(("%s: %s is not executable"):format(label, c[1])) end
+    local name = ("%s: %s over %s%s"):format(label, table.concat(c, " "), tp, a.model and " · " .. a.model or "")
+    if tp ~= "acp" then return h.ok(name) end
+    local got
+    local rpc = require("sepal.transport.jsonrpc").start(c, vim.fn.getcwd(), { on_notify = function() end,
+      on_request = function(_, _, reply) reply(nil, { code = -32601, message = "no" }) end,
+      on_exit = function(code) got = got or { err = "exited (" .. code .. ")" } end }, a.env)
+    if not rpc then return h.error(name .. ": could not run it") end
+    local acp = require("sepal.transport.acp")
+    rpc.request("initialize", { protocolVersion = acp.PROTOCOL, clientCapabilities = { fs = { readTextFile = false, writeTextFile = false }, terminal = false } },
+      function(r, err) got = err and { err = tostring(err.message) } or { r = r } end)
+    vim.wait(5000, function() return got ~= nil end, 20)
+    rpc.kill()
+    if not got then return h.warn(name .. ": no answer to initialize in 5s") end
+    if got.err then return h.error(name .. ": initialize failed: " .. got.err) end
+    local r = type(got.r) == "table" and got.r or {}
+    if r.protocolVersion ~= acp.PROTOCOL then
+      return h.error(("%s: it speaks ACP %s, sepal %d"):format(name, tostring(r.protocolVersion), acp.PROTOCOL))
+    end
+    local caps = type(r.agentCapabilities) == "table" and r.agentCapabilities or {}
+    h.ok(name .. " · ACP " .. acp.PROTOCOL .. (caps.loadSession and " · resumes sessions" or " · a next turn starts a new session"))
   end
-  if C.auto_mode then h.ok("auto_mode: tasks and chats run in Claude Code's auto mode") end
-  if type(C.args) ~= "table" then h.error("args must be a list of arguments, e.g. { \"--permission-mode\", \"acceptEdits\" }")
-  else h.ok("tasks run with: " .. table.concat(C.args, " ")) end
-  -- where each running task's context-window bar reads from
-  h.info("context bar: Claude Code from its statusLine JSON; Pi from its extension's getContextUsage()")
+  agent({ cmd = C.cmd }, "cmd")
+  local perm = C.permissions or "worktree"
+  if perm ~= "worktree" and perm ~= "ask" and perm ~= "allow" then h.error("permissions must be \"worktree\", \"ask\" or \"allow\"")
+  else h.ok("permissions (ACP agents): " .. perm) end
   if C.check == nil then h.info("check not set: tasks without a `Done when:` line aren't checked")
   elseif type(C.check) ~= "string" then h.error("check must be a shell command, e.g. \"make test\"")
   else h.ok("check: " .. C.check) end
@@ -46,13 +63,9 @@ function M.check()
   if #pm == 0 then h.info("a swarm's tasks run on the default model: give your agents a model to pick from")
   else h.ok("a swarm picks its tasks' models from your agents': " .. table.concat(pm, ", ")) end
   if C.agents then
-    if type(C.agents) ~= "table" then h.error("agents must be a list: { { cmd = \"pi\", model = \"devin/fusion\" } }") end
+    if type(C.agents) ~= "table" then h.error("agents must be a list: { { cmd = { \"pi-acp\" }, model = \"devin/fusion\" } }") end
     for _, a in ipairs(type(C.agents) == "table" and C.agents or {}) do
-      local c = type(a) == "table" and (type(a.cmd) == "table" and a.cmd[1] or a.cmd)
-      if type(c) ~= "string" then h.error("agents: each one needs a cmd, e.g. { cmd = \"pi\" }")
-      elseif not kind({ agent = { cmd = a.cmd } }) then h.error(unsupported:format("agents: cmd " .. vim.inspect(a.cmd)))
-      elseif vim.fn.executable(c) == 0 then h.error("agents: " .. c .. " is not executable")
-      else h.ok("agent: " .. c .. (a.model and " · " .. a.model or "")) end
+      if type(a) ~= "table" then h.error("agents: each one is a table with a cmd") else agent(a, "agent " .. (a.name or a.key or "?")) end
     end
   end
   local pw = C.panel_width
@@ -62,7 +75,6 @@ function M.check()
   h.ok(C.sakura and "sakura: blossom pinks for sepal's accents" or "sakura off: your colorscheme's colors")
   if type(C.highlights) ~= "table" then h.error("highlights must be a table: { SepalOk = { fg = \"#a3be8c\" } }") end
   if type(C.icons) ~= "table" then h.error("icons must be a table: { landed = \"✔\" }") end
-  h.info("Claude Code or Pi may ask to trust a task's new worktree: sepal warns, answer it in :Sepal open")
   if pcall(require, "fidget") then h.ok("fidget.nvim found: progress spinners") else h.info("fidget.nvim not found: plain notifications") end
   if pcall(require, "fff") then h.ok("fff.nvim found: <c-c><c-f> in a task picks files with it") else h.info("fff.nvim not found: <c-c><c-f> in a task prompts for a path") end
   local ss = C.task_sharpen

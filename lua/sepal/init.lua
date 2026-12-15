@@ -8,9 +8,7 @@ local M = {}
 
 
 local C = {
-  cmd = { "claude" },  -- the agent (claude or pi). A task runs it in a hidden terminal in its worktree
-  args = { "--permission-mode", "acceptEdits" }, -- added to each Claude Code run: --model, --allowedTools…
-  auto_mode = false,   -- true: every run and chat in Claude Code's auto mode (--permission-mode auto, instead of args')
+  cmd = { "claude-agent-acp" }, -- the agent: an ACP adapter's argv (Claude's by default), run in each task's worktree
   check = nil,         -- the check for tasks without a `Done when:` line, e.g. "make test"; nil: no check
   retries = 1,         -- when the check fails, the agent gets its output and this many more tries
   land = "auto",       -- "auto": a task that passes lands by itself; "manual": it waits in the inbox for L
@@ -19,10 +17,11 @@ local C = {
   task_sharpen = nil,  -- argv: sepal's prompt on stdin -> finished task on stdout; <c-c><c-s> in a task runs it
   max_running = 3,     -- tasks running at once, the rest wait in a queue; nil: no limit
   timeout = nil,       -- minutes an agent's turn may run before sepal stops it (what it did is kept); nil: no limit
-  budget = nil,        -- US dollars a Claude Code turn may spend before sepal stops it; nil: no limit
-  models = {},         -- task kind -> its --model: implement (nil: the agent's default, or args'), btw, guide, orchestrate (the swarm planner), verify (v on a swarm, nil: the planner's; v on a ready or landed task uses it, nil: asks)
-  effort = {},         -- task kind -> Claude Code's --effort (low, medium, high, xhigh, max), same kinds as models: { orchestrate = "high" }; unset: its default
-  agents = nil,        -- the agents :Sepal task asks you to pick from, { cmd = "pi", model = "devin/fusion", args = {…}, name = "fusion", key = "p" }; nil: cmd
+  budget = nil,        -- US dollars an agent's turn may spend before sepal stops it (when it reports its cost); nil: no limit
+  models = {},         -- task kind -> its model id: implement (nil: the agent's default), btw, guide, orchestrate (the swarm planner), verify (v on a swarm, nil: the planner's; v on a ready or landed task uses it, nil: asks)
+  agents = nil,        -- the agents :Sepal task asks you to pick from, { cmd = { "pi-acp" }, model = "devin/fusion", name = "pi", key = "p" }; nil: cmd.
+                       -- transport = "acp" (default: any ACP adapter) or "term" (any CLI in a terminal), see sepal.transport
+  permissions = "worktree", -- an ACP agent's permission requests: "worktree" allows those inside the task's worktree, asks the rest; "ask"; "allow"
   panel_width = 46,    -- :Sepal panel's width: columns (46), a share of the editor's ("30%" or 0.3)
   sakura = true,       -- blossom pinks for sepal's accents; false: only your colorscheme's colors
   diff_ribbons = true, -- add a ribbon gutter to task review when diff-ribbons.nvim is installed
@@ -33,13 +32,29 @@ local C = {
 local MODELS = { btw = "sonnet" } -- a question needs no top-tier model
 C.models = vim.tbl_extend("force", {}, MODELS)
 local highlight -- below
--- the supported agent kind of a command's executable basename, without loading sepal.agent
-local function cmd_kind(c)
-  local c1 = type(c) == "string" and c or type(c) == "table" and c[1] or ""
-  local b = vim.fs.basename(c1)
-  return b:match("^claude") and "claude" or (b == "pi" or b:match("^pi[%-%._]")) and "pi" or nil
+-- a config from before transports ran claude and pi in a terminal, with their own flags: now
+-- they run through their ACP adapters (an entry with a transport is left as it is)
+local ADAPTERS = { claude = "claude-agent-acp", pi = "pi-acp" }
+local function migrate_cmd(c)
+  local c1 = type(c) == "table" and c[1] or c
+  local to = type(c1) == "string" and ADAPTERS[vim.fs.basename(c1)]
+  return to and { to } or c
 end
-M._cmd_kind = cmd_kind
+function M._migrate(a)
+  if type(a) ~= "table" or a.transport then return a end
+  local c = migrate_cmd(a.cmd)
+  if c == a.cmd then return a end
+  a = vim.tbl_extend("force", a, { cmd = c })
+  -- claude's --permission-mode and --effort carry over as the adapter's mode and effort option
+  local args, effort = type(a.args) == "table" and a.args or {}, a.effort
+  for i, x in ipairs(args) do
+    if x == "--permission-mode" and not a.mode then a.mode = args[i + 1] end
+    if x == "--effort" then effort = args[i + 1] end
+  end
+  if c[1] == "claude-agent-acp" and effort then a.options = vim.tbl_extend("keep", a.options or {}, { effort = effort }) end
+  a.args, a.effort = nil, nil
+  return a
+end
 function M.setup(opts)
   local sakura, hl = C.sakura, C.highlights
   C = vim.tbl_extend("force", C, opts or {})
@@ -51,14 +66,8 @@ function M.setup(opts)
     aj:close()
     if ok and type(data) == "table" then C.agents = data end
   end
-  local function check(c, where) -- anything else can't run: sepal knows both agents' hooks
-    if c and not cmd_kind(c) then
-      M.notify(("%s %s isn't a supported agent: sepal runs claude or pi")
-        :format(where, vim.inspect(c)), vim.log.levels.ERROR)
-    end
-  end
-  check(C.cmd, "cmd")
-  for _, a in ipairs(type(C.agents) == "table" and C.agents or {}) do check(a.cmd, "agents: cmd") end
+  C.cmd = migrate_cmd(C.cmd)
+  if type(C.agents) == "table" then C.agents = vim.tbl_map(M._migrate, C.agents) end
   -- loading sepal set the colors already: again only when they're asked to change
   if C.sakura ~= sakura or not vim.deep_equal(C.highlights, hl) then highlight() end
 end
@@ -77,12 +86,13 @@ end
 -- :hi) that sets a Sepal* group wins over the links and over sakura; the highlights option wins over all
 local LINKS = { SepalTitle = "Title", SepalAccent = "Special", SepalInfo = "DiagnosticInfo", SepalOk = false,
   SepalWarn = false, SepalError = false, SepalDim = "Comment", SepalAdded = "Added",
-  SepalRemoved = "Removed", SepalInboxFolded = false, SepalPanelTitle = "@markup.strong",
-  SepalClaude = false, SepalAgent = "SepalClaude", SepalShimmer = "SepalPanelTitle" }
+  SepalRemoved = "Removed", SepalInboxFolded = false, SepalReady = false, SepalPanelTitle = "@markup.strong",
+  SepalClaude = false, SepalShimmer = "SepalPanelTitle" }
 -- groups with a color of their own instead of a link, whatever the theme or sakura: { on dark, on light }.
--- The states (✔ landed, ✘ failed, ▲ needs you) must read as green, red and amber everywhere
+-- The states (✔ landed, ● ready for you, ✘ failed, ▲ needs you) must read as green, blue, red and amber everywhere
 local FG = { SepalClaude = { "#d97757", "#d97757" }, SepalOk = { "#7ed491", "#1e8e3e" },
-  SepalError = { "#f2777a", "#d32f2f" }, SepalWarn = { "#f0c674", "#b26a00" } }
+  SepalError = { "#f2777a", "#d32f2f" }, SepalWarn = { "#f0c674", "#b26a00" },
+  SepalReady = { "#7aa6da", "#1565c0" } }
 -- sakura: { on a dark background, on a light one }
 local SAKURA = { SepalTitle = { "#ffb6c1", "#c2185b", bold = true }, SepalAccent = { "#ffb6c1", "#d81b60" },
   SepalInfo = { "#c49aa6", "#ad1457" }, SepalShimmer = { "#fff0f5", "#880e4f", bold = true } }
@@ -108,7 +118,7 @@ vim.api.nvim_create_autocmd("OptionSet", { group = "sepal.hl", pattern = "backgr
 -- a status's icon in the inbox: the icons option, else def
 function M.icon(status, def) return (C.icons or {})[status] or def end
 
--- for your statusline: "~2 ●1 ▲1" (running, ready to land, needs you) for the repo you're in, "" when
+-- for your statusline: "✻2 ●1 ▲1" (running by their model's logo, ready to land, needs you) for the repo you're in, "" when
 -- none. Cheap, it reads what's loaded; User SepalChanged fires (and the statusline redraws) when it moves
 local loading = {} -- cwd -> true: its inbox is being loaded, once
 local status_cwd, status_ver = {}, nil
@@ -140,10 +150,20 @@ function M.status()
   end
   local n1, n2, n3 = inbox.counts_raw(root)
   if n1 == 0 and n2 == 0 and n3 == 0 then return "" end
-  local out = {}
-  for i, s in ipairs(STATUS_PARTS) do
-    local n = i == 1 and n1 or i == 2 and n2 or n3
-    if n > 0 then out[#out + 1] = M.icon(s[1], s[2]) .. n end
+  local out, by = {}, {}
+  -- running ones by their model's logo ("✻2 ֎1"), "~" until it's known
+  for _, e in ipairs(n1 > 0 and inbox.cache[root] or {}) do
+    if inbox.COUNTS[e.status] == 1 then
+      local l = e.model and require("sepal.panel").logo(e.model) or "◇"
+      if l == "◇" then l = M.icon("running", "~") end
+      if not by[l] then by[l] = 0; out[#out + 1] = l end
+      by[l] = by[l] + 1
+    end
+  end
+  for i, l in ipairs(out) do out[i] = l .. by[l] end
+  for i = 2, 3 do
+    local n = i == 2 and n2 or n3
+    if n > 0 then out[#out + 1] = M.icon(STATUS_PARTS[i][1], STATUS_PARTS[i][2]) .. n end
   end
   return table.concat(out, " ")
 end

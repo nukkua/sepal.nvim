@@ -1,5 +1,5 @@
 -- nvim -u tests/demo.lua  (from the repo root): orchestrate in a throwaway repo against a fake
--- agent. SEPAL_DEMO_REAL=1 uses the real claude instead; SEPAL_DEMO_CHECK=1 (headless) runs one
+-- agent. SEPAL_DEMO_REAL=1 uses Claude's ACP adapter instead; SEPAL_DEMO_CHECK=1 (headless) runs one
 -- orchestrate from draft to two landed tasks, then quits (0 ok, 1 failed).
 vim.opt.rtp:prepend(vim.fn.getcwd())
 vim.cmd.runtime("plugin/sepal.lua")
@@ -17,59 +17,65 @@ vim.fn.chdir(T)
 vim.system({ "sh", "-c", [[git init -q && printf '.sepal/\n' > .gitignore && printf 'hello\n' > greet.txt
   && git add .gitignore greet.txt && git -c user.name=demo -c user.email=demo@demo commit -qm init]] },
   { cwd = T, text = true }):wait()
-vim.env.CLAUDE_CONFIG_DIR = vim.fs.joinpath(T, ".sepal", "claude") -- a real claude's chats stay in the sandbox
 vim.cmd.edit("greet.txt")
 
--- a fake agent, like tests/run.lua's: it reports through the hooks ($SEPAL_EVENTS), ends its turn
--- writing its reply as the transcript's last assistant line, and stays open like claude. What it
--- does reads the prompt (its last argument): "How to plan this" -> the plan below, "task N of" ->
--- that item's edit, "How to answer this" -> a plain answer, else the Goal is appended to greet.txt.
-local fake = [[
-n=$#; i=0; resumed=
-for a; do
-  i=$((i+1))
-  if [ $i -eq $n ]; then prompt=$a; fi
-  if [ "$a" = --resume ]; then resumed=1; fi
-done
-if [ -n "$resumed" ]; then printf 'the chat so far\n'; while :; do sleep 1; done; fi
-sid="demo$$"
-ev() { printf '%s\n' "$1" >> "$SEPAL_EVENTS"; }
-t="$SEPAL_EVENTS.jsonl"
-: > "$t"
-ev "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"$sid\",\"transcript_path\":\"$t\"}"
-case "$prompt" in
-  *"How to plan this"*)
-    reply='Two tasks, one file each.\n\nPlan:\n1. [opus] Shout greet.txt\n   Goal: upper case greet.txt\n   Done when: grep -q HELLO greet.txt\n   Files:\n   - @greet.txt\n2. [haiku] Add NOTES.md\n   Goal: add NOTES.md\n   Done when: test -f NOTES.md\n   Files:\n   - @NOTES.md\n\nAssumptions:\n- the two halves are independent';;
-  *"task 1 of"*)
-    ev "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"$sid\",\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$PWD/greet.txt\"}}"
-    tr '[:lower:]' '[:upper:]' < greet.txt > greet.txt.new && mv greet.txt.new greet.txt
-    reply='Shouted greet.txt.\n\nAssumptions:\n- none';;
-  *"task 2 of"*)
-    ev "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"$sid\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$PWD/NOTES.md\"}}"
-    printf 'demo notes\n' > NOTES.md
-    reply='Added NOTES.md.\n\nAssumptions:\n- none';;
-  *"How to answer this"*)
-    reply='sepal hands each task to an agent working alone in a git worktree, then lands the result.\n\nAssumptions:\n- none';;
-  *)
-    printf '%s\n' "$prompt" | sed -n 's/^Goal: //p' | head -n 1 >> greet.txt
-    reply='Appended the goal to greet.txt.\n\nAssumptions:\n- none';;
-esac
-printf '%s\n' '{"type":"user","message":{"content":"go"}}' \
-  "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"$reply\"}]}}" > "$t"
-ev "{\"hook_event_name\":\"Stop\",\"session_id\":\"$sid\",\"transcript_path\":\"$t\"}"
-while :; do sleep 1; done]]
-
--- an executable named claude: sepal runs only claude or pi, known by the executable's name
-local bin = vim.fs.joinpath(T, ".sepal", "bin", "claude")
-vim.fn.mkdir(vim.fs.dirname(bin), "p")
-local f = assert(io.open(bin, "w"))
-f:write("#!/bin/sh\n" .. fake)
+-- a fake ACP agent, like tests/fixtures/fake_acp.lua but smaller: what it does reads the prompt:
+-- "How to plan this" -> the plan below, "task N of" -> that item's edit, "How to answer this" ->
+-- a plain answer, else the Goal is appended to greet.txt.
+local fake = [=[
+local function send(m) m.jsonrpc = "2.0"; io.stdout:write(vim.json.encode(m) .. "\n"); io.stdout:flush() end
+local function update(sid, u) send({ method = "session/update", params = { sessionId = sid, update = u } }) end
+local function write(p, s) local f = assert(io.open(p, "w")); f:write(s); f:close() end
+for line in io.lines() do
+  local ok, m = pcall(vim.json.decode, line)
+  if ok and m.method == "initialize" then
+    send({ id = m.id, result = { protocolVersion = 1, agentCapabilities = {} } })
+  elseif ok and m.method == "session/new" then
+    send({ id = m.id, result = { sessionId = "demo", models = { currentModelId = "default",
+      availableModels = { { modelId = "opus", name = "opus" }, { modelId = "sonnet", name = "sonnet" }, { modelId = "haiku", name = "haiku" } } } } })
+  elseif ok and m.method == "session/set_model" then
+    send({ id = m.id, result = vim.empty_dict() })
+  elseif ok and m.method == "session/prompt" then
+    local prompt, sid, reply = m.params.prompt[1].text, m.params.sessionId, nil
+    local function tool(kind, path)
+      update(sid, { sessionUpdate = "tool_call", toolCallId = path, title = "Edit " .. path, kind = kind, status = "completed" })
+    end
+    if prompt:find("How to plan this", 1, true) then
+      reply = "Two tasks, one file each.\n\nPlan:\n1. [opus] Shout greet.txt\n   Goal: upper case greet.txt\n"
+        .. "   Done when: grep -q HELLO greet.txt\n   Files:\n   - @greet.txt\n2. [haiku] Add NOTES.md\n"
+        .. "   Goal: add NOTES.md\n   Done when: test -f NOTES.md\n   Files:\n   - @NOTES.md\n\n"
+        .. "Assumptions:\n- the two halves are independent"
+    elseif prompt:find("task 1 of", 1, true) then
+      tool("edit", "greet.txt")
+      local f = assert(io.open("greet.txt")); local t = f:read("a"); f:close()
+      write("greet.txt", t:upper())
+      reply = "Shouted greet.txt.\n\nAssumptions:\n- none"
+    elseif prompt:find("task 2 of", 1, true) then
+      tool("edit", "NOTES.md")
+      write("NOTES.md", "demo notes\n")
+      reply = "Added NOTES.md.\n\nAssumptions:\n- none"
+    elseif prompt:find("How to answer this", 1, true) then
+      reply = "sepal hands each task to an agent working alone in a git worktree, then lands the result.\n\nAssumptions:\n- none"
+    else
+      local f = assert(io.open("greet.txt", "a")); f:write((prompt:match("Goal: ([^\n]*)") or "") .. "\n"); f:close()
+      reply = "Appended the goal to greet.txt.\n\nAssumptions:\n- none"
+    end
+    update(sid, { sessionUpdate = "agent_message_chunk", content = { type = "text", text = reply } })
+    send({ id = m.id, result = { stopReason = "end_turn" } })
+  elseif ok and m.id and m.method then
+    send({ id = m.id, error = { code = -32601, message = "not here" } })
+  end
+end
+]=]
+local script = vim.fs.joinpath(T, ".sepal", "agent.lua")
+vim.fn.mkdir(vim.fs.dirname(script), "p")
+local f = assert(io.open(script, "w"))
+f:write(fake)
 f:close()
-vim.uv.fs_chmod(bin, 493) -- 0755
-local cmd = { bin }
+local cmd = { vim.v.progpath, "--clean", "-l", script }
 local real = vim.env.SEPAL_DEMO_REAL == "1"
 sepal.setup({
-  cmd = real and { "claude" } or cmd,
+  cmd = real and { "claude-agent-acp" } or cmd,
   worktrees = vim.fs.joinpath(T, ".sepal"),
   agents = real and nil or {
     { cmd = cmd, name = "fake" },

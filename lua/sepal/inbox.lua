@@ -74,6 +74,7 @@ function M.list(root)
     if e.status == "running" or e.status == "checking" or e.status == "queued" then e.status = "interrupted" end
     e.task, e.spec = e.task or e.spec or "", nil -- older inboxes saved the task as spec
     if e.status == "split" then e.status, e.swarm, e.split = "swarmed", e.split, nil end -- older inboxes: split was renamed swarmed
+    if type(e.agent) == "table" then e.agent = require("sepal")._migrate(e.agent) end -- saved before transports: claude/pi run as their ACP adapters
   end
   cache[root] = list
   roots_version = roots_version + 1
@@ -181,16 +182,16 @@ local STATUS = {
   running = { "⋯", "running", "SepalAccent" },
   checking = { "⋯", "checking", "SepalAccent" },
   landed = { "✔", "landed", "SepalOk" },
-  ready = { "●", "ready", "SepalOk" },
+  ready = { "●", "ready", "SepalReady" },
   nochange = { "○", "no changes", "SepalDim" },
   failed = { "✘", "check failed", "SepalError" },
   error = { "✘", "failed", "SepalError" },
   needs = { "▲", "needs you", "SepalWarn" },
-  stopped = { "○", "stopped", "SepalDim" },
-  interrupted = { "○", "interrupted", "SepalDim" },
-  undone = { "↺", "undone", "SepalDim" },
-  answered = { "◆", "answered", "SepalOk" }, -- a btw
-  planned = { "◇", "planned", "SepalOk" }, -- an orchestrate: its plan waits for s
+  stopped = { "◌", "stopped", "SepalWarn" },
+  interrupted = { "◌", "interrupted", "SepalWarn" },
+  undone = { "↺", "undone", "SepalRemoved" },
+  answered = { "◆", "answered", "SepalReady" }, -- a btw
+  planned = { "◇", "planned", "SepalReady" }, -- an orchestrate: its plan waits for s
   swarmed = { "⇉", "swarmed", "SepalDim" }, -- an orchestrate whose tasks were made
 }
 M.STATUS = STATUS
@@ -200,7 +201,7 @@ function M.spin() return SPIN[frame] end
 function M.tick() return ticks end
 local function cfg_icon(...) return require("sepal").icon(...) end
 local NS = vim.api.nvim_create_namespace("sepal.inbox")
-local HELP = "<CR> diff  L land  U undo  B branch  r reply  c continue  o watch/chat  x stop  s swarm  v verify  m model  M models  C clean  · a buffer: dd, yyp, :w"
+local HELP = "<CR> diff  L land  U undo  B branch  r reply  c continue  o watch/chat  a answer  x stop  s swarm  v verify  m model  M models  C clean  · a buffer: dd, yyp, :w"
 local KEYS_NS = vim.api.nvim_create_namespace("sepal.inbox.keys")
 -- the keys that do something on e (the same guards as agent.lua's), then those for the whole inbox;
 -- vim's own (u, za, q) go unsaid: the inbox is a buffer
@@ -212,9 +213,11 @@ function M.keys(e)
   add(not live and not ro and e.result and e.status ~= "landed", "L land")
   add(not live and e.status == "landed", "U undo")
   add(not live and not ro and e.result, "B branch")
-  add(not live and e.session, "r reply")
+  add(not live and (e.session or e.result or e.answer), "r reply")
   add(not live and vim.tbl_contains({ "interrupted", "stopped", "error" }, e.status), "c continue")
-  add(live or e.session, live and "o watch" or "o chat")
+  local chat = package.loaded["sepal.chat"]
+  add(live or chat and chat.get(e.id), live and "o watch" or "o chat")
+  add(agent.asking(e), "a answer")
   add(live, "x stop")
   add(e.kind == "orchestrate" and e.status == "planned", "s swarm")
   add(not live and ((e.status == "ready" or e.status == "landed") and e.result or e.kind == "orchestrate" and e.status == "swarmed"), "v verify")
@@ -237,7 +240,6 @@ local PLAN = "^%s+(%d+)%.%s*%[([^%]]*)%]"
 local function plan_line(i, p) return ("%d. [%s] %s"):format(i, p.model or "default", p.title) end
 
 local function strwidth(s) return not s:find("[^\32-\126]") and #s or vim.api.nvim_strwidth(s) end
-M.strwidth = strwidth
 local function ago(t, now)
   local n = now or os.time()
   local s = n - (t or n)
@@ -263,6 +265,7 @@ local function fit(s, w)
   local v = fit_c[k]
   if not v then
     if fit_n > 4096 then fit_c, fit_n = {}, 0 end
+    s = s:gsub("\n", " ")
     if not s:find("[^\32-\126]") then
       if #s > w then v = w >= 1 and (s:sub(1, w - 1) .. "…") or "…"
       else v = s .. string.rep(" ", w - #s) end
@@ -281,6 +284,24 @@ end
 
 M.ago, M.fit = ago, fit
 
+-- the colored parts of a line's facts (with checks: also ✔ ✘), byte spans { from, to, hl }: memoized
+-- like fit, render runs on every tool call
+local SPANS = { { "()%+%d+()", "+", "SepalAdded" }, { "()−%d+()", "−", "SepalRemoved" }, { "()✔()", "✔", "SepalOk" }, { "()✘()", "✘", "SepalError" } }
+local span_c, span_n = {}, 0
+local function spans(s, checks)
+  local k = (checks and "1" or "0") .. s
+  local v = span_c[k]
+  if v then return v end
+  if span_n > 4096 then span_c, span_n = {}, 0 end
+  v = {}
+  for i = 1, checks and 4 or 2 do
+    local p = SPANS[i]
+    if s:find(p[2], 1, true) then for a, z in s:gmatch(p[1]) do v[#v + 1] = { a, z, p[3] } end end
+  end
+  span_c[k], span_n = v, span_n + 1
+  return v
+end
+
 -- the facts after the title as columns: { "3 files", "+42", "−8", "make test ✔" }
 local function facts(e)
   local s, f = e.stat and e.stat.files > 0 and e.stat, {}
@@ -289,7 +310,6 @@ local function facts(e)
     f[#f + 1] = e.check .. mark
   end
   if e.status == "running" and e.activity then f[#f + 1] = e.activity end
-  if e.status == "running" and e.subagents and #e.subagents > 0 then f[#f + 1] = ("↳ %d subagent%s"):format(#e.subagents, #e.subagents == 1 and "" or "s") end
   return { s and ("%d file%s"):format(s.files, s.files == 1 and "" or "s") or "", s and "+" .. s.add or "",
     s and "−" .. s.del or "", table.concat(f, "  ") }
 end
@@ -299,9 +319,6 @@ local function details(e)
   local d = {}
   if e.why then d[#d + 1] = e.why end
   if e.error then d[#d + 1] = e.error end
-  if e.status == "running" then
-    for _, a in ipairs(e.subagents or {}) do d[#d + 1] = "↳ " .. a.name end
-  end
   if e.status == "failed" and e.check_out then
     for _, l in ipairs(vim.list_slice(vim.split(vim.trim(e.check_out), "\n"), 1, 3)) do d[#d + 1] = "│ " .. l end
   end
@@ -313,7 +330,8 @@ local function details(e)
   for _, a in ipairs(e.assumptions or {}) do d[#d + 1] = "· " .. a end
   for _, c in ipairs(e.conflicts or {}) do d[#d + 1] = "conflict markers in " .. c end
   for _, f in ipairs(e.stat and e.stat.list or {}) do d[#d + 1] = "  " .. f end
-  return d
+  -- an error or a note can span lines, a buffer line can't
+  return vim.iter(d):map(function(l) return vim.split(l, "\n", { plain = true }) end):flatten():totable()
 end
 
 local opened = {} -- task id -> true when you opened its fold: tasks start folded
@@ -402,7 +420,7 @@ draw = function()
   -- hidden, it stays loaded: skip it (every tool call of every task redraws); M.open redraws when shown
   if not w then drawn, prev_inbox = nil, nil; return end -- what it showed is stale now: no tick may touch it
   if vim.bo[b].modified then prev_inbox = nil; return end -- your edits wait for :w (or u): a redraw would throw them away
-  local lines, rows, marks, spins, agents, plans = { HELP, "" }, {}, {}, {}, {}, {}
+  local lines, rows, marks, spins, plans = { HELP, "" }, {}, {}, {}, {}
   local row_marks, fold_ranges, spin_rows = {}, {}, {}
   local function mark(row, col, end_col, hl)
     local m = row_marks[row]
@@ -437,20 +455,14 @@ draw = function()
     mark(hrow, 0, #head - 1, st[3])
     -- the age dimmed, the diff counts colored like a diff
     mark(hrow, #head, #head + 3, "SepalDim")
-    if f:find("+", 1, true) then for a, z in f:gmatch("()%+%d+()") do mark(hrow, #pre + a - 1, #pre + z - 1, "SepalAdded") end end
-    if f:find("−", 1, true) then for a, z in f:gmatch("()−%d+()") do mark(hrow, #pre + a - 1, #pre + z - 1, "SepalRemoved") end end
-    if f:find("✔", 1, true) then for a, z in f:gmatch("()✔()") do mark(hrow, #pre + a - 1, #pre + z - 1, "SepalOk") end end
-    if f:find("✘", 1, true) then for a, z in f:gmatch("()✘()") do mark(hrow, #pre + a - 1, #pre + z - 1, "SepalError") end end
-    if f:find("↳ ", 1, true) then for a, z in f:gmatch("()↳ %d+ subagents?()") do mark(hrow, #pre + a - 1, #pre + z - 1, "SepalAgent") end end
+    for _, m in ipairs(spans(f, true)) do mark(hrow, #pre + m[1] - 1, #pre + m[2] - 1, m[3]) end
     for _, d in ipairs(details(e)) do
       lines[#lines + 1] = "    " .. d; rows[#lines] = e.id
-      if d:match("^↳ ") then agents[#lines] = true -- not dimmed: these are what's running
-      elseif d:match("^· ") then -- nor a decision: what you read, plain text after an accent bullet
+      if d:match("^· ") then -- nor a decision: what you read, plain text after an accent bullet
         plans[#lines] = true
         mark(#lines, 4, 4 + #"·", "SepalAccent")
       elseif d:match("^  ") then -- a file: dimmed, its counts colored like a diff
-        for a, z in d:gmatch("()%+%d+()") do mark(#lines, 3 + a, 3 + z, "SepalAdded") end
-        for a, z in d:gmatch("()−%d+()") do mark(#lines, 3 + a, 3 + z, "SepalRemoved") end
+        for _, m in ipairs(spans(d)) do mark(#lines, 3 + m[1], 3 + m[2], m[3]) end
       elseif e.status == "planned" and lines[#lines]:match(PLAN) then -- nor these: what s makes, the model to edit in color
         plans[#lines] = true
         local aa, zz = lines[#lines]:find("%[[^%]]*%]")
@@ -460,8 +472,7 @@ draw = function()
     if #lines > hrow then fold_ranges[#fold_ranges + 1] = { hrow, #lines, e.id } end
   end
   for row = 3, #lines do
-    if agents[row] then line_mark(row, "SepalAgent")
-    elseif not marks[row] and not plans[row] and lines[row]:sub(1, 4) == "    " then line_mark(row, "SepalDim") end
+    if not marks[row] and not plans[row] and lines[row]:sub(1, 4) == "    " then line_mark(row, "SepalDim") end
   end
   spun = spins
   drawn = true
@@ -541,6 +552,14 @@ draw = function()
   end)
 end
 M.render = function() render() end
+-- one render after this loop iteration, however many ask: an agent's events come in bursts (a
+-- read of its output is many lines), each a tool call that would redraw both views
+local soon = false
+function M.render_soon()
+  if soon then return end
+  soon = true
+  vim.schedule(function() soon = false; render() end)
+end
 
 -- the entry under the cursor in the inbox
 function M.current()
@@ -673,12 +692,12 @@ function M.pick_model()
     end)
   end
   sepal.pick_model(e.title .. " model", e.agent and e.agent.model, function(m)
-    local kind = require("sepal.agent").kind
+    local function kind(x) return vim.inspect(x.agent and x.agent.cmd) end -- a chat is its agent's
     local before = kind(e)
     local picked
     if m then
       for _, x in ipairs(sepal.config().agents or {}) do -- an agent's model: the run is that agent's
-        if x.model == m then picked = { cmd = x.cmd, model = x.model, args = x.args } break end
+        if x.model == m then picked = require("sepal.agent").agent_of(x) break end
       end
     end
     if picked then
@@ -716,12 +735,24 @@ function M.open(root)
     vim.keymap.set("n", "c", on(agent.resume), o("Continue a task that was cut short (quit, stopped, crashed)"))
     vim.keymap.set("n", "o", on(agent.open), o("Watch the agent, or open the task's chat"))
     vim.keymap.set("n", "x", on(agent.stop), o("Stop it"))
+    vim.keymap.set("n", "a", on(agent.answer), o("Answer what the agent asks permission for"))
     vim.keymap.set("n", "s", on(agent.swarm), o("Swarm a plan into its tasks"))
     vim.keymap.set("n", "v", on(agent.verify), o("Verify a ready or landed task, or a swarm's tasks"))
     vim.keymap.set("n", "m", M.pick_model, o("Pick the model of the task's next run"))
     vim.keymap.set("n", "M", function() require("sepal").models() end, o("Edit the agents"))
     vim.keymap.set("n", "C", function() require("sepal").clean() end, o("Drop the tasks that are over"))
     vim.keymap.set("n", "q", function() require("sepal").close() end, o("Close the inbox"))
+    -- on a task's line, also the lines under it (open fold or not): left alone, :w reads them as the task's above
+    vim.keymap.set("n", "dd", function()
+      local row = vim.api.nvim_win_get_cursor(0)[1]
+      if not head(b, row) then return vim.cmd("normal! " .. vim.v.count1 .. "dd") end
+      local last = row
+      for _, l in ipairs(vim.api.nvim_buf_get_lines(b, row, -1, false)) do
+        if l:sub(1, 4) ~= "    " then break end
+        last = last + 1
+      end
+      vim.cmd(("%d,%ddelete"):format(row, last))
+    end, o("Drop the task and the lines under it, on :w"))
   end
   vim.b[b].sepal_inbox = root
   local w = vim.fn.bufwinid(b)
@@ -737,6 +768,11 @@ function M.open(root)
   vim.fn.winrestview({ topline = 1 }) -- keep the key help in view
 end
 
-M._t = { sha256 = sha256, reset = function() cache, drawn, ids, prev_inbox = {}, nil, {}, nil; roots_version = roots_version + 1 end }
+-- reset clears cache in place: sepal.status reads it as M.cache, which a new table leaves stale
+M._t = { sha256 = sha256, reset = function()
+  for k in pairs(cache) do cache[k] = nil end
+  drawn, ids, prev_inbox = nil, {}, nil
+  roots_version = roots_version + 1
+end }
 
 return M

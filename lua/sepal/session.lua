@@ -1,0 +1,932 @@
+-- sepal.session — a task's life: a worktree of what you see, the agent working there alone
+-- (through a transport, sepal.transport: it never touches an agent's own files), sepal running the
+-- task's check itself (`Done when:`), one more try for the agent if the check fails, then landing
+-- the result in your work tree as unstaged changes (on its own with land = "auto"). You're pulled
+-- in only when something needs you. At most max_running tasks run at once, the rest wait in a queue.
+
+local M = {}
+local git = require("sepal.git")
+local inbox = require("sepal.inbox")
+local contract = require("sepal.contract")
+local function swarm() return require("sepal.swarm") end
+
+local function sepal() return require("sepal") end
+local function C() return require("sepal").config() end
+local function notify(...) return sepal().notify(...) end
+local WARN, ERROR = vim.log.levels.WARN, vim.log.levels.ERROR
+-- the card's activity for a tool call titled only by its tool's name, by the ACP kind of tool
+local VERB = { read = "reading", edit = "editing", delete = "deleting", move = "moving", search = "searching",
+  think = "thinking", fetch = "fetching" }
+-- a bare command (or pi's devin_sidekick) says nothing: a whimsical word instead, like Claude Code's, kept while the card shows one
+local WORDS = { "brewing", "pondering", "conjuring", "tinkering", "noodling", "percolating", "musing", "simmering",
+  "whirring", "crafting", "churning", "spelunking", "cogitating", "marinating", "wrangling", "puzzling" }
+local function whim(was) return vim.tbl_contains(WORDS, was) and was or WORDS[math.random(#WORDS)] end
+-- what an agents entry carries into a task (r and c use it again)
+M.AGENT_FIELDS = { "cmd", "model", "transport", "env", "mode", "readonly_mode", "options", "idle", "blocked", "submit", "idle_ms" }
+function M.agent_of(a)
+  local out = {}
+  for _, k in ipairs(M.AGENT_FIELDS) do out[k] = a[k] end
+  return out
+end
+-- e's agent: the one picked for it (agents option), else cmd
+local function agent_of(e) return e.agent and e.agent.cmd and e.agent or vim.tbl_extend("force", e.agent or {}, { cmd = C().cmd }) end
+-- e's transport: "acp" (the default) or "term"
+local function transport(e) return agent_of(e).transport or "acp" end
+M.transport = transport
+-- the model for e's run: a swarm verifying its tasks (v): its verify model (m on it), else
+-- models.verify, else its own; else its agent's, else its kind's (models option)
+local function model_name(e)
+  return e.verifying and (e.verify_model or (C().models or {}).verify) or e.agent and e.agent.model or (C().models or {})[e.kind or "implement"]
+end
+-- m with e's reasoning level, as the panel shows it: its agent's effort option, else its model's ":high"
+local function leveled(e, m)
+  local o = e.agent and e.agent.options
+  local th = type(o) == "table" and type(o.effort) == "string" and o.effort or (model_name(e) or ""):match(":(%a+)$")
+  return m and th and not m:find(":%a+$") and m .. ":" .. th or m
+end
+local readonly = contract.readonly
+
+-- running work per entry id: { job (the agent, check or prepare), buf (the agent's terminal), stopped }
+local jobs = {}
+local queue = {} -- { e, prompt, from } waiting for a free slot (max_running), oldest first
+local landing = {} -- id -> "being landed"/"being taken back": its plan runs off the main loop
+-- every slot taken: a read-only run doesn't take one (no worktree)
+local function full()
+  local n = 0
+  for _, j in pairs(jobs) do if not j.btw then n = n + 1 end end
+  return C().max_running and n >= C().max_running
+end
+
+-- the first non-empty line of s, cut to n characters
+local function first(s, n)
+  local l
+  if type(s) == "string" then
+    for x in s:gmatch("[^\n]+") do
+      x = vim.trim(x)
+      if x ~= "" then l = x; break end
+    end
+  end
+  if l and vim.fn.strchars(l) > n then l = vim.fn.strcharpart(l, 0, n - 1) .. "…" end
+  return l
+end
+local function plural(n, word) return ("%d %s%s"):format(n, word, n == 1 and "" or "s") end
+local function tail(s, n)
+  s = vim.trim(s or "")
+  for i = #s, 1, -1 do
+    if s:byte(i) == 10 then
+      n = n - 1
+      if n == 0 then return s:sub(i + 1) end
+    end
+  end
+  return s
+end
+
+local function ref(e, what) return "refs/sepal/" .. e.id .. "/" .. what end
+local function wtdir(e)
+  local dir = vim.fs.joinpath(C().worktrees, inbox.key(e.root), e.id)
+  -- legacy fallback for worktrees made before inbox.key, don't copy: new paths use inbox.key
+  local legacy = vim.fs.joinpath(C().worktrees, (e.root:gsub("[^%w]", "-")), e.id)
+  return not vim.uv.fs_stat(dir) and vim.uv.fs_stat(legacy) and legacy or dir
+end
+
+-- the task's check ("Done when: make test") and title (Goal, else its first line)
+local FIELDS = { { "Done when", "^%s*Done when:%s*(.-)%s*$" }, { "Goal", "^%s*Goal:%s*(.-)%s*$" } }
+function M.parse(text)
+  local f = {}
+  for l in (text .. "\n"):gmatch("([^\n]*)\n") do
+    for _, k in ipairs(FIELDS) do
+      local v = l:match(k[2])
+      if v and v ~= "" and not f[k[1]] then f[k[1]] = v end
+    end
+  end
+  return f["Done when"], first(f.Goal or text, 40) or "task"
+end
+
+
+local function bufs_by_name()
+  local by = {}
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(b) then
+      local name = vim.api.nvim_buf_get_name(b)
+      if name ~= "" then by[name] = by[name] or b end
+    end
+  end
+  return by
+end
+-- reload the buffers of files that changed on disk (:checktime alone skips hidden buffers)
+local function reload(changes, bufs)
+  for _, c in ipairs(changes) do
+    local b = bufs[c.path]
+    if b then vim.api.nvim_buf_call(b, function() pcall(vim.cmd, "silent! checktime") end) end
+  end
+end
+
+local function facts(e)
+  local f = {}
+  if e.stat and e.stat.files > 0 then f[#f + 1] = ("%s +%d −%d"):format(plural(e.stat.files, "file"), e.stat.add, e.stat.del) end
+  if e.check and e.checked ~= nil then f[#f + 1] = e.check .. (e.checked and " ✔" or " ✘") end
+  return #f > 0 and " · " .. table.concat(f, " · ") or ""
+end
+local function with_assumptions(msg, e)
+  for _, a in ipairs(e.assumptions or {}) do msg = msg .. "\n· " .. a end
+  return msg
+end
+
+
+-- the run is over: the worktree goes (its result is a commit), the entry gets its status
+local function finish(e, wt, status, extra)
+  local j = jobs[e.id]
+  jobs[e.id] = nil
+  if j and j.handle then pcall(j.handle.close) end -- a warm start whose run never came: no process left
+  if wt and wt ~= e.root then git.remove_worktree(e.root, wt) end -- never your repo itself
+  e.status, e.activity = status, nil -- usage stays: the card shows what the run used
+  for k, v in pairs(extra or {}) do e[k] = v end
+  local auto = status == "planned" and #(e.plan or {}) == 1
+  if auto then
+    inbox.batch(function()
+      inbox.changed(e)
+      swarm().swarm(e)
+    end)
+  else
+    inbox.changed(e)
+  end
+  if status == "stopped" then notify("stopped: " .. e.title)
+  elseif status == "error" then notify("✘ " .. e.title .. ": " .. tostring(e.error) .. " · :Sepal inbox", ERROR)
+  elseif status == "failed" then
+    local tries = (e.attempts or 0) + 1
+    notify(("✘ %s: `%s` still fails after %d %s · :Sepal inbox"):format(e.title, e.check, tries, tries == 1 and "try" or "tries"), WARN)
+  elseif status == "nochange" then notify("no changes: " .. e.title .. (e.summary and ": " .. e.summary or ""))
+  elseif status == "answered" then notify("● " .. e.title .. ": " .. tostring(e.summary) .. " · <CR> in :Sepal inbox reads it")
+  elseif status == "planned" and not auto then
+    notify(("◇ plan ready: %s · %s · s in :Sepal inbox makes the tasks, m sets a model"):format(e.title, swarm().plan_summary(e.plan)))
+  end
+  vim.schedule(M._next)
+end
+
+local run, show -- below
+
+local function done(e, wt)
+  if not e.stat or e.stat.files == 0 then return finish(e, wt, "nochange") end
+  finish(e, wt, "ready")
+  if (e.land or C().land) == "auto" then return M.land(e, true) end
+  notify(with_assumptions("● ready to land: " .. e.title .. facts(e) .. " · :Sepal inbox", e))
+end
+
+-- sepal runs the check itself; on a failure the agent gets the output and `retries` more tries
+-- e.in_check (saved): cut short in it, c reruns it on e.result (see M.resume)
+local function check(e, wt)
+  e.status, e.in_check = "checking", true
+  inbox.changed(e)
+  local ok, job = pcall(vim.system, { "sh", "-c", e.check }, { cwd = wt, text = true }, vim.schedule_wrap(function(out)
+    if not jobs[e.id] or jobs[e.id].stopped then return finish(e, wt, "stopped") end
+    e.in_check = nil
+    e.checked = out.code == 0
+    if e.checked then e.check_out = nil; return done(e, wt) end
+    e.check_out = tail((out.stdout or "") .. "\n" .. (out.stderr or ""), 40)
+    if (e.attempts or 0) >= (C().retries or 0) then return finish(e, wt, "failed") end
+    e.attempts = (e.attempts or 0) + 1
+    e.status, e.activity = "running", nil -- saved now (a running one with activity isn't): a quit reads in_check = nil
+    inbox.changed(e)
+    run(e, ("`%s` failed (exit %d):\n```\n%s\n```\nFix it so it passes (fix %d of %d, then it fails); same rules as before, and end the same way.")
+      :format(e.check, out.code, e.check_out, e.attempts, C().retries), wt)
+  end))
+  if not ok then return finish(e, wt, "error", { error = "could not run the check: " .. tostring(job):match("[^\n]*") }) end
+  jobs[e.id].job = job
+end
+
+-- an agent's turn is over (reply: its last reply, nil if none): what it did is kept even when its
+-- check fails. c: what a transport agent wrote in .sepal/ (contract), over its reply when there
+local function turn_over(e, wt, j, reply, c)
+  c = c or {}
+  if e.verifying then -- the swarm stays swarmed: its verdict is kept beside its reply
+    reply = c.verdict or reply
+    e.verifying, e.verdict = nil, reply or e.verdict
+    if reply then notify("✔ verified: " .. e.title .. ": " .. (first(reply, 100) or "") .. " · <CR> in :Sepal inbox reads it") end
+    return finish(e, wt, "swarmed", not reply and not j.stopped and { error = "the agent ended its turn without a verdict" } or nil)
+  end
+  if readonly(e.kind) then -- its answer is what it did: kept whole, nothing to land
+    e.answer, e.summary = reply or e.answer, first(reply, 100) or e.summary
+    local status = j.stopped and "stopped" or reply and "answered" or "error"
+    local extra = not reply and not j.stopped and { error = "the agent ended its turn without an answer" } or nil
+    if e.kind == "orchestrate" and status == "answered" then -- a swarm: its tasks, to swarm it into
+      e.assumptions = c.decisions or contract.assumptions(reply)
+      local plan = c.plan or contract.plan(reply)
+      if #plan > 0 then
+        e.plan, status = plan, "planned"
+        vim.list_extend(e.assumptions, contract.known_models(plan))
+      else status, extra = "error", { error = (c.plan_error or "its reply has no Plan: list") .. " · <CR> reads it, r asks again" } end
+    end
+    return finish(e, wt, status, extra)
+  end
+  git.result(e.root, wt, e.base, ref(e, "result"), e.exclude, function(result)
+    e.result = result or e.result
+    local function rest()
+      e.summary = first(c.summary or reply, 100) -- the reply itself isn't kept: only its summary and assumptions are shown
+      local seen = {}
+      for _, a in ipairs(e.assumptions or {}) do seen[a] = true end
+      for _, a in ipairs(c.decisions or contract.assumptions(reply)) do -- a retry adds to them
+        if not seen[a] then e.assumptions = e.assumptions or {}; e.assumptions[#e.assumptions + 1] = a end
+      end
+      if j.stopped then return finish(e, wt, "stopped") end -- x while its result was saved
+      if e.check then return check(e, wt) end
+      done(e, wt)
+    end
+    if e.result then return git.stat_bg(e.root, e.base, e.result, function(st) e.stat = st; rest() end) end
+    rest()
+  end)
+end
+
+
+-- the agent's turn on prompt, in wt, through its transport (sepal.transport): its normalized events
+-- show what it does, what it writes in .sepal/ (sepal.contract) is read at its end. One process
+-- per turn: a next turn (a retry, r, c) resumes its session when the agent can
+local SAFE = { read = true, search = true, think = true, fetch = true } -- tool kinds a read-only run may use
+local WRITE = { edit = true, delete = true, move = true } -- kinds it can't do at all
+-- every path is under dir (none: no)
+local function within(paths, dir)
+  if #paths == 0 then return false end
+  for _, p in ipairs(paths) do
+    p = vim.fs.normalize(p)
+    if p:find("/../", 1, true) or p ~= dir and not vim.startswith(p, dir .. "/") then return false end
+  end
+  return true
+end
+-- the option to answer a permission with: of kind want_once, else want_always
+local function option(options, want)
+  for _, k in ipairs({ want .. "_once", want .. "_always" }) do
+    for _, o in ipairs(options or {}) do if o.kind == k then return o.id end end
+  end
+end
+run = function(e, prompt, wt)
+  local j = jobs[e.id]
+  local ro = readonly(e.kind)
+  local quiet = e.kind == "btw" or e.kind == "guide" -- their answer is read with <CR>; the chat shows only what they ask and call
+  local chat = require("sepal.chat")
+  contract.clear(wt)
+  chat.add(e.id, (chat.get(e.id) and "\n\n" or "") .. "› " .. (first(prompt, 200) or "") .. "\n\n")
+  e.model = leveled(e, model_name(e)) or e.model -- till it says
+  local text, seen, over, sent = {}, {}, false, false
+  local h = j.handle -- a warm start (see warm): its session opens on wt, its events come here
+  local timer, t0 = vim.uv.new_timer(), vim.uv.now()
+  local function close()
+    over, j.asking = true, nil
+    timer:stop(); timer:close()
+    if h then h.close() end
+    j.handle = nil -- this turn's process is gone: a later one (a retry) starts its own
+  end
+  local function ended(reason, err)
+    if reason == "cancelled" then j.stopped = true end
+    close()
+    if reason == "error" and not j.stopped then return finish(e, wt, "error", { error = "the agent failed: " .. tostring(err) }) end
+    local c = {}
+    c.summary, c.decisions = contract.read_result(wt)
+    if e.verifying then c.verdict = contract.read_verdict(wt)
+    elseif e.kind == "orchestrate" then c.plan, c.plan_error = contract.read_plan(wt) end
+    local reply = table.concat(text)
+    turn_over(e, wt, j, vim.trim(reply) ~= "" and reply or nil, c)
+  end
+  -- the prompt once its session is there: a new one (it couldn't load the old) gets the task again
+  local function send(resumed)
+    if sent or not h then return end
+    sent = true
+    local p = prompt
+    if not resumed and not e.verifying and not vim.startswith(prompt, e.task) then
+      p = e.task .. "\n" .. contract.notes(e) .. "\n\n---\nYour earlier session is gone; what you did is in your worktree already. Now:\n" .. prompt
+    end
+    h.prompt(p)
+  end
+  local started
+  -- what the task lists from outside the repo (<c-c><c-p>'s pasted images, a skill's folder): it may read those
+  local reads = {}
+  for l in vim.gsplit(e.task, "\n") do
+    reads[#reads + 1] = l:match("^%s*%- @(/.-)%s*$") or l:match("^Skill /[%w_%-]+: read .- first and follow it; paths in it are relative to (/.-)/$")
+  end
+  local function readable(paths)
+    for _, r in ipairs(reads) do if within(paths, r) then return true end end
+  end
+  local function permission(ev)
+    local verdict -- allow, reject, nil: you answer it
+    local p = C().permissions or "worktree"
+    if ro and (SAFE[ev.kind] or within(ev.paths, wt .. "/" .. contract.DIR)) then verdict = "allow"
+    elseif ro and WRITE[ev.kind] then verdict = "reject" -- a read-only run writes to .sepal/ only
+    elseif p == "allow" or p == "worktree" and (within(ev.paths, wt) or ev.kind == "read" and readable(ev.paths)) then verdict = "allow" end
+    -- a read-only run's other asks (a shell command, …) follow `permissions` like a feat's
+    if ev.respond and verdict then
+      local id = option(ev.options, verdict)
+      if id or verdict == "reject" then return ev.respond(id) end -- no reject option: cancelled
+    end
+    j.asking, e.activity = ev, "needs you"
+    inbox.render()
+    notify("▲ " .. e.title .. ": " .. tostring(ev.title) .. (ev.respond and " · a in :Sepal inbox answers" or " · :Sepal open"), WARN)
+  end
+  local function event(ev)
+    if over then return end
+    local t = ev.type
+    if t == "started" then
+      started = ev
+      if ev.session_id and ev.session_id ~= e.session then
+        e.session = ev.session_id
+        inbox.save(e.root) -- now, not when it finishes: a quit mid-run keeps the chat for r
+      end
+      if ev.model then e.model = leveled(e, ev.model) end
+      -- "claude-opus-5-5" runs as "Opus 5.5" (its default's name): the same model, no warning
+      local panel = require("sepal.panel")
+      if ev.wanted and ev.model ~= ev.wanted and (not ev.model or panel.model(ev.model):lower() ~= panel.model(ev.wanted):lower()) then
+        notify(("▲ %s: the agent has no model %s: it runs on %s"):format(e.title, ev.wanted, ev.model or "its default"), WARN)
+      end
+      if ev.no_mode then notify(("▲ %s: the agent has no mode %s: it runs in its own"):format(e.title, ev.no_mode), WARN) end
+      if ev.no_options then notify(("▲ %s: the agent doesn't take %s: it runs on its own"):format(e.title, ev.no_options), WARN) end
+      inbox.render()
+      send(ev.resumed)
+    elseif t == "message" then
+      text[#text + 1] = ev.text
+      if not quiet then chat.add(e.id, ev.text) end
+    elseif t == "tool" then
+      local was, title = e.activity, tostring(ev.title):gsub(vim.pesc(wt .. "/"), ""):gsub(vim.pesc(wt), "."):gsub(vim.pesc(vim.env.HOME or "\0"), "~")
+      -- a bare tool name ("Terminal", "bash") says less than what it does
+      e.activity = not title:find("%s") and ((ev.kind == "execute" or title == "devin_sidekick") and whim(was) or VERB[ev.kind]) or title
+      -- in the chat once it's over: its first title is often only the tool's name ("bash")
+      if (ev.status == "completed" or ev.status == "failed") and not seen[ev.id] then
+        seen[ev.id] = true
+        chat.add(e.id, "\n" .. (ev.status == "failed" and "✘ " or "● ") .. title .. "\n")
+      end
+      -- pi-acp sends an update per streamed argument and output chunk: redraw only when the line changes
+      if e.activity ~= was then inbox.render_soon() end
+    elseif t == "usage" then
+      e.usage = { used = ev.used, limit = type(ev.size) == "number" and ev.size or nil }
+      local cost = type(ev.cost) == "table" and ev.cost.currency == "USD" and tonumber(ev.cost.amount)
+      if C().budget and cost and cost > C().budget and not j.stopped then
+        notify(("▲ %s: spent $%.2f, over budget ($%.2f): stopped, what it did is kept · c continues"):format(e.title, cost, C().budget), WARN)
+        M.stop(e)
+      end
+      inbox.render_soon()
+    elseif t == "permission" then permission(ev)
+    elseif t == "turn_end" then ended(ev.reason, ev.error)
+    elseif t == "exit" then
+      if j.stopped then return ended("cancelled") end -- x: what it did so far is kept
+      close()
+      local why = first(ev.stderr, 200)
+      finish(e, wt, "error", { error = sent and "the agent quit before it was done (exit " .. tostring(ev.code) .. ")"
+        or "the agent didn't start: " .. (why or ("exit " .. tostring(ev.code))) })
+    end
+  end
+  local err
+  if h then
+    j.on_event = event
+    for _, ev in ipairs(j.events or {}) do event(ev) end
+    j.events = nil
+    if over then return end -- it failed while its worktree was made: finish said why
+    h.open(wt) -- its session, now that the worktree is there and prepared
+  else
+    h, err = require("sepal.transport").start(transport(e), { cwd = wt, agent = agent_of(e), model = model_name(e), readonly = ro,
+      resume = e.session, on_event = event })
+    if not h then
+      close()
+      return finish(e, wt, "error", { error = err })
+    end
+  end
+  j.handle, j.buf = h, h.buf and h.buf() or nil
+  j.job = { kill = function()
+    if over then return end
+    j.stopped = true
+    h.cancel()
+    vim.defer_fn(function() if not over then h.close() end end, 3000) -- it didn't end its turn: its process goes
+  end }
+  if started then send(started.resumed) end -- it said so while starting
+  timer:start(1000, 1000, vim.schedule_wrap(function()
+    if over or not C().timeout or j.stopped or vim.uv.now() - t0 <= C().timeout * 60000 then return end
+    notify(("▲ %s: still running after %g min (timeout): stopped, what it did is kept · c continues"):format(e.title, C().timeout), WARN)
+    M.stop(e)
+  end))
+end
+
+-- a: answer what the agent asks permission for (see run)
+function M.answer(e)
+  local j = jobs[e.id]
+  local ev = j and j.asking
+  if not ev then return notify("it isn't asking anything") end
+  if not ev.respond then return M.open(e) end -- a terminal: answered there
+  vim.ui.select(ev.options, { prompt = e.title .. ": " .. tostring(ev.title), format_item = function(o) return o.name or o.kind end }, function(o)
+    if not o or j.asking ~= ev then return end
+    j.asking, e.activity = nil, nil
+    ev.respond(o.id)
+    inbox.render()
+  end)
+end
+
+
+-- an ACP agent starts while its worktree is made: initialize now, in your repo (o.spawn), and its
+-- session once run() has the worktree (its open). A term agent needs the worktree to spawn in
+local function warm(e)
+  local j = jobs[e.id]
+  if transport(e) ~= "acp" or not j then return end
+  local h = require("sepal.transport").start("acp", { spawn = e.root, agent = agent_of(e), model = model_name(e),
+    readonly = readonly(e.kind), resume = e.session,
+    on_event = function(ev)
+      if j.on_event then return j.on_event(ev) end
+      j.events[#j.events + 1] = ev -- run() replays them
+    end })
+  if not h then return end -- run() tries again in the worktree: its error says why
+  j.handle, j.events = h, {}
+end
+
+-- a fresh worktree of `from` for e, prepared (C.prepare), then the agent on prompt;
+-- with max_running tasks already running it waits in the queue. warmed: its jobs entry with an
+-- agent warm-started while your work tree was saved (see M.start)
+local function launch(e, prompt, from, warmed)
+  if readonly(e.kind) then -- a question or a swarm: read-only, at once; no prepare or slot
+    jobs[e.id] = { btw = true }
+    e.status = "running"
+    inbox.changed(e)
+    warm(e)
+    -- in a throwaway worktree of your work tree: whatever the agent does, your repo stays as it is
+    local wt = wtdir(e)
+    if vim.uv.fs_stat(wt) then git.remove_worktree(e.root, wt) end
+    return git.snapshot(e.root, { ref(e, "base") }, function(base)
+      local j = jobs[e.id]
+      if not j or j.stopped then return finish(e, nil, "stopped") end
+      if not base then return finish(e, nil, "error", { error = "could not save your work tree (git add / write-tree failed)" }) end
+      local ok, job = pcall(git.add_worktree, e.root, wt, base, function(made, err)
+        if not jobs[e.id] or jobs[e.id].stopped then return finish(e, wt, "stopped") end
+        if not made then return finish(e, wt, "error", { error = "could not make a worktree: " .. err }) end
+        run(e, prompt, wt)
+      end)
+      if not ok then return finish(e, nil, "error", { error = "could not make a worktree: " .. tostring(job):match("[^\n]*") }) end
+      j.job = job
+    end)
+  end
+  if full() then
+    if warmed and warmed.handle then pcall(warmed.handle.close) end -- no idle process while it waits
+    e.status = "queued"
+    queue[#queue + 1] = { e, prompt, from }
+    return inbox.changed(e)
+  end
+  local wt = wtdir(e)
+  if vim.uv.fs_stat(wt) then git.remove_worktree(e.root, wt) end
+  jobs[e.id] = warmed or {} -- from here it counts as running: x stops it, max_running counts it
+  e.status = "running"
+  inbox.changed(e)
+  if not jobs[e.id].handle then warm(e) end
+  local ok, job = pcall(git.add_worktree, e.root, wt, from, function(made, err)
+    local j = jobs[e.id]
+    -- stopped mid-checkout or failed: finish removes whatever half of it is there
+    if not j or j.stopped then return finish(e, wt, "stopped") end
+    if not made then return finish(e, wt, "error", { error = "could not make a worktree: " .. err }) end
+    M._prepare(e, prompt, wt)
+  end)
+  if not ok then return finish(e, nil, "error", { error = "could not make a worktree: " .. tostring(job):match("[^\n]*") }) end
+  jobs[e.id].job = job
+end
+
+-- your repo's installed deps: ignored, so not in a fresh worktree; linked in when prepare isn't set
+local DEPS = { "node_modules", ".venv", "venv", ".env" }
+-- C.prepare in the new worktree (else DEPS linked), then the agent on prompt (nil: only the check, see M.resume)
+function M._prepare(e, prompt, wt)
+  local prepare = C().prepare
+  local function go() if prompt then return run(e, prompt, wt) end check(e, wt) end
+  e.exclude = nil -- on e, not the job: c salvages a worktree left by a quit after a restart
+  local function exclude() -- whatever prepare made (node_modules links, builds…) isn't the agent's work
+    git.status_bg(wt, function(st)
+      local j = jobs[e.id]
+      if not j or j.stopped then return finish(e, wt, "stopped") end
+      e.exclude = {}
+      for entry in st:gmatch("[^%z]+") do e.exclude[#e.exclude + 1] = entry:sub(4) end
+      go()
+    end)
+  end
+  if not prepare then
+    local linked = false
+    for _, d in ipairs(DEPS) do
+      local src, dst = vim.fs.joinpath(e.root, d), vim.fs.joinpath(wt, d)
+      if vim.uv.fs_stat(src) and not vim.uv.fs_lstat(dst) then linked = vim.uv.fs_symlink(src, dst) or linked end
+    end
+    if linked then return exclude() end
+    return go()
+  end
+  local pok, job = pcall(vim.system, { "sh", "-c", prepare }, { cwd = wt, text = true, env = { SEPAL_ROOT = e.root } }, vim.schedule_wrap(function(out)
+    local j = jobs[e.id]
+    if not j or j.stopped then return finish(e, wt, "stopped") end
+    if out.code ~= 0 then
+      return finish(e, wt, "error", { error = "prepare failed: " .. (first((out.stderr or "") .. "\n" .. (out.stdout or ""), 200) or ("exit " .. out.code)) })
+    end
+    exclude()
+  end))
+  if not pok then return finish(e, wt, "error", { error = "could not run prepare: " .. tostring(job):match("[^\n]*") }) end
+  jobs[e.id].job = job
+end
+
+-- a slot is free: the oldest queued task starts
+function M._next()
+  if full() then return end
+  local q = table.remove(queue, 1)
+  if q then launch(q[1], q[2], q[3], q[4]) end
+end
+local function queued(e)
+  for i, q in ipairs(queue) do if q[1].id == e.id then return i end end
+end
+
+-- a new entry for text in root's inbox (see M.start for the rest)
+local function entry(text, root, land, kind, agent)
+  local check, title = M.parse(text)
+  local btw = kind == "btw" or kind == "guide"
+  -- a question has nothing to check (nor the check option); a swarm's is its tasks'
+  local e = { id = os.date("%Y%m%d-%H%M%S") .. ("-%04x"):format(vim.uv.hrtime() % 0x10000), root = root, title = title,
+    task = text, check = not btw and (check or C().check) or nil, time = os.time(),
+    status = not readonly(kind) and full() and "queued" or "running",
+    attempts = 0, land = land, kind = readonly(kind) and kind or nil }
+  while inbox.find(root, e.id) do e.id = e.id:sub(1, -5) .. ("%04x"):format((tonumber(e.id:sub(-4), 16) + 1) % 0x10000) end -- several at once
+  agent = agent or (C().agents or {})[1]
+  if agent then e.agent = M.agent_of(agent) end -- kept with the task: r and c use it again
+  inbox.add(e)
+  return e
+end
+
+-- es are new tasks of root (jobs[e.id] = {} while saving): your work tree is saved once for all of
+-- them, each keeps it at its base ref, then they start (or wait their turn) in order, an ACP agent
+-- warm-started meanwhile (its jobs entry's handle) going with it. on_fail(why) if saving fails:
+-- they're gone from the inbox then
+local function snapshot_for(es, root, on_fail)
+  local function fail()
+    inbox.batch(function()
+      for _, e in ipairs(es) do
+        if jobs[e.id] and jobs[e.id].handle then pcall(jobs[e.id].handle.close) end
+        jobs[e.id] = nil
+        inbox.remove(e)
+      end
+    end)
+    M._next()
+    return (on_fail or function(why) notify(why, ERROR) end)("could not save your work tree (git add / write-tree failed)")
+  end
+  local refs = vim.tbl_map(function(e) return ref(e, "base") end, es)
+  git.snapshot(root, refs, function(base)
+    if not base then return fail() end
+    inbox.batch(function()
+      for _, e in ipairs(es) do
+        local j = jobs[e.id]
+        jobs[e.id] = nil
+        e.base, e.base0 = base, base
+        if j.stopped then
+          if j.handle then pcall(j.handle.close) end
+          e.status = "stopped"
+          inbox.changed(e)
+          notify("stopped: " .. e.title)
+        else
+          queue[#queue + 1] = { e, e.task .. "\n" .. contract.notes(e), base, j.handle and j or nil } -- behind the tasks queued before it
+        end
+      end
+      for _ = 1, #es do M._next() end
+      for _, e in ipairs(es) do
+        local i = queued(e)
+        local w = i and queue[i][4]
+        if w then pcall(w.handle.close); queue[i][4] = nil end -- still waiting: no idle process
+        if i and e.status ~= "queued" then e.status = "queued"; inbox.changed(e) end
+      end
+    end)
+  end)
+end
+
+-- run a new task from cwd; nil, why when it can't. Your work tree is saved in the background, then
+-- it starts (or waits its turn); on_fail(why) if saving fails (the task is gone from the inbox then)
+-- land: "auto" / "manual" for this task, nil: the land option
+-- kind: "btw" for a question, "orchestrate" for a swarm (see sepal.task), nil/"implement" for a change
+-- agent: { cmd, model } from the agents option (nil: its first, or cmd and models when it's not set)
+function M.start(text, cwd, land, on_fail, kind, agent)
+  local root = git.root(cwd)
+  if not root then return nil, "not in a git repository: a task runs in a git worktree" end
+  local e = entry(text, root, land, kind, agent)
+  if readonly(kind) then launch(e, text .. "\n" .. contract.notes(e)); return e end -- its own snapshot, see launch
+  jobs[e.id] = {} -- from here it counts as running: x stops it, :Sepal open says it's starting
+  if e.status ~= "queued" then warm(e) end -- its agent boots while your work tree is saved
+  snapshot_for({ e }, root, on_fail)
+  return e
+end
+
+-- run several new tasks from cwd at once: specs = { { text, agent } }, the first one starts first;
+-- your work tree is saved once for all of them. The list of entries, or nil, why
+function M.start_many(specs, cwd, land, on_fail)
+  local root = git.root(cwd)
+  if not root then return nil, "not in a git repository: a task runs in a git worktree" end
+  if #specs == 0 then return nil, "no tasks to start" end
+  local es = {}
+  inbox.batch(function()
+    for i = #specs, 1, -1 do -- the inbox is newest first: the first task on top
+      es[i] = entry(specs[i].text, root, land, nil, specs[i].agent)
+      jobs[es[i].id] = {}
+      if es[i].status ~= "queued" then warm(es[i]) end
+    end
+  end)
+  snapshot_for(es, root, on_fail)
+  return es
+end
+
+
+-- reply to e: the agent continues its chat, from what it did last, then check and land again
+-- (text nil: no agent, only the check again on its result)
+function M.continue(e, text)
+  if M.running(e) then return notify("it's still running") end
+  e.attempts, e.checked, e.why, e.error, e.check_out, e.in_check = 0
+  e.time = os.time()
+  launch(e, text and text .. "\n" .. contract.notes(e, e.session), e.result or e.base)
+end
+
+-- c: an agent cut short (nvim quit, x, Esc, it crashed) goes on where it was. A quit leaves its
+-- worktree behind: what's in it is saved as the result first. One that never started starts over.
+-- One cut short in sepal's own check (its agent's turn was over) only has its check run again, on
+-- a fresh worktree of its result, with a fresh `retries` budget
+function M.resume(e)
+  if M.running(e) then return notify("it's still running") end
+  if not vim.tbl_contains({ "interrupted", "stopped", "error" }, e.status) then
+    return notify("it wasn't cut short: r replies to it")
+  end
+  if not e.base and not readonly(e.kind) then return notify("it never started (your work tree wasn't saved): send it again") end
+  if e.in_check and not readonly(e.kind) then return M.continue(e) end -- no text: the check, no agent
+  local function go()
+    M.continue(e, e.session and "You were interrupted. Carry on from where you left off." or e.task)
+  end
+  local wt = wtdir(e)
+  -- no session: quit before the agent started, the checkout may be half made (it'd read as deletions);
+  -- a read-only run has no worktree to save
+  if readonly(e.kind) or not (e.session and vim.uv.fs_stat(wt)) then return go() end
+  jobs[e.id] = {} -- saving it: counts as running, x stops it
+  git.result(e.root, wt, e.base, ref(e, "result"), e.exclude, function(result)
+    local j = jobs[e.id] -- kept through the stat: a stop in between is caught, the slot stays taken
+    local function rest()
+      jobs[e.id] = nil
+      if j.stopped then e.status = "stopped"; inbox.changed(e); M._next(); return notify("stopped: " .. e.title) end
+      go()
+    end
+    if result then
+      e.result = result
+      return git.stat_bg(e.root, e.base, result, function(st) e.stat = st; rest() end)
+    end
+    rest()
+  end)
+end
+
+
+-- land e in your work tree as unstaged changes: a three-way merge per file, so what you changed
+-- since the task started stays. auto: only when it's clean (no conflicts, no unsaved buffers)
+function M.land(e, auto)
+  if M.running(e) then return notify("it's still running") end
+  if e.status == "landed" then return notify("already landed: u takes it back") end
+  if not e.result then return notify("nothing to land") end
+  if landing[e.id] then return notify("a moment: it's " .. landing[e.id]) end
+  local a, z = e.base, e.result
+  landing[e.id] = "being landed"
+  local done_ = sepal().progress(e.title .. ": landing")
+  git.plan_bg(e.root, a, z, function(changes)
+    landing[e.id] = nil
+    done_(true)
+    if not changes then return notify("not landed: " .. e.title .. ": your files kept changing · L tries again", WARN) end
+    if e.base ~= a or e.result ~= z or e.status == "landed" or M.running(e) then
+      return notify("not landed: " .. e.title .. ": it changed meanwhile", WARN)
+    end
+    local bufs = bufs_by_name()
+    local unsaved, conflicts = {}, {}
+    for _, c in ipairs(changes) do
+      local b = bufs[c.path]
+      if b and vim.bo[b].modified then unsaved[#unsaved + 1] = c.rel end
+      if c.conflict then conflicts[#conflicts + 1] = c.rel end
+    end
+    if #unsaved > 0 or (auto and #conflicts > 0) then
+      e.status = "needs"
+      e.why = #unsaved > 0 and "unsaved changes in " .. table.concat(unsaved, ", ") .. ": save them, then L in :Sepal inbox"
+        or "it overlaps your edits in " .. table.concat(conflicts, ", ") .. ": L lands it with conflict markers"
+      inbox.changed(e)
+      return notify(with_assumptions("▲ not landed: " .. e.title .. facts(e) .. "\n" .. e.why, e), WARN)
+    end
+    git.apply(changes)
+    reload(changes, bufs)
+    e.landed, e.base = { from = e.base, to = e.result }, e.result -- a reply lands only what's new
+    e.status, e.why, e.conflicts = "landed", nil, #conflicts > 0 and conflicts or nil
+    inbox.changed(e)
+    local msg = with_assumptions("landed: " .. e.title .. facts(e), e)
+    if #conflicts > 0 then
+      return notify(msg .. "\nconflict markers in " .. table.concat(conflicts, ", "), WARN)
+    end
+    notify(msg, vim.log.levels.INFO, { icon = { require("sepal").icon("landed", "✔"), "SepalOk" } })
+  end)
+end
+
+-- take a landed task back out of your work tree (again a merge: your edits since stay)
+function M.undo(e)
+  if not e.landed then return notify("only a landed task can be taken back") end
+  if landing[e.id] then return notify("a moment: it's " .. landing[e.id]) end
+  local l = e.landed
+  landing[e.id] = "being taken back"
+  local done_ = sepal().progress(e.title .. ": taking back")
+  git.plan_bg(e.root, l.to, l.from, function(changes)
+    landing[e.id] = nil
+    done_(true)
+    if not changes then return notify("not taken back: " .. e.title .. ": your files kept changing · U tries again", WARN) end
+    if e.landed ~= l or M.running(e) then return notify("not taken back: " .. e.title .. ": it changed meanwhile", WARN) end
+    local bufs = bufs_by_name()
+    local unsaved, conflicts = {}, {}
+    for _, c in ipairs(changes) do
+      local b = bufs[c.path]
+      if b and vim.bo[b].modified then unsaved[#unsaved + 1] = c.rel end
+      if c.conflict then conflicts[#conflicts + 1] = c.rel end
+    end
+    if #unsaved > 0 then return notify("save these first: " .. table.concat(unsaved, ", "), WARN) end
+    git.apply(changes)
+    reload(changes, bufs)
+    e.base, e.landed, e.status = e.landed.from, nil, "undone"
+    e.conflicts = #conflicts > 0 and conflicts or nil
+    inbox.changed(e)
+    notify("took back: " .. e.title .. (#conflicts > 0 and "\nconflict markers in " .. table.concat(conflicts, ", ") or ""),
+      #conflicts > 0 and WARN or vim.log.levels.INFO)
+  end)
+end
+
+-- B: e's result as branch sepal/<id>, one commit titled like the task, for a PR instead of landing
+function M.branch(e)
+  if M.running(e) then return notify("it's still running") end
+  if not e.result then return notify("nothing to branch") end
+  local name = "sepal/" .. e.id
+  git.branch_bg(e.root, name, e.base0 or e.base, e.result, e.title, function(err)
+    if err then return notify("no branch: " .. e.title .. ": " .. err, WARN) end
+    notify("branch " .. name .. ": " .. e.title)
+  end)
+end
+
+function M.stop(e)
+  local i = queued(e)
+  if i then
+    table.remove(queue, i)
+    e.status = "stopped"
+    inbox.changed(e)
+    return notify("stopped: " .. e.title)
+  end
+  local j = jobs[e.id]
+  if not j then return notify("it isn't running") end
+  j.stopped = true
+  if j.job then pcall(j.job.kill, j.job, 15) end
+end
+
+function M.running(e) return jobs[e.id] ~= nil or queued(e) ~= nil end
+function M.asking(e) return jobs[e.id] ~= nil and jobs[e.id].asking ~= nil end
+
+-- images pasted into tasks (<c-c><c-p>): each stays while its task is in the inbox (r may reread it)
+M.PASTES = vim.fs.joinpath(vim.fn.stdpath("cache"), "sepal")
+
+-- delete pasted images no inbox lists that are over a day old: discarded drafts' (a day spares an open one's)
+function M.sweep_pastes()
+  local stale = {}
+  if vim.uv.fs_stat(M.PASTES) then
+    for name in vim.fs.dir(M.PASTES) do
+      local p = vim.fs.joinpath(M.PASTES, name)
+      local st = name:match("^paste%-%d+%.png$") and vim.uv.fs_stat(p)
+      if st and os.time() - st.mtime.sec > 86400 then stale[name] = p end
+    end
+  end
+  if not next(stale) then return end
+  for name in vim.fs.dir(C().worktrees) do
+    local f = name:match("%.json$") and io.open(vim.fs.joinpath(C().worktrees, name))
+    if f then
+      local content = f:read("a")
+      f:close()
+      for paste in pairs(stale) do
+        if content:find(paste, 1, true) then stale[paste] = nil end
+      end
+      if not next(stale) then return end
+    end
+  end
+  for _, path in pairs(stale) do os.remove(path) end
+end
+
+
+
+-- forget each entry of list: what drop does per task, but the git work is batched — one
+-- for-each-ref + update-ref per repo for all its dropped tasks, one pass for all chats,
+-- and one inbox save + render at the end
+function M.drop_many(list)
+  local weigh = package.loaded["sepal.weigh"]
+  local dropped = {}
+  local pastes = "@(" .. vim.pesc(M.PASTES) .. "/paste%-%d+%.png)"
+  inbox.batch(function()
+    for _, e in ipairs(list) do
+      if M.running(e) then notify("it's running: x stops it first")
+      elseif landing[e.id] then notify("a moment: it's " .. landing[e.id]) -- dropping deletes the refs its plan reads
+      else
+        if weigh then weigh.forget(e) end
+        if package.loaded["sepal.chat"] then require("sepal.chat").forget(e.id) end
+        local wt = wtdir(e)
+        if vim.uv.fs_stat(wt) then git.remove_worktree(e.root, wt) end
+        dropped[#dropped + 1] = e
+        if e.task:find(M.PASTES, 1, true) then for p in e.task:gmatch(pastes) do os.remove(p) end end
+        inbox.remove(e)
+      end
+    end
+  end)
+  local by_root = {}
+  for _, e in ipairs(dropped) do
+    by_root[e.root] = by_root[e.root] or {}
+    table.insert(by_root[e.root], "refs/sepal/" .. e.id)
+  end
+  for root, prefixes in pairs(by_root) do git.delete_refs_bg(root, prefixes) end
+end
+
+-- forget e: its commits, its chat, its pasted images and its line in the inbox
+function M.drop(e) M.drop_many({ e }) end
+
+-- the whole editor: a term agent's terminal is this size from its start to every :Sepal open
+local function screen()
+  return { relative = "editor", row = 0, col = 0, style = "minimal", zindex = 1, -- under notifications
+    width = vim.o.columns, height = math.max(vim.o.lines - vim.o.cmdheight, 1) }
+end
+
+-- the agent window's winbar: which task, what it's doing, its model, how to leave
+function M.bar(b)
+  local r = vim.api.nvim_buf_is_valid(b) and vim.b[b].sepal_entry
+  local e = r and inbox.find(r[1], r[2])
+  if not e then return "" end
+  local now = M.asking(e) and "needs you · o answers" or e.activity or e.status
+  local s = e.title .. "\0" .. now .. (e.model and " · " .. require("sepal.panel").model(e.model) or "") .. " · q hides"
+  return " " .. s:gsub("%%", "%%%%"):gsub("%z", " %%#SepalDim#· ") -- a % in a title isn't a statusline item
+end
+
+-- b (a term agent's terminal, an ACP agent's chat) in a full-screen float: no resize, no redraw.
+-- Leaving it (<c-w>w…) hides it
+show = function(b, e)
+  vim.b[b].sepal_agent, vim.b[b].sepal_entry = true, { e.root, e.id } -- :Sepal open from here leaves it
+  vim.keymap.set("n", "q", function() require("sepal").close() end, { buffer = b, desc = "Hide the agent" })
+  local w = vim.fn.bufwinid(b)
+  if w ~= -1 then vim.api.nvim_set_current_win(w) else
+    w = vim.api.nvim_open_win(b, true, screen())
+    vim.api.nvim_create_autocmd("WinLeave", { callback = function()
+      if not vim.api.nvim_win_is_valid(w) then return true end -- closed with q: done
+      if vim.api.nvim_get_current_win() ~= w then return end
+      vim.schedule(function() pcall(vim.api.nvim_win_close, w, true) end)
+      return true
+    end })
+  end
+  vim.wo[w].winbar = "%{%v:lua.require'sepal.session'.bar(" .. b .. ")%}"
+  vim.wo[w].linebreak = vim.bo[b].buftype ~= "terminal"
+  vim.wo[w].number, vim.wo[w].relativenumber = false, false -- after the buffer: a window takes a buffer's options from where it was last shown
+  -- a terminal window follows the output only with the cursor on its last line; a new one starts at the top
+  vim.api.nvim_win_set_cursor(w, { vim.api.nvim_buf_line_count(b), 0 })
+  if vim.bo[b].buftype == "terminal" then vim.cmd.startinsert() end
+end
+
+
+-- o: the task's agent: a term agent's terminal while it runs (type to it if you like; q in normal
+-- mode hides it, it keeps going), else the chat sepal keeps of its runs
+function M.open(e)
+  local j = jobs[e.id]
+  if j and j.asking and j.asking.respond then return M.answer(e) end -- its chat is read-only: answer here
+  if j and j.buf and vim.api.nvim_buf_is_valid(j.buf) then return show(j.buf, e) end
+  if queued(e) then return notify("it's queued, it starts when a running task is done") end
+  local chat = require("sepal.chat")
+  local quiet = e.kind == "btw" or e.kind == "guide"
+  if not chat.get(e.id) and not j and e.answer and not quiet then chat.add(e.id, "› " .. (first(e.task, 200) or "") .. "\n\n" .. e.answer) end -- nvim restarted: its answer is kept
+  local c = chat.get(e.id)
+  if c then return show(c, e) end
+  if j then return notify("it's starting: making its worktree") end
+  notify(e.session and "no chat kept for it (nvim restarted): r replies to it"
+    or e.answer and "no chat kept for it (nvim restarted): <CR> in :Sepal inbox reads it"
+    or "this task has no chat yet")
+end
+
+-- a small buffer to write the reply in: <c-c><c-c> sends it, <c-c><c-k> discards it
+function M.reply(e)
+  if M.running(e) then return notify("it's still running") end
+  if not (e.session or e.result or e.answer) then return notify("this task has no chat to continue") end
+  local b = vim.api.nvim_create_buf(false, true)
+  vim.bo[b].filetype, vim.bo[b].bufhidden = "markdown", "wipe"
+  vim.b[b].sepal_reply = e.id
+  local w = vim.api.nvim_open_win(b, true, { split = "above", win = -1, height = 6 })
+  vim.wo[w].wrap, vim.wo[w].cursorline = true, false -- not the inbox's nowrap (a split copies them)
+  local ns = vim.api.nvim_create_namespace("sepal.reply")
+  local function hint()
+    vim.api.nvim_buf_clear_namespace(b, ns, 0, -1)
+    if vim.api.nvim_buf_line_count(b) == 1 and vim.api.nvim_buf_get_lines(b, 0, 1, false)[1] == "" then
+      vim.api.nvim_buf_set_extmark(b, ns, 0, 0, { virt_text = { { "reply to " .. e.title .. ": <c-c><c-c> sends, <c-c><c-k> discards", "SepalDim" } }, virt_text_pos = "overlay" })
+    end
+  end
+  vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, { buffer = b, callback = hint })
+  hint()
+  vim.keymap.set({ "n", "i" }, "<c-c><c-c>", function()
+    local text = vim.trim(table.concat(vim.api.nvim_buf_get_lines(b, 0, -1, false), "\n"))
+    if text == "" then return notify("the reply is empty", WARN) end
+    vim.cmd.stopinsert()
+    vim.api.nvim_buf_delete(b, { force = true })
+    M.continue(e, text)
+  end, { buffer = b, desc = "Send the reply" })
+  vim.keymap.set({ "n", "i" }, "<c-c><c-k>", function()
+    vim.cmd.stopinsert()
+    vim.api.nvim_buf_delete(b, { force = true })
+  end, { buffer = b, desc = "Discard the reply" })
+  vim.schedule(function() vim.cmd.startinsert() end)
+end
+
+vim.api.nvim_create_autocmd("VimLeavePre", { group = vim.api.nvim_create_augroup("sepal.agent", {}), callback = function()
+  for _, j in pairs(jobs) do
+    if j.job then pcall(j.job.kill, j.job, 15) end -- the agent's turn, a prepare or a check
+    if j.handle then pcall(j.handle.close) end -- an agent's process goes with the editor
+  end
+end })
+
+M._launch, M._entry, M._readonly = launch, entry, readonly
+M._t = { jobs = jobs, queue = queue, landing = landing }
+
+return M

@@ -1,0 +1,248 @@
+-- sepal.contract — what sepal asks of an agent besides the task (notes), and what it gets back:
+-- files the agent writes in its worktree's .sepal/ instead of sepal parsing its prose — result.md
+-- (a summary line, then a "- " line per decision), plan.json (a swarm planner's tasks),
+-- verdict.json (a verify's). .sepal/ never lands (see git.result). Each reader returns nil when
+-- its file is missing: the caller falls back to the agent's last reply, read by the prose parsers.
+
+local M = {}
+M.DIR = ".sepal"
+local function sepal() return require("sepal") end
+
+-- a btw (a question), a guide and an orchestrate (a swarm) read your repo and change nothing
+function M.readonly(kind) return kind == "btw" or kind == "guide" or kind == "orchestrate" end
+-- the first non-empty line of s, cut to n characters
+local function first(s, n)
+  local l
+  if type(s) == "string" then
+    for x in s:gmatch("[^\n]+") do
+      x = vim.trim(x)
+      if x ~= "" then l = x; break end
+    end
+  end
+  if l and vim.fn.strchars(l) > n then l = vim.fn.strcharpart(l, 0, n - 1) .. "…" end
+  return l
+end
+
+local function path(wt, name) return vim.fs.joinpath(wt, M.DIR, name) end
+local function read(p)
+  local f = io.open(p)
+  if not f then return nil end
+  local s = f:read("a")
+  f:close()
+  return s
+end
+
+-- before a turn: last turn's files (a retry, a reply) don't answer this one
+function M.clear(wt)
+  for _, n in ipairs({ "result.md", "plan.json", "verdict.json" }) do os.remove(path(wt, n)) end
+end
+
+-- result.md: summary, decisions
+function M.read_result(wt)
+  local s = read(path(wt, "result.md"))
+  if not s then return nil end
+  local summary, decisions = nil, {}
+  for l in s:gmatch("[^\n]+") do
+    local d = l:match("^%s*[-*]%s+(.+)$")
+    if d then decisions[#decisions + 1] = vim.trim(d)
+    elseif not summary and vim.trim(l) ~= "" then summary = vim.trim((l:gsub("^#+%s*", ""))) end
+  end
+  return summary, decisions
+end
+
+-- plan.json: { { title, model, task } } as sepal.agent.plan makes them, or nil, why
+function M.read_plan(wt)
+  local s = read(path(wt, "plan.json"))
+  if not s then return nil end
+  local ok, t = pcall(vim.json.decode, s, { luanil = { object = true, array = true } })
+  if not ok or type(t) ~= "table" or not vim.islist(t) or #t == 0 then return nil, ".sepal/plan.json isn't a list of tasks" end
+  local out = {}
+  for i, x in ipairs(t) do
+    if type(x) ~= "table" or type(x.goal) ~= "string" or vim.trim(x.goal) == "" then
+      return nil, (".sepal/plan.json: task %d has no goal"):format(i)
+    end
+    local task = { "Goal: " .. vim.trim(x.goal) }
+    if type(x.done_when) == "string" and vim.trim(x.done_when) ~= "" then task[#task + 1] = "Done when: " .. vim.trim(x.done_when) end
+    local files = vim.tbl_filter(function(f) return type(f) == "string" end, type(x.files) == "table" and x.files or {})
+    if #files > 0 then
+      task[#task + 1] = "Files:"
+      for _, f in ipairs(files) do task[#task + 1] = "- @" .. f:gsub("^@", "") end
+    end
+    local title = type(x.title) == "string" and vim.trim(x.title) ~= "" and vim.trim(x.title) or vim.trim(x.goal)
+    out[i] = { title = title, model = M.model_of(type(x.model) == "string" and x.model or nil), task = table.concat(task, "\n") }
+  end
+  return out
+end
+
+-- a plan's models against your agents' (agents option), in place: a case slip takes their spelling,
+-- one that isn't theirs runs on the default. Why, per model dropped (none without agents: any goes)
+function M.known_models(plan)
+  local by, why = {}, {}
+  for _, m in ipairs(sepal().plan_models()) do by[m:lower()] = m end
+  if next(by) == nil then return why end
+  for i, p in ipairs(plan) do
+    if p.model and not by[p.model:lower()] then
+      why[#why + 1] = ("task %d's model %s isn't one of your agents': it runs on the default"):format(i, p.model)
+    end
+    p.model = p.model and by[p.model:lower()]
+  end
+  return why
+end
+
+-- verdict.json, as text for the inbox: "1. ok" / "2. ✘ <what to ask of it>"
+function M.read_verdict(wt)
+  local s = read(path(wt, "verdict.json"))
+  local ok, t = pcall(vim.json.decode, s or "", { luanil = { object = true, array = true } })
+  if not ok or type(t) ~= "table" or type(t.tasks) ~= "table" then return nil end
+  local out = {}
+  for i, x in ipairs(t.tasks) do
+    if type(x) == "table" then
+      out[#out + 1] = ("%s. %s"):format(tostring(x.id or i), x.ok and "ok" or "✘ " .. tostring(x.ask or "not ok"))
+    end
+  end
+  return #out > 0 and table.concat(out, "\n") or nil
+end
+
+-- the files the prompt asks for, by kind (feat, orchestrate, verify); a reply in the form after it is the fallback
+function M.notes_for(kind)
+  if kind == "orchestrate" then
+    return "- Write the plan to .sepal/plan.json (relative to your cwd; it isn't part of the work): a JSON list of"
+      .. ' { "title", "goal", "done_when", "model", "files" } objects, one per task. If you can\'t write files,'
+      .. " end with it in the form below instead. sepal checks it: don't validate it yourself."
+  elseif kind == "verify" then
+    return '- Write your verdict to .sepal/verdict.json: { "tasks": [ { "id": <its number>, "ok": true|false, "ask": "<what to ask of it>" } ] }.'
+  end
+  return "- Write .sepal/result.md (relative to your cwd; it never lands): its first line a one-line summary, then a \"- \" line"
+    .. " per decision the task left open (ending in (path:line) when it is about one line). If you can't write it, end your"
+    .. " reply with the same in the form below."
+end
+
+-- a guide's notes: the guideme skill, so the human writes the code from its answer
+local GUIDE = [[
+
+---
+How to answer this (from sepal, not part of the request): produce an implementation guide, not an
+implementation. The human writes the code; you draw the map and explain the terrain, as a well-written
+onboarding ticket for a senior engineer new to this codebase, not a tutorial.
+
+Don't create, edit or write code, config or tests. Anchor every point to the real code (path +
+function, lines when stable); explain architecture, intent, trade-offs and coupling, not syntax. If the
+request is too vague to scope, ask up to 3 sharp questions and stop.
+
+Answer in exactly this form (markdown):
+# Guide: <short title of the change>
+## TL;DR
+<one sentence: what changes and why; one: the core approach>
+## Mental model
+<the minimum about how this part works today: the flow, the convention to follow, the constraint that matters>
+## Change plan
+### Step N — <imperative summary>
+- **Where:** `path/to/file` → `function` (lines ~A–B)
+- **What:** change behavior from **X** to **Y**
+- **Why:** what it enables or prevents, the trade-off chosen
+- **Watch out:** non-obvious coupling, edge case, what silently breaks
+(steps ordered so the code stays coherent; name the load-bearing step vs the mechanical follow-ons)
+## Verification
+- <tests to run or add, manual checks, what done looks like>
+## Open decisions
+- **<decision>:** <options> — *Recommended: X, because <reason>.*]]
+
+-- what sepal tells the agent besides the task; again: its chat already has them (a reply, a resume)
+function M.notes(e, again)
+  if again then return "\n---\n(from sepal: same rules as before, and end the same way)" end
+  if e.kind == "btw" then
+    return table.concat({ "", "---", "How to answer this (from sepal, not part of the question):",
+      "- A question, not a change: answer from the code as it is now. Read what you need; don't edit files or ask to." }, "\n")
+  end
+  if e.kind == "guide" then return GUIDE end
+  if e.kind == "orchestrate" then
+    local models = sepal().plan_models()
+    return table.concat({ "", "---", "How to plan this (from sepal, not part of the task):",
+      "- Change nothing: read the code and plan the work as tasks for other agents. Each runs alone in its own git worktree, in parallel,"
+        .. " blind to the others' changes: each must stand on its own.",
+      "- As few tasks as the work needs: split only into independent parts (other files or areas).",
+      "- Each task's model: the cheapest that will do it well" .. (#models > 0
+        and (", only from these: %s (or default: the agent's own)"):format(table.concat(models, ", ")) or "") .. ".",
+      "- Each task: what to change and where (Goal), a shell command proving it (Done when"
+        .. (e.check and (", `%s` if nothing narrower fits"):format(e.check) or "") .. "), its files.",
+      M.notes_for("orchestrate") .. "\n" .. "- End with the plan in exactly this form, then the decisions a reviewer should know:",
+      "Plan:", "1. [model] short title", "   Goal: ...", "   Done when: <command>", "   Files:", "   - @path",
+      "2. [model] short title", "   ...", "", "Assumptions:\n- <one per line>\n(or \"Assumptions: none\")" }, "\n")
+  end
+  local n = { "", "---", "How to work on this (from sepal, not part of the task):",
+    "- You're in a git worktree: edit here, decide instead of asking. Don't commit, push or switch branches.",
+    "- Your shell starts in the worktree: never `cd` to its path.",
+    "- Match the codebase: its structure, conventions and comment density. The smallest change that fully does the task:"
+      .. " no option, abstraction or \"for later\" code nobody asked for." }
+  n[#n + 1] = M.notes_for()
+  if e.check then n[#n + 1] = ("- Done when `%s` passes. sepal runs it when you end and sends you its failures:"
+    .. " don't run it yourself; try your change with the narrowest test of it at most."):format(e.check) end
+  n[#n + 1] = "- End with only what the user must know, no summary:"
+  n[#n + 1] = "Not done:\n- <left undone or unchecked; drop if nothing>"
+  n[#n + 1] = "Assumptions:\n- <a decision the task left open, one per line; end it with (path:line) when it is about one line>\n(or \"Assumptions: none\")"
+  return table.concat(n, "\n")
+end
+
+-- the "Assumptions:" list at the end of a reply
+function M.assumptions(reply)
+  if type(reply) ~= "string" then return {} end
+  local lines, at = vim.split(reply, "\n"), nil
+  for i, l in ipairs(lines) do if l:match("^[%s%*#_]*Assumptions[%*_]*:") then at = i end end
+  if not at then return {} end
+  local out = {}
+  local inline = vim.trim((lines[at]:gsub("^[%s%*#_]*Assumptions[%*_]*:[%*_]*", "")))
+  if inline ~= "" and not inline:lower():match("^none") then out[#out + 1] = inline end
+  for i = at + 1, #lines do
+    local b = lines[i]:match("^%s*[-*•]%s+(.+)$")
+    if b then out[#out + 1] = vim.trim(b) elseif vim.trim(lines[i]) ~= "" then break end
+  end
+  return out
+end
+
+-- the (path:line) an assumption ends with: path, lnum
+function M.where(a)
+  local p, l = a:match("%(([^%s():]+):(%d+)%)%s*$")
+  return p, tonumber(l)
+end
+
+-- a model as written in a plan line: "" and "default" are the agent's own (nil)
+function M.model_of(s)
+  s = vim.trim(s or "")
+  return s ~= "" and s:lower() ~= "default" and s or nil
+end
+
+-- the "Plan:" list at the end of an orchestrate's reply, in order: { { title, model, task } }.
+-- An item is "1. [model] title" (or "- [model] title"), the lines indented under it are its task
+function M.plan(reply)
+  if type(reply) ~= "string" then return {} end
+  local lines, at = vim.split(reply, "\n"), nil
+  for i, l in ipairs(lines) do if l:match("^[%s%*#_]*Plan[%*_]*:[%*_]*%s*$") then at = i end end
+  if not at then return {} end
+  local items, cur = {}, nil
+  for i = at + 1, #lines do
+    local l = lines[i]
+    local ind = #l:match("^%s*")
+    local m, title = l:match("^%s*%d+[.)]%s+%[([^%]]*)%]%s*(.-)%s*$")
+    if not m then m, title = l:match("^%s*[-*]%s+%[([^%]]*)%]%s*(.-)%s*$") end
+    if m and (not cur or ind <= cur.ind) then
+      cur = { model = M.model_of(m), title = (title:gsub("^%*%*(.-)%*%*$", "%1")), body = {}, ind = ind }
+      items[#items + 1] = cur
+    elseif cur and (vim.trim(l) == "" or ind > cur.ind) then cur.body[#cur.body + 1] = l
+    elseif cur then break end -- past the plan: Assumptions:
+  end
+  return vim.tbl_map(function(it)
+    while #it.body > 0 and vim.trim(it.body[#it.body]) == "" do it.body[#it.body] = nil end
+    local cut = math.huge
+    for _, l in ipairs(it.body) do if vim.trim(l) ~= "" then cut = math.min(cut, #l:match("^%s*")) end end
+    local body = vim.tbl_map(function(l)
+      l = l:sub(cut + 1)
+      return (l:gsub("^(%s*Done when:%s*)`(.-)`%s*$", "%1%2")) -- run by sh: backticks would be a substitution
+    end, it.body)
+    local task = table.concat(body, "\n")
+    if not task:match("^%s*Goal:") and not task:match("\n%s*Goal:") then task = "Goal: " .. it.title .. (task ~= "" and "\n" .. task or "") end
+    return { title = it.title ~= "" and it.title or (first(task:gsub("^%s*Goal:%s*", ""), 40) or "task"), model = it.model, task = task }
+  end, items)
+end
+
+
+return M

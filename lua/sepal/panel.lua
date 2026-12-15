@@ -5,7 +5,6 @@
 
 local M = {}
 
-local agent = require("sepal.agent")
 local inbox = require("sepal.inbox")
 local NS = vim.api.nvim_create_namespace("sepal.panel")
 local ANIM = vim.api.nvim_create_namespace("sepal.panel.anim") -- the light on a working card, redrawn each tick
@@ -23,9 +22,9 @@ local COUNTS = {
   { "running", { running = true, checking = true }, "SepalAccent" },
   { "queued", { queued = true }, "SepalDim" },
   { "need you", { needs = true, failed = true, error = true }, "SepalWarn" },
-  { "ready", { ready = true }, "SepalOk" },
-  { "answered", { answered = true }, "SepalOk" },
-  { "planned", { planned = true }, "SepalOk" },
+  { "ready", { ready = true }, "SepalReady" },
+  { "answered", { answered = true }, "SepalReady" },
+  { "planned", { planned = true }, "SepalReady" },
   { "landed", { landed = true }, "SepalOk" },
 }
 
@@ -39,13 +38,13 @@ local HINT = {
   nochange = "done, nothing changed",
   failed = "r in :Sepal inbox to fix it",
   error = "c in :Sepal inbox to retry",
-  needs = "waiting on you · o to answer",
+  needs = "see why · L in :Sepal inbox lands it",
   stopped = "c in :Sepal inbox to continue",
   interrupted = "c in :Sepal inbox to continue",
   undone = "taken back out",
   answered = "<CR> in :Sepal inbox reads it",
   planned = "s in :Sepal inbox starts its tasks",
-  swarmed = "its tasks are in the inbox",
+  swarmed = "its tasks below · v in :Sepal inbox verifies",
 }
 M.HINT, M.COUNTS = HINT, COUNTS -- tests check every status has a hint
 -- the provider's logo, by what its model is called; icons = { claude = "…", … } in setup changes them
@@ -54,8 +53,9 @@ local PROVIDERS = {
   { "claude", "✻", { "claude", "opus", "sonnet", "haiku", "fable" } },
   { "openai", "֎", { "gpt", "chatgpt", "codex", "openai", "^o%d" } },
   { "gemini", "✦", { "gemini" } },
+  { "deepseek", "🐋", { "deepseek" } },
   { "opencode", "⌬", { "opencode" } },
-  { "devin", "❖", { "devin" } }, -- devin provider fallback (e.g. devin/deepseek-…)
+  { "devin", "❖", { "devin" } }, -- devin provider fallback (e.g. devin/kimi-…)
   { "pi", "π", { "^pi$", "^pi[%-%._]" } },
 }
 -- the logo and its color: claude's in its orange
@@ -72,9 +72,9 @@ end
 -- "claude-opus-5-5[1m]" -> "opus 5.5", "claude-sonnet-4-5-20250929" -> "sonnet 4.5", "openai/gpt-5" -> "gpt-5",
 -- "devin/fusion:high" -> "fusion high", "fusion-claude-opus-5-5-medium-sidekick-swe-2-high" -> "opus 5.5 medium + swe 2 high"
 local THINKING = { off = true, minimal = true, low = true, medium = true, high = true, xhigh = true, max = true }
-local function model(m)
+local function model(m, effort) -- effort: the reasoning level when m has none (an agent's effort option)
   local base, th = m:match("^(.-):([%a]+)$")
-  if th and THINKING[th:lower()] then m = base else th = nil end
+  if th and THINKING[th:lower()] then m = base else th = type(effort) == "string" and effort or nil end
   m = m:gsub("%[.-%]$", ""):gsub("^.*/", "")
   local lead, sidekick = m:match("^fusion%-(.-)%-sidekick%-(.+)$")
   if lead then
@@ -139,7 +139,6 @@ local function fmt(n)
   if n < 1e6 then return ("%.1f"):format(n / 1e3):gsub("%.0$", "") .. "k" end
   return ("%.1f"):format(n / 1e6):gsub("%.0$", "") .. "M"
 end
-M.fmt = fmt
 local function pct(u) return math.floor(u.used * 100 / u.limit + 0.5) end
 M.pct = pct
 -- p percent as 10 cells (filled, empty) and the highlight for the text after them
@@ -150,20 +149,26 @@ local function cells(p)
 end
 -- a card's bar row chunks, 10 cells: 70% amber, 90% red (the user's thresholds). No limit is no
 -- denominator, and it says why
-local function bar(u, kind)
+local function bar(u)
   if not u.limit then
-    return { (u.out and fmt(u.used) .. " in · " .. fmt(u.out) .. " out" or fmt(u.used)) .. " · no limit: "
-      .. (agent.AGENT_NAMES[kind] or "the agent") .. " reported none", "SepalDim" }
+    return { (u.out and fmt(u.used) .. " in · " .. fmt(u.out) .. " out" or fmt(u.used)) .. " · no limit: the agent reported none", "SepalDim" }
   end
   local p = pct(u)
   local full, empty, hl = cells(p)
   return full, empty, { " " .. fmt(u.used) .. "/" .. fmt(u.limit) .. " · " .. p .. "%" .. (u.used > u.limit and " · over the limit" or ""), hl }
 end
 
+-- the agent's program: all card shows of its command
+local function cmd1(c) return type(c) == "table" and c[1] or c end
+-- e's logo, its color and its model's name; a run that hasn't said its model yet shows its agent's logo and "loading model…"
+local function who(e, C)
+  local cmd = vim.fs.basename(tostring(cmd1(e.agent and e.agent.cmd or C.cmd)))
+  local l, hl = logo(e.model or cmd)
+  return l, hl, e.model and model(e.model) or e.status == "running" and "loading model…" or cmd
+end
 -- everything card reads of e, as a string: the cache key for its rows
 local function card_sig(e, w, now, C, icons_sig)
   local s, subs, u = e.stat, {}, e.usage
-  for _, a in ipairs(e.subagents or {}) do subs[#subs + 1] = tostring(a.name) end
   if e.status == "planned" then
     for _, p in ipairs(e.plan or {}) do subs[#subs + 1] = tostring(p.model) .. "\2" .. tostring(p.title) end
   end
@@ -171,8 +176,8 @@ local function card_sig(e, w, now, C, icons_sig)
     tostring(e.check), tostring(e.checked), tostring(s and s.files), tostring(s and s.add), tostring(s and s.del),
     tostring(e.activity), table.concat(subs, "\1"), tostring(e.why), tostring(e.error), tostring(e.summary),
     tostring(not e.summary and e.task), #(e.assumptions or {}), tostring(e.model),
-    tostring(u and u.used), tostring(u and u.limit), tostring(u and u.out), tostring(agent.kind(e)),
-    tostring(e.agent and e.agent.cmd), tostring(require("sepal").icon(e.status, "?")),
+    tostring(u and u.used), tostring(u and u.limit), tostring(u and u.out),
+    tostring(cmd1(e.agent and e.agent.cmd or C.cmd)), tostring(require("sepal").icon(e.status, "?")),
     tostring(C.retries), tostring(C.sakura), icons_sig }, "\0")
 end
 
@@ -232,18 +237,13 @@ local function card(e, w, now, C, icons_sig)
       { " " .. age, "SepalDim" } },
   }
   local function row(...) out[#out + 1] = { pad, rail, ... } end
-  -- who works on it, under its name: its model's provider logo, else its agent's logo row
-  if e.model then
-    local l, hl = logo(e.model)
-    row({ l, hl }, { (inbox.fit(" " .. model(e.model), inner - dw(l)):gsub("%s+$", "")), "SepalDim" })
-  else
-    local kind = agent.kind(e)
-    if kind == "pi" then row({ require("sepal").icon("pi", "π"), "SepalDim" }, { " pi", "SepalDim" })
-    elseif kind == "claude" then row({ require("sepal").icon("claude", "✻"), "SepalClaude" }, { " claude", "SepalDim" }) end
-  end
+  -- who works on it, under its name: its model's provider logo, else its agent's command's
+  local l, hl, name = who(e, C)
+  row({ l, hl }, { (inbox.fit(" " .. name, inner - dw(l)):gsub("%s+$", "")), "SepalDim" })
   -- status · try · check
-  local meta = { { st[2], st[3], shimmer = live } }
-  if HINT[e.status] then meta[#meta + 1] = { "  " .. HINT[e.status], "SepalDim" } end
+  local meta = { { e.status == "swarmed" and "swarmer" or st[2], st[3], shimmer = live } }
+  local hint = require("sepal.agent").asking(e) and "waiting on you · o to answer" or HINT[e.status]
+  if hint then meta[#meta + 1] = { "  " .. hint, "SepalDim" } end
   local function add(t, hl) meta[#meta + 1] = { " · ", "SepalDim" }; meta[#meta + 1] = { t, hl or "SepalDim" } end
   if (e.attempts or 0) > 0 then add(("try %d/%d"):format(e.attempts + 1, (C.retries or 0) + 1)) end
   if e.check then
@@ -251,7 +251,7 @@ local function card(e, w, now, C, icons_sig)
       e.checked == true and "SepalOk" or e.checked == false and "SepalError" or "SepalDim")
   end
   row(unpack(meta))
-  if e.usage then row(bar(e.usage, agent.kind(e))) end -- its context window, kept after the run
+  if e.usage then row(bar(e.usage)) end -- its context window, kept after the run
   local s = e.stat
   if s and s.files > 0 then
     row({ ("%d file%s "):format(s.files, s.files == 1 and "" or "s"), "SepalDim" }, { "+" .. s.add, "SepalAdded" },
@@ -263,13 +263,8 @@ local function card(e, w, now, C, icons_sig)
       row({ i == 1 and lead or string.rep(" ", dw(lead)), hl }, { l, hl })
     end
   end
-  if e.status == "running" and e.activity then para(e.activity, "SepalInfo", "→ ", 2) end
-  local subs = e.status == "running" and e.subagents or {}
-  if #subs > 0 then -- in their own color: work fanned out is easy to miss among the dim rows
-    local t = ("↳ %d subagent%s: %s"):format(#subs, #subs == 1 and "" or "s",
-      table.concat(vim.tbl_map(function(a) return a.name end, subs), ", "))
-    row({ (inbox.fit(t, inner):gsub("%s+$", "")), "SepalAgent" })
-  end
+  -- one line: wrapped, a long command splits at its first space ("cd" alone, the path below)
+  if e.status == "running" and e.activity then row({ "→ ", "SepalInfo" }, { (inbox.fit(e.activity, inner - 2):gsub("%s+$", "")), "SepalInfo" }) end
   if e.status == "planned" then -- what s starts: each task with its model
     for i, p in ipairs(e.plan or {}) do
       local m = "[" .. (p.model or "default") .. "] "
@@ -382,11 +377,46 @@ function M.render()
       all_rows[#all_rows + 1] = l[1] and bake({ { string.rep(" ", math.max(0, math.floor((width - dw(l[1])) / 2))) .. l[1], l[2] } }) or EMPTY_ROW
     end
   end
+  local byid, owned = {}, {} -- a swarm's tasks show under its card, not as their own
+  for _, e in ipairs(list) do byid[e.id] = e end
   for _, e in ipairs(list) do
-    all_rows[#all_rows + 1] = EMPTY_ROW
-    for _, r in ipairs(card(e, width - 1, now, C, icons_sig)) do
-      all_rows[#all_rows + 1] = r
-      new_rows[#all_rows] = e.id
+    if e.status == "swarmed" then for _, id in ipairs(e.swarm or {}) do owned[id] = byid[id] and true end end
+  end
+  for _, e in ipairs(list) do
+    if not owned[e.id] then
+      all_rows[#all_rows + 1] = EMPTY_ROW
+      for _, r in ipairs(card(e, width - 1, now, C, icons_sig)) do
+        all_rows[#all_rows + 1] = r
+        new_rows[#all_rows] = e.id
+      end
+      local subs = e.status == "swarmed" and vim.tbl_filter(function(id) return byid[id] end, e.swarm or {}) or {}
+      for i, id in ipairs(subs) do -- two rows each: tree, state, logo, model, state's label; then its files; o watches it
+        local t = byid[id]
+        local st = inbox.STATUS[t.status] or { "?", t.status, "Normal" }
+        local live = inbox.LIVE[t.status]
+        local icon = live and inbox.spin() or require("sepal").icon(t.status, st[1])
+        local l, hl, name = who(t, C)
+        local tree, under = i == #subs and "└ " or "├ ", i == #subs and "  " or "│ "
+        local lead = tree .. icon .. " " .. l .. " "
+        all_rows[#all_rows + 1] = bake({ { " ", "Normal" }, { "▎ ", "SepalDim" }, { tree, "SepalDim" },
+          { icon, st[3], spin = live }, { " " .. l .. " ", hl },
+          { inbox.fit(name, width - 4 - dw(lead) - dw(st[2]) - 1), "Normal" }, { " " .. st[2], st[3] } })
+        new_rows[#all_rows] = id
+        -- what it changes, not what it said: its files once it has some, else what it was asked
+        local s, names = t.stat, {}
+        for _, f in ipairs(s and s.paths or {}) do names[#names + 1] = vim.fs.basename(f) end
+        local chunks = { { " ", "Normal" }, { "▎ ", "SepalDim" }, { under .. "  ", "SepalDim" } }
+        if #names > 0 then
+          local nums = (" +%d −%d"):format(s.add, s.del)
+          chunks[#chunks + 1] = { (inbox.fit(table.concat(names, ", "), width - 8 - dw(nums)):gsub("%s+$", "")), "SepalDim" }
+          chunks[#chunks + 1] = { " +" .. s.add, "SepalAdded" }
+          chunks[#chunks + 1] = { " −" .. s.del, "SepalRemoved" }
+        else
+          chunks[#chunks + 1] = { (inbox.fit(t.title or "", width - 8):gsub("%s+$", "")), "SepalDim" }
+        end
+        all_rows[#all_rows + 1] = bake(chunks)
+        new_rows[#all_rows] = id
+      end
     end
   end
   rows = new_rows

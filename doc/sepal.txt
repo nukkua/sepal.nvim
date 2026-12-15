@@ -1,9 +1,9 @@
-*sepal.txt*  Delegate, verify, land: tasks for Claude Code and Pi
+*sepal.txt*  Delegate, verify, land: tasks for coding agents
 
 ==============================================================================
 1. INTRODUCTION                                                        *sepal*
 
-You write a task next to your code; Claude Code or Pi works on it in a
+You write a task next to your code; an agent (Claude by default) works on it in a
 git worktree (your files never change under you); sepal runs the check. If
 it passes, the result lands in your work tree as unstaged changes, to review
 with the git tools you already use. You hear about it when it's landed or
@@ -12,7 +12,8 @@ when something needs you. |:Sepal-inbox| lists every task.
 The README demo shows a swarm from draft to review:
 https://github.com/nukkua/sepal.nvim#demo
 
-Requirements: Neovim 0.12+, Claude Code or Pi (|sepal-agents|), and
+Requirements: Neovim 0.12+, an agent: Claude's ACP adapter (claude-agent-acp,
+the default), any other ACP adapter or a CLI (|sepal-agents|), and
 Git with `git cat-file --batch -Z` support. Checks and preparation use sh.
 Optional: fff.nvim to pick files, fidget.nvim for progress and info
 notifications, blink.cmp for skill completion (|sepal-skills|),
@@ -46,9 +47,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 `setup()` is optional. These are the defaults:
 >lua
   require("sepal").setup({
-    cmd = { "claude" },
-    args = { "--permission-mode", "acceptEdits" },
-    auto_mode = false,
+    cmd = { "claude-agent-acp" },
     check = nil,
     retries = 1,
     land = "auto",
@@ -59,8 +58,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
     timeout = nil,
     budget = nil,
     models = { btw = "sonnet" },
-    effort = {},
     agents = nil,
+    permissions = "worktree",
     panel_width = 46,
     sakura = true,
     diff_ribbons = true,
@@ -69,24 +68,11 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
     skills = {},
   })
 <
-`cmd`        the agent argv (default: Claude Code). sepal runs it in a
-             hidden terminal; hooks tell sepal what it does and when its
-             turn is over. sepal runs two agents, by executable name:
-             claude… (Claude Code) and pi (or pi-…,
-             pi_…, pi.…; |sepal-agents|). Any other `cmd`, here or in `agents`,
-             is an error in setup() and |sepal-health|, and its tasks fail.
-                                                                *sepal-args*
-`args`       added to each Claude Code run. The task's check is always allowed. When the
-             agent asks for permission it waits for you: sepal warns
-             ("▲ …: Claude needs your permission to use Bash · :Sepal open")
-             and you answer in |:Sepal-open|. Allow what you trust upfront:
-             `{ "--permission-mode", "acceptEdits", "--allowedTools",
-             "Bash(npm run lint)" }`. Other flags too: `"--model", "opus"`.
-`auto_mode`  true: implementation runs and chats (|:Sepal-open|) use Claude
-             Code's auto mode, --permission-mode auto instead of `args`'.
-             Btw, guide and swarm runs and chats stay in read-only plan mode,
-             without ExitPlanMode: their reply is the answer or plan,
-             no approval asked.
+`cmd`        the agent: an ACP adapter's argv (default: Claude's,
+             claude-agent-acp), run in each task's worktree; see
+             |sepal-agents| for other agents and transports. A `cmd` of
+             "claude" or "pi" from an older config runs claude-agent-acp or
+             pi-acp instead.
 `check`      the check for tasks without a "Done when:" line, e.g.
              "make test". nil: those tasks aren't checked.
 `retries`    when the check fails, the agent gets its output and this many
@@ -110,56 +96,92 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 `timeout`    minutes an agent's turn may run; past it sepal stops it with a
              warning, what it did is kept and `c` continues it. nil: no
              limit.
-`budget`     US dollars a Claude Code turn may spend (its statusLine's
-             cost); past it, stopped like `timeout`. Pi doesn't report
-             cost. nil: no limit.
+`budget`     US dollars a turn may spend (the cost an ACP agent reports in
+             its usage_update); past it, stopped like `timeout`. nil: no
+             limit.
                                                              *sepal-models*
-`models`     each task kind's model, passed as `--model` (over one in `args`):
-             `{ implement = "opus", btw = "haiku" }`. `implement` unset:
-             the agent's default (or a model in `args`); `btw` unset:
+`models`     each task kind's model, set on the agent's session when it
+             lists its models: `{ implement = "opus", btw = "haiku" }`.
+             `implement` unset: the agent's default; `btw` unset:
              "sonnet". Setting one keeps the other's default. `guide`:
              a guide's model; `orchestrate`: a swarm planner's model.
              `verify`: the model `v` verifies a swarm or a ready or landed
              task on (unset: the planner's; on a ready or landed task `v`
              asks which model, set it to skip the question).
-                                                             *sepal-effort*
-`effort`     each task kind's Claude Code `--effort` (low, medium, high,
-             xhigh, max), same kinds as `models`: `{ orchestrate = "high" }`.
-             Unset: Claude Code's default. Pi gets none.
                                                              *sepal-agents*
 `agents`     the agents :Sepal task asks you to pick from after the kind
              by its `key` (unset: 1, 2… its place in the list), each
-             `{ cmd = "claude" | argv, model = "…", args = {…}, name = "…",
-             key = "s" }`. Its model wins over the kind's entry in `models`.
-             Its args replace `args`. Without per-agent args, Claude Code
-             uses the global args and Pi uses none. Unset: `cmd`.
-             One: used without asking. An executable
-             named pi (or pi-…, pi_…, pi.…) runs the Pi coding agent with
-             sepal's extension (lua/sepal/pi.js): its activity, questions,
-             stop/abort and context usage reach sepal as hook events. Devin
-             models work as Pi model ids, including thinking suffixes:
-             devin/fusion, devin/fusion:high, devin/swe-2,
-             devin/claude-opus-5-5, devin/gpt-5, or a fusion sidekick name.
-             Btw, guide and swarm runs are read-only: any --tools or -t in the
-             agent's args is replaced with
-             `--tools +grep,+find,+ls,-edit,-write`, and the extension
-             blocks writes, unsafe shell commands and destructive tools.
-             The same gate is added when those chats are opened.
-             |:Sepal-models| edits them in a buffer; what it saves
-             (agents.json in `worktrees`) wins over this option. >lua
+             `{ cmd = "pi-acp" | argv, transport = "acp", model = "…",
+             name = "…", key = "p", env = {…}, mode = "…",
+             readonly_mode = "…", options = {…} }`. Its
+             model wins over the kind's entry in `models`. Unset: `cmd`.
+             One: used without asking. |:Sepal-models| edits them in a
+             buffer; what it saves (agents.json in `worktrees`) wins over
+             this option. >lua
                agents = {
-                 { cmd = "claude", model = "claude-opus-5-5", key = "c" },
-                 { cmd = "pi", model = "devin/fusion", key = "p" },
+                 { cmd = { "claude-agent-acp" }, model = "opus", key = "c",
+                   mode = "acceptEdits", readonly_mode = "plan" },
+                 { cmd = { "pi-acp" }, model = "devin/fusion", key = "p" },
+                 { cmd = { "codex-acp" }, key = "x" },
                }
-<                                                      *sepal-task_sharpen*
+<            Nothing in sepal is agent-specific: it talks to each through
+             its `transport`.
+             `transport = "acp"` (default): an Agent Client Protocol adapter
+             (protocol version 1). It works in the worktree with its own
+             tools; its tool calls reach the panel, its usage the context
+             bar, and `o` opens a read-only chat of the run (kept while
+             Neovim runs). `model` is set through the session's model
+             option when the adapter offers it (or one provider/`model`
+             of it: fusion is devin/fusion); one it doesn't warns and
+             the run uses the agent's own model. A next turn (retry, r, c) loads its session when the
+             adapter can, else starts one with the task again.
+             `mode`: the agent's mode for feats (set_mode), so it asks
+             and `permissions` decides: Claude in `auto` (maybe your
+             defaultMode) never asks, `acceptEdits` asks for all but
+             edits. `readonly_mode`: its mode for read-only runs. A
+             mode it doesn't have warns.
+             `options`: the session's other config options, id -> value
+             (claude-agent-acp: `{ effort = "low" }` answers
+             sooner); one it doesn't offer warns. A `cmd = "claude"`
+             from before transports keeps its `--permission-mode` as
+             `mode` and its `--effort` as the `effort` option.
+             `transport = "term"`: any CLI in a hidden terminal (`o` shows
+             it): the task is pasted in (bracketed paste, so its lines
+             stay one prompt), then `submit` (default "\r"); the
+             turn is over once the screen is quiet for `idle_ms` (1500)
+             with its last line matching the Lua pattern `idle` (default
+             "^%s*>%s*$"); a last line matching `blocked` warns it needs
+             you (answered in the terminal).
+             The agent writes `.sepal/result.md` (a summary line, then
+             a "- " line per decision), a planner `.sepal/plan.json`
+             (`[{ "title", "goal", "done_when", "model", "files" }]`, an
+             invalid one is an error) and a verify `.sepal/verdict.json`;
+             missing, its reply is read instead. `.sepal/` never lands.
+             Btw, guide, swarm and verify runs are in a throwaway worktree
+             of your work tree, so your repo stays as it is; on ACP their
+             writes are denied (except to `.sepal/`); their other
+             requests (a shell command) follow `permissions` like a
+             feat's. Claude's ACP adapter runs on the Agent SDK, which
+             draws from your plan's limits.
+                                                        *sepal-permissions*
+`permissions` the agent's permission requests: "worktree" (default)
+             allows those whose paths are all in the task's worktree (and
+             reads of `- @/abs/path` files and forced skills' folders) and
+             asks you about the rest, "ask" asks about all, "allow" allows
+             all. Asking warns ("▲ …: Bash: npm test · a in :Sepal inbox
+             answers"); `a` in the inbox (or `o`, also in the panel) picks one
+             of the agent's options.
+             Only an agent whose mode asks sends requests: see `mode` in
+             |sepal-agents|.
+                                                      *sepal-task_sharpen*
 `task_sharpen` argv that gets a prompt on stdin and prints the finished
              task. <c-c><c-s> runs it. sepal writes the prompt: a feat's
              filled-in fields to sharpen (clearer, not bigger: the real
              files and functions, Constraints:, a Done when: command,
              Files:, a Selection: kept as it is), or a swarm's idea
              to write as a task. Give it only the command, no prompt of
-             its own. For Claude Code, pass -p, --no-session-persistence
-             and read-only tools: >lua
+             its own. For the Claude Code CLI, pass -p,
+             --no-session-persistence and read-only tools: >lua
                task_sharpen = { "claude", "-p", "--no-session-persistence",
                  "--tools=Read,Grep,Glob" }
 <
@@ -170,7 +192,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              `~/.pi/agent/skills/` ($PI_CODING_AGENT_DIR). Write /name in a
              task (`Goal: /how does the inbox save?`) to make the agent use
              it: below the task, a SKILL.md file is named for it to read
-             (its folder's files stay usable, Claude Code may read that
+             (its folder's files stay usable, the agent may read that
              folder) and a skill given as text is sent with it. Agents
              already pick your skills on their own; /name forces one. Claude's
              skill wins over Pi's for the same name; `skills` wins over
@@ -205,11 +227,12 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              `{ SepalOk = { fg = "#a3be8c" }, SepalDim = { link = "NonText" } }`
              Groups and their default links: SepalTitle (Title),
              SepalAccent (Special), SepalInfo (DiagnosticInfo), SepalDim (Comment), SepalAdded (Added),
-             SepalRemoved (Removed), SepalInboxFolded (empty), SepalPanelTitle
-             (@markup.strong), SepalAgent (SepalClaude: running subagents),
+             SepalRemoved (Removed: also undone), SepalInboxFolded (empty), SepalPanelTitle
+             (@markup.strong),
              SepalShimmer (SepalPanelTitle: the light over a working task in the panel).
-             SepalOk (green), SepalError (red) and SepalWarn (amber) are
-             fixed colors by default, as is SepalClaude (terracotta).
+             SepalOk (green: landed), SepalReady (blue: ready, answered,
+             planned: waits for you), SepalError (red: failed) and SepalWarn
+             (amber: needs you, stopped, interrupted) are fixed colors by default, as is SepalClaude (terracotta).
              A colorscheme that defines one wins over the links and sakura.
                                                               *sepal-icons*
 `icons`      inbox status -> icon: `{ landed = "✔", running = "~" }`.
@@ -217,7 +240,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              failed, error, needs, stopped, interrupted, undone, answered,
              planned, swarmed.
              Also the model logos (panel, :Sepal task's picker and draft):
-             `devin`, `pi`, `claude`, `openai`, `gemini`, `opencode`.
+             `devin`, `pi`, `claude`, `openai`, `gemini`, `deepseek`, `opencode`.
 
 ==============================================================================
 4. COMMANDS                                                    *sepal-commands*
@@ -226,10 +249,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 :[range]Sepal [task]
                   First pick its kind: `s` swarm, `f` feat (below), `b` btw
                   or `g` guide. A btw is a question about the project,
-                  answered on the `btw` model (|sepal-models|) in your repo
-                  itself, read-only (Claude Code plan mode or Pi's read-only
-                  tools): no worktree, no `prepare`, and
-                  no wait for a |sepal-max_running| slot.
+                  answered on the `btw` model (|sepal-models|), read-only
+                  in a throwaway worktree of your work tree (no `prepare`),
+                  with no wait for a |sepal-max_running| slot.
                   Nothing a btw does lands: <c-c><c-c> asks, the answer's
                   start is a notification, <CR> in the inbox shows all of
                   it, r asks a follow-up. `g` guide: a btw that answers
@@ -240,7 +262,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   The agent (read-only, like a
                   btw, on the `orchestrate` model) plans the job as tasks:
                   how many, what each does, its check, and the model for
-                  each from your |sepal-agents|' models or the default.
+                  each from your |sepal-agents|' models or the default (sepal
+                  checks the plan: a model none of your agents has runs on
+                  the default, said in its assumptions).
                   A multi-task swarm waits in the inbox as `planned`
                   (|:Sepal-inbox| `s`, `m`), its plan unfolded;
                   each task gets the swarm's `Done when:` when it has none, and
@@ -251,8 +275,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   with ●. Any other key cancels. With a draft open, it goes to the draft.
                   To try it by hand: `nvim -u tests/demo.lua` (a throwaway
                   repo, a fake agent that plans two tasks), or
-                  `SEPAL_DEMO_REAL=1 nvim -u tests/demo.lua` uses the real
-                  Claude Code.
+                  `SEPAL_DEMO_REAL=1 nvim -u tests/demo.lua` uses Claude's
+                  ACP adapter.
                   Implement: write a task in a buffer above the code: Goal,
                   Done when, Files. Fields left
                   empty aren't sent; an empty Goal: sends nothing.
@@ -315,13 +339,15 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                           continues in the same chat; a feat is checked
                           again and lands only what's new, following its
                           landing mode
-                    c     continue a task cut short (Neovim quit, x, Esc,
-                          a crash): what it did so far is kept and the
+                    c     continue a task cut short (Neovim quit, x, a
+                          timeout, a crash): what it did so far is kept and the
                           agent goes on in its chat; one that never started
                           starts over. One cut short in sepal's check: only
                           the check runs again (after `prepare`, with a fresh
                           `retries` budget), on the result the agent finished
-                    o     watch it (running) or open its chat (done)
+                    o     open its chat, live while it runs (or answer what
+                          it asks, like `a`)
+                    a     answer what the agent asks permission for
                     x     stop a running or queued task (including prep
                           or checking), or close its chat
                     s     start a planned swarm: one task per item of
@@ -351,11 +377,12 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                           On any other task, the model of its next run:
                           a queued one starts on it, r and c use it.
                           Picking an agent's model also selects that agent.
-                          Switching between Claude Code and Pi clears the
-                          saved chat reference for that task.
+                          Switching to an agent with another cmd clears
+                          the task's saved session.
                     M     edit the agents themselves (|:Sepal-models|)
                     dd    drop it, once you :w (u before :w takes it
-                          back): the inbox is edited like oil.nvim.
+                          back): the inbox is edited like oil.nvim. On a
+                          task's line it takes the lines under it too.
                           Running tasks stay
                     ·     edit a decision and :w to send the change back
                           to its chat. For ready, landed, check-failed,
@@ -376,18 +403,19 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                                                              *:Sepal-models*
 :Sepal models     The |sepal-agents| as a buffer, edited like the inbox
                   (also `M` there): one line per agent, as
-                  `key name cmd provider model effort` — aligned columns,
+                  `key name cmd provider model transport` — aligned columns,
                   `-` for an empty field; the provider is the part of the
-                  model before the first / (pi's devin/fusion: provider
-                  devin, model fusion), cmd the command's first word. A dim
+                  model before the first / (devin/fusion: provider devin,
+                  model fusion), cmd the command's first word, transport
+                  acp (-) or term. A dim
                   header names the columns and says what each one holds.
                   Edit the lines, delete one to drop the agent, add one
                   for a new agent (missing trailing fields are `-`). :w
-                  checks every line — a supported agent (claude or pi),
-                  effort one of low, medium, high, xhigh, max, no effort
-                  on a pi agent, no provider without a model; on an error
-                  nothing is saved — then saves the list, keeping each
-                  agent's `args` and the extra arguments of a table `cmd`,
+                  checks every line — a cmd, a known transport, no
+                  provider without a model; on an error nothing is saved —
+                  then saves the list, keeping each agent's other fields
+                  (env, mode, readonly_mode, options, term patterns) and the extra
+                  arguments of a table `cmd`,
                   and writes it to agents.json in the `worktrees`
                   directory, which setup() reads over the `agents` option
                   from then on. Delete that file to go back to the option.
@@ -396,9 +424,12 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 :Sepal panel      A board at the right that only shows: each task as a card
                   with its status, what the agent is doing right now (a
                   spinner while it runs), its diff, and a short summary of
-                  what it said. It redraws with the inbox and keeps your
-                  cursor where it is. Again: hides it. In it:
-                    o     watch the task (running) or open its chat (done)
+                  what it said. A swarmed plan says swarmer, its tasks
+                  under it rather than as their own cards: each its logo,
+                  model with thinking level and state, then its files.
+                  It redraws with the inbox and keeps your cursor where it
+                  is. Again: hides it. In it:
+                    o     open the task's chat
                     q     close the panel
                                                                 *:Sepal-land*
 :Sepal land       Land the newest ready, needs-you, undone, check-failed,
@@ -411,13 +442,17 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   edits since stay where they merge cleanly). Save affected
                   modified buffers first; overlaps can leave conflict markers.
                                                                 *:Sepal-open*
-:Sepal open       The newest running task or task with a session, in its
-                  agent, full screen. While it
-                  runs: the agent at work, live; type to it if you like.
-                  `q` (normal mode) hides it, it keeps going. Once it's done:
-                  its chat (`claude --resume` or `pi --session`), hidden by `q` and kept
-                  going until `x` or `:Sepal stop`. From the agent or a chat
-                  (normal mode) it's a toggle: it leaves, like `q`.
+:Sepal open       The newest running task's or finished task's chat in a
+                  float: your prompt, the agent's messages (omitted for
+                  a btw or guide, whose answer <CR> in the inbox reads)
+                  and tool calls, live while it runs. `q` hides it, the
+                  agent keeps going. Its winbar shows the task, what it's
+                  doing, its model and `q hides`. The chat is kept while
+                  Neovim runs; after a restart, a swarm shows its answer
+                  and `r` continues the task in its session. A `term` agent
+                  shows its terminal instead, where you can type to it (`q` in
+                  normal mode hides it too). From the chat it's a toggle:
+                  it leaves, like `q`.
                                                               *:Sepal-weigh*
 :Sepal weigh      In a task review (also gW), run the task's check in a
                   disposable worktree, first on the full result and then
@@ -429,7 +464,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   your worktree. Unsupported changes are skipped. Press
                   gW again to cancel; results are reused for that revision
                   in the same Neovim session.
-:Sepal stop       Stop every running or queued task, and close their chats.
+:Sepal stop       Stop every running or queued task.
 :Sepal clean      Drop the tasks that are over: landed, no changes, undone,
                   stopped, interrupted, answered, swarmed.
                                                                   *:Sepal-qf*
@@ -448,9 +483,10 @@ Lua: `require("sepal").task(range, lines, kind, agent)` (no picker; kind
                                                   *sepal-status* *SepalChanged*
 require("sepal").status()
                   for your statusline: the tasks of the repo you're in that
-                  are running (~: includes queued and checking), ready to
+                  are running (includes queued and checking; by their
+                  model's provider logo, ~ until it's known), ready to
                   land (●: includes planned swarms) and need you (▲:
-                  needs you, check failed, failed), e.g. "~2 ●1 ▲1"; "" when
+                  needs you, check failed, failed), e.g. "✻2 ●1 ▲1"; "" when
                   there are none. Icons follow |sepal-icons|. It only reads
                   what's loaded, so it's cheap to call on every redraw.
                   When the counts move, sepal fires `User SepalChanged` and
@@ -495,32 +531,26 @@ closest to its limit, among running tasks with a reported limit:
 "████████░░ 80% · fullest of 3: <title>" (one such task:
 "80% context · <title>"). Queued tasks aren't paused at a
 limit. Only the agent's own numbers:
-Claude Code    its statusLine JSON (sepal sets its own statusLine in its
-               hidden terminals): current_usage (input + cache creation +
-               cache read) against context_window_size.
-Pi             its extension's getContextUsage(), at the start and end of a
-               turn. With no reported window size there is no bar, only the
-               count, and "no limit: Pi reported none".
+An ACP agent's usage_update: used against size, the model's window. With
+no reported size there is no bar, only the count, and "no limit: the agent
+reported none". A `term` agent reports none.
 Nothing shows before the agent reports its first usage. The last count
 stays on the card (and is saved) after the task finishes.
-
-Claude Code or Pi may ask to trust a task's new worktree before it starts.
-sepal warns ("▲ …: Pi asks to trust the worktree · :Sepal open"); answer
-it there.
 
 ==============================================================================
 6. HEALTH                                                       *sepal-health*
 
-`:checkhealth sepal` checks Neovim, git, `cmd`, `args`, `check`, `retries`,
-`land`, `prepare`, `max_running`, `models`, `agents` and their executables,
-swarm models, `task_sharpen`, `panel_width`, `sakura`, `highlights`, `icons`, fidget and fff.
-It also reports `auto_mode` when enabled, the worktree/inbox path, context
-bar sources and the agent worktree trust prompt.
+`:checkhealth sepal` checks Neovim, git, `cmd`, `check`, `retries`, `land`,
+`prepare`, `max_running`, `models`, `agents` (each one's transport and
+executable; an ACP agent is started and asked its protocol version and
+whether it can resume sessions), `permissions`, swarm models,
+`task_sharpen`, `panel_width`, `sakura`, `highlights`, `icons`, fidget and
+fff. It also reports the worktree/inbox path.
 
 ==============================================================================
 7. TESTS                                                         *sepal-tests*
 
-From the repo root, `nvim -l tests/run.lua` runs the suite with a fake agent.
+From the repo root, `nvim -l tests/run.lua` runs the suite with a fake ACP agent.
 Set `SEPAL_TEST` to part of a test name to run only matches.
 `SEPAL_DEMO_CHECK=1 nvim --headless -u tests/demo.lua` runs the swarm demo
 and verifies that both tasks land. If Git uses diff3 or zdiff3, set

@@ -1,5 +1,5 @@
 -- sepal.models — the agents option as an editable buffer (:Sepal models, M in the inbox): one
--- line an agent, `key name cmd provider model effort` (- for what it hasn't). :w checks every
+-- line an agent, `key name cmd provider model transport` (- for what it hasn't). :w checks every
 -- line, then saves the list to the config and to agents.json where the inboxes live, which
 -- setup() reads over the agents option (delete it to go back).
 
@@ -8,7 +8,7 @@ local M = {}
 local function cfg() return require("sepal").config() end
 local function file() return vim.fs.joinpath(cfg().worktrees, "agents.json") end
 local NS = vim.api.nvim_create_namespace("sepal.models")
-local COLS = { "key", "name", "cmd", "provider", "model", "effort" }
+local COLS = { "key", "name", "cmd", "provider", "model", "transport" }
 
 -- what a line shows of an agent; a model's provider is its part before the first /
 local function row(a)
@@ -18,7 +18,7 @@ local function row(a)
     local p, m = a.model:match("^([^/]+)/(.+)$")
     if p then provider, model = p, m else model = a.model end
   end
-  return { a.key or "-", a.name or "-", cmd or "-", provider, model, a.effort or "-" }
+  return { a.key or "-", a.name or "-", cmd or "-", provider, model, a.transport or "-" }
 end
 
 local mbuf -- kept, not searched for, like the inbox's
@@ -53,12 +53,12 @@ local function render(b)
   vim.api.nvim_buf_clear_namespace(b, NS, 0, -1)
   vim.api.nvim_buf_set_extmark(b, NS, 0, 0, { virt_lines_above = true, virt_lines = {
     { { fmt(COLS), "SepalDim" } },
-    { { "key: picks it in a task  cmd: claude or pi  provider/model: devin fusion  effort: low…max (claude)  -: none", "SepalDim" } },
+    { { "key: picks it in a task  cmd: its executable  provider/model: devin fusion  transport: acp (-) or term  -: none", "SepalDim" } },
     { { ":w saves  q close", "SepalDim" } },
   } })
 end
 
-local EFFORT = { low = true, medium = true, high = true, xhigh = true, max = true }
+local TRANSPORTS = { acp = true, term = true }
 
 -- :w: parse every line back into an agent; on any error nothing is saved and the buffer
 -- stays modified, so u brings the old lines back
@@ -69,25 +69,22 @@ function M.write(b)
       local f = {}
       for w in l:gmatch("%S+") do f[#f + 1] = w end
       local function bad(why) sepal.notify(("line %d: %s"):format(n, why), vim.log.levels.ERROR) end
-      if #f > 6 then return bad("too many fields: key name cmd provider model effort") end
+      if #f > 6 then return bad("too many fields: key name cmd provider model transport") end
       for i = 1, 6 do if f[i] == "-" then f[i] = nil end end
-      local key, name, cmd, provider, model, effort = f[1], f[2], f[3], f[4], f[5], f[6]
+      local key, name, cmd, provider, model, transport = f[1], f[2], f[3], f[4], f[5], f[6]
       if not cmd then return bad("no cmd") end
-      local kind = sepal._cmd_kind(cmd)
-      if not kind then return bad(("%s isn't a supported agent: sepal runs claude or pi"):format(cmd)) end
-      if effort and not EFFORT[effort] then return bad("effort must be low, medium, high, xhigh or max") end
-      if effort and kind == "pi" then return bad("pi has no --effort") end
+      if transport and not TRANSPORTS[transport] then return bad("transport must be acp or term (- : acp)") end
       if provider and not model then return bad("a provider needs a model") end
-      rows[#rows + 1] = { key = key, name = name, cmd = cmd, provider = provider, model = model, effort = effort }
+      rows[#rows + 1] = { key = key, name = name, cmd = cmd, provider = provider, model = model, transport = transport }
     end
   end
   local old, used, list = cfg().agents or {}, {}, {}
   for _, r in ipairs(rows) do
-    local a = { key = r.key, name = r.name, cmd = r.cmd, effort = r.effort,
+    local a = { key = r.key, name = r.name, cmd = r.cmd, transport = r.transport,
       model = r.provider and r.provider .. "/" .. r.model or r.model }
-    -- keep the old agent's args and the rest of a table cmd, matched by name (first unused),
-    -- else by cmd[1]+model; shortcut: one you rename and re-model at once matches neither and
-    -- starts fresh (its args don't carry over)
+    -- keep the old agent's other fields (env, term patterns…) and the rest of a table cmd, matched
+    -- by name (first unused), else by cmd[1]+model; shortcut: one you rename and re-model at once
+    -- matches neither and starts fresh (its other fields don't carry over)
     local j
     for k, o in ipairs(old) do if not used[k] and o.name == a.name then j = k break end end
     if not j then
@@ -98,10 +95,12 @@ function M.write(b)
     end
     if j then
       used[j] = true
-      a.args = old[j].args
+      for _, k in ipairs(require("sepal.session").AGENT_FIELDS) do
+        if a[k] == nil and k ~= "model" and k ~= "transport" then a[k] = old[j][k] end
+      end
       if type(old[j].cmd) == "table" then a.cmd = vim.list_extend({ a.cmd }, vim.list_slice(old[j].cmd, 2)) end
     end
-    list[#list + 1] = a
+    list[#list + 1] = sepal._migrate(a) -- a claude/pi cmd typed without a transport runs as its ACP adapter
   end
   vim.fn.mkdir(cfg().worktrees, "p")
   local f, err = io.open(file(), "w")

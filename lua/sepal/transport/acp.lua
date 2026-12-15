@@ -1,0 +1,252 @@
+-- sepal.transport.acp — any agent with an Agent Client Protocol adapter (agentclientprotocol.com,
+-- protocol version 1, checked 2026-12). sepal advertises no fs or terminal capability: the agent
+-- works in the worktree with its own tools. A session per run; resume loads the old one when the
+-- agent can (agentCapabilities.loadSession), else a new one starts. A model is set through the
+-- session's "model" config option (session/set_config_option), else the unstable session/set_model.
+-- Started warm (no o.cwd), the process and initialize run while its worktree is made, and its
+-- session opens with handle.open(cwd) once there is one.
+
+local M = {}
+M.PROTOCOL = 1
+
+local function texts(c)
+  return type(c) == "table" and c.type == "text" and type(c.text) == "string" and c.text or nil
+end
+-- the values a select config option offers, flat or in groups
+local function values(opt)
+  local out = {}
+  for _, x in ipairs(type(opt.options) == "table" and opt.options or {}) do
+    if type(x) == "table" and x.value ~= nil then out[#out + 1] = x.value
+    elseif type(x) == "table" then vim.list_extend(out, values(x)) end
+  end
+  return out
+end
+-- the entry of opt that has value v (in a group too)
+local function entry(opt, v)
+  for _, x in ipairs(type(opt.options) == "table" and opt.options or {}) do
+    if type(x) == "table" and x.value == v then return x end
+    local g = type(x) == "table" and x.value == nil and entry(x, v)
+    if g then return g end
+  end
+end
+local function paths(locs)
+  local out = {}
+  for _, l in ipairs(type(locs) == "table" and locs or {}) do
+    if type(l) == "table" and type(l.path) == "string" then out[#out + 1] = l.path end
+  end
+  return out
+end
+
+function M.start(o)
+  local emit, agent = o.on_event, o.agent
+  local sid, ready, queued, loading, resumed, tools, pending = nil, false, {}, false, false, {}, {}
+  local turns = 0 -- prompts in flight: text outside a turn (an adapter's banner) is no reply
+  local settle -- after a new session: called on each update until the adapter's startup ones stop
+  local rpc, why
+  local cwd, opened, opener = o.cwd -- the session's cwd: open() gives it on a warm start (o.spawn, o.cwd nil)
+  -- session/new or session/load on a cwd, once there is one and initialize is answered
+  local function open(at)
+    cwd = at or cwd
+    if opened or not cwd or not opener then return end
+    opened = true
+    opener()
+  end
+  local function fail(msg)
+    emit({ type = "turn_end", reason = "error", error = msg })
+    if rpc then rpc.kill() end
+  end
+  local function prompt(text)
+    turns = turns + 1
+    rpc.request("session/prompt", { sessionId = sid, prompt = { { type = "text", text = text } } }, function(r, err)
+      turns = turns - 1
+      if err then return emit({ type = "turn_end", reason = "error", error = tostring(err.message) }) end
+      emit({ type = "turn_end", reason = type(r) == "table" and r.stopReason or "end_turn" })
+    end)
+  end
+  local function tool(u)
+    local t = tools[u.toolCallId] or { id = u.toolCallId }
+    tools[u.toolCallId] = t
+    for _, k in ipairs({ "title", "kind", "status" }) do if type(u[k]) == "string" then t[k] = u[k] end end
+    if u.locations then t.paths = paths(u.locations) end
+    emit({ type = "tool", id = t.id, title = t.title or "tool", kind = t.kind or "other", status = t.status, paths = t.paths or {} })
+  end
+  local function update(u)
+    if settle then settle() end
+    if loading or type(u) ~= "table" then return end -- a loaded session replays its old turns: not this run's
+    local k = u.sessionUpdate
+    if k == "agent_message_chunk" and turns > 0 then
+      local t = texts(u.content)
+      if t then emit({ type = "message", text = t }) end
+    elseif k == "tool_call" or k == "tool_call_update" then tool(u)
+    elseif k == "plan" then emit({ type = "plan", entries = u.entries or {} })
+    elseif k == "usage_update" and type(u.used) == "number" then
+      emit({ type = "usage", used = u.used, size = u.size, cost = u.cost })
+    end
+  end
+  rpc, why = require("sepal.transport.jsonrpc").start(require("sepal.transport").argv(agent.cmd), o.cwd or o.spawn, {
+    on_notify = function(method, params)
+      if method == "session/update" and type(params) == "table" then update(params.update) end
+    end,
+    on_request = function(method, params, reply)
+      if method ~= "session/request_permission" or type(params) ~= "table" then
+        return reply(nil, { code = -32601, message = "sepal doesn't offer " .. tostring(method) })
+      end
+      local tc = type(params.toolCall) == "table" and params.toolCall or {}
+      local known = tools[tc.toolCallId] or {}
+      local opts = {}
+      for _, x in ipairs(type(params.options) == "table" and params.options or {}) do
+        opts[#opts + 1] = { id = x.optionId, name = x.name, kind = x.kind }
+      end
+      pending[reply] = true -- kept till answered: a cancel answers the asks it leaves (ACP spec)
+      emit({ type = "permission", title = tc.title or known.title or "a tool", kind = tc.kind or known.kind or "other",
+        paths = tc.locations and paths(tc.locations) or known.paths or {}, options = opts,
+        respond = function(id) -- nil: cancelled
+          pending[reply] = nil
+          reply({ outcome = id and { outcome = "selected", optionId = id } or { outcome = "cancelled" } })
+        end })
+    end,
+    on_exit = function(code, stderr) emit({ type = "exit", code = code, stderr = stderr }) end,
+  }, agent.env)
+  if not rpc then return nil, "could not run " .. tostring((agent.cmd or {})[1] or agent.cmd) .. ": " .. tostring(why) end
+  local function session(r)
+    if type(r) == "table" and r.sessionId then sid = r.sessionId end
+    r = type(r) == "table" and r or {}
+    local models = type(r.models) == "table" and r.models or nil
+    local opt
+    for _, c in ipairs(type(r.configOptions) == "table" and r.configOptions or {}) do
+      if type(c) == "table" and (c.category == "model" or c.id == "model") then opt = c break end
+    end
+    -- its model: set through the config option it lists ours in, else the unstable set_model (asked
+    -- only for a listed modelId); a request it refuses leaves it on its current one, warned of in started
+    local after, model = {}, opt and opt.currentValue or models and models.currentModelId
+    local want = o.model
+    if want and opt then -- only one it offers: another would fail or be a different model
+      local vals = values(opt)
+      if not vim.tbl_contains(vals, want) then -- pi-acp lists "devin/fusion": "fusion" is it when only one ends so
+        local hits = vim.tbl_filter(function(v) return type(v) == "string" and vim.endswith(v, "/" .. want) end, vals)
+        want = #hits == 1 and hits[1] or want
+      end
+      if vim.tbl_contains(vals, want) then
+        after[#after + 1] = { "session/set_config_option", { sessionId = sid, configId = opt.id, value = want },
+          function(err) if not err then model = want end end }
+      end
+    elseif o.model and models then
+      local avail = type(models.availableModels) == "table" and models.availableModels or nil
+      local listed = not avail
+      for _, m in ipairs(avail or {}) do
+        if type(m) == "table" and m.modelId == o.model then listed = true end
+      end
+      if listed then
+        after[#after + 1] = { "session/set_model", { sessionId = sid, modelId = o.model },
+          function(err) if not err then model = o.model end end }
+      end
+    end
+    -- its mode: readonly_mode for read-only runs, mode for the others (e.g. Claude's acceptEdits, so
+    -- it asks before anything else and `permissions` decides); only one it has
+    local mode = o.readonly and agent.readonly_mode or not o.readonly and agent.mode or nil
+    local has
+    for _, m in ipairs(mode and type(r.modes) == "table" and r.modes.availableModes or {}) do
+      if type(m) == "table" and m.id == mode then has = true end
+    end
+    local no_mode = mode and not has and mode or nil
+    if has then
+      after[#after + 1] = { "session/set_mode", { sessionId = sid, modeId = mode },
+        function(err) if err then no_mode = mode end end } -- refused: on its default, warned of
+    end
+    -- its other config options (Claude's effort…): id -> value, set when it offers that value
+    local no_opts = {}
+    local ids = vim.tbl_keys(type(agent.options) == "table" and agent.options or {})
+    table.sort(ids) -- one order every run
+    for _, id in ipairs(ids) do
+      local v, c = agent.options[id], nil
+      for _, x in ipairs(type(r.configOptions) == "table" and r.configOptions or {}) do
+        if type(x) == "table" and x.id == id then c = x break end
+      end
+      if c and vim.tbl_contains(values(c), v) then
+        after[#after + 1] = { "session/set_config_option", { sessionId = sid, configId = id, value = v },
+          function(err) if err then no_opts[#no_opts + 1] = id .. "=" .. tostring(v) end end }
+      else no_opts[#no_opts + 1] = id .. "=" .. tostring(v) end
+    end
+    local function flush()
+      settle, ready = nil, true
+      for _, t in ipairs(queued) do prompt(t) end
+      queued = {}
+    end
+    -- every set_* answer is in: what it runs on is known
+    local function started_()
+      -- claude-agent-acp runs "default": its entry's description names the model it is (e.g. "Opus 5.5")
+      local d = model == "default" and opt and entry(opt, model)
+      if d and type(d.description) == "string" and d.description ~= "" then model = d.description end
+      emit({ type = "started", session_id = sid, resumed = resumed, model = type(model) == "string" and model or nil,
+        wanted = want, no_mode = no_mode, no_options = #no_opts > 0 and table.concat(no_opts, ", ") or nil })
+      if resumed then return flush() end
+      -- pi-acp sends a banner as message text right after session/new: prompt once it's quiet
+      -- (50ms without an update, 500ms at most), so the banner falls outside the turn
+      local gen, t0 = 0, vim.uv.now()
+      settle = function()
+        gen = gen + 1
+        local g = gen
+        vim.defer_fn(function() if settle and g == gen then flush() end end, vim.uv.now() - t0 > 450 and 0 or 50)
+      end
+      settle()
+    end
+    -- the set_* requests all at once, not one per answer
+    local function go()
+      local left = #after
+      local function answer(cb)
+        return function(_, err)
+          cb(err)
+          left = left - 1
+          if left == 0 then started_() end
+        end
+      end
+      for _, a in ipairs(after) do rpc.request(a[1], a[2], answer(a[3])) end
+      if left == 0 then started_() end
+    end
+    go()
+  end
+  rpc.request("initialize", { protocolVersion = M.PROTOCOL, clientInfo = { name = "sepal", version = "1" },
+    clientCapabilities = { fs = { readTextFile = false, writeTextFile = false }, terminal = false } }, function(init, err)
+    if err then return fail("initialize failed: " .. tostring(err.message)) end
+    if type(init) ~= "table" or init.protocolVersion ~= M.PROTOCOL then
+      return fail(("the agent speaks ACP %s, sepal %d"):format(tostring(type(init) == "table" and init.protocolVersion), M.PROTOCOL))
+    end
+    local caps = type(init.agentCapabilities) == "table" and init.agentCapabilities or {}
+    local function fresh()
+      rpc.request("session/new", { cwd = cwd, mcpServers = {} }, function(r, e)
+        if e or type(r) ~= "table" or not r.sessionId then return fail("no session: " .. tostring(e and e.message)) end
+        session(r)
+      end)
+    end
+    opener = function()
+      if o.resume and caps.loadSession then
+        sid, loading = o.resume, true
+        return rpc.request("session/load", { sessionId = o.resume, cwd = cwd, mcpServers = {} }, function(r, e)
+          loading = false
+          -- a session it can't load is gone on its side: start over (the task is sent again)
+          if e then sid = nil; return fresh() end
+          resumed = true
+          session(r)
+        end)
+      end
+      fresh()
+    end
+    open() -- started with a cwd: its session starts at once, as ever
+  end)
+  return {
+    open = open,
+    prompt = function(text) if ready then prompt(text) else queued[#queued + 1] = text end end,
+    cancel = function()
+      if not sid then return rpc.kill() end
+      for reply in pairs(pending) do -- its unanswered asks get a cancelled outcome before the cancel
+        pending[reply] = nil
+        reply({ outcome = { outcome = "cancelled" } })
+      end
+      rpc.notify("session/cancel", { sessionId = sid })
+    end,
+    close = rpc.kill,
+    session_id = function() return sid end,
+  }
+end
+
+return M

@@ -641,6 +641,26 @@ test("landing and undo merge files as checked out, not as git stores them (eol=c
   eq(file("run.bat"), "ONE\r\ntwo\r\nTHREE\r\n")
 end)
 
+test("with core.fileMode false, an x bit git doesn't see doesn't stop landing or undo", function()
+  clean(); reset()
+  sh("git config core.fileMode false && chmod +x a.txt") -- as a FAT/NTFS mount shows every file
+  eq(sh("git status --porcelain").stdout, "")
+  vim.env.SEPAL_EDIT = [[rm a.txt; echo B > b.txt]]
+  run({ "Goal: delete" })
+  local e = newest()
+  eq({ e.status, e.conflicts or {}, vim.uv.fs_stat(work .. "/a.txt") == nil }, { "landed", {}, true })
+  notified(function() agent.undo(e); settled() end)
+  eq(e.status, "undone")
+  eq(file("a.txt"), "one\ntwo\nthree\n")
+  sh("chmod +x a.txt")
+  vim.env.SEPAL_EDIT = [[echo A > a.txt]]
+  run({ "Goal: edit" })
+  eq(newest().status, "landed")
+  eq(file("a.txt"), "A\n")
+  assert(bit.band(vim.uv.fs_stat(work .. "/a.txt").mode, 64) ~= 0, "landing took away the x bit")
+  sh("git config --unset core.fileMode && chmod -x a.txt")
+end)
+
 test("landing runs off the main loop: the file is yours until the plan is checked fresh", function()
   clean(); reset()
   vim.env.SEPAL_EDIT = [[echo landed-async > a.txt]]

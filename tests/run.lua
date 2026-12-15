@@ -1262,6 +1262,23 @@ test("the inbox is edited like oil: dd drops on :w, u takes it back, yyp opens a
   vim.cmd("close")
 end)
 
+test("an unsaved inbox cannot switch repos", function()
+  local a, b = T .. "/dirty-a", T .. "/dirty-b"
+  inbox.add({ root = a, id = "dirty-a", title = "task A", status = "ready", task = "Goal: task A", time = os.time() })
+  inbox.add({ root = b, id = "dirty-b", title = "task B", status = "ready", task = "Goal: task B", time = os.time() })
+  inbox.open(a)
+  vim.cmd("normal dd")
+  eq(vim.bo.modified, true)
+  local got = notified(function() inbox.open(b) end)
+  local root = vim.b.sepal_inbox
+  vim.cmd("write")
+  vim.cmd("close")
+  eq(root, a)
+  eq(#inbox.list(a), 0)
+  eq(#inbox.list(b), 1)
+  eq(got[1][2], vim.log.levels.WARN)
+end)
+
 test("a task's chat is saved as soon as it starts: o and r still work after a quit mid-run", function()
   clean(); reset()
   vim.env.SEPAL_HOLD = "1"

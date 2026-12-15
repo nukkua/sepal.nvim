@@ -2695,6 +2695,23 @@ os.exit(3)
   eq(got, { { "notify", "note", 1 }, { "request", "ask" }, { "exit", 3 } })
 end)
 
+test("jsonrpc: a line of many read chunks comes through at once, as does the one an exit cuts off", function()
+  local peer = vim.fs.joinpath(T, "big.lua")
+  put(peer, [[
+io.stdout:write(vim.json.encode({ jsonrpc = "2.0", method = "big", params = { s = ("x"):rep(100000) } }) .. "\n")
+io.stdout:write('{"jsonrpc":"2.0","method":"a"}\n{"jsonrpc":"2.0","method":"b"}\n{"jsonrpc":"2.0","method":"cut"}')
+]])
+  local got = {}
+  assert(require("sepal.transport.jsonrpc").start({ vim.v.progpath, "--clean", "-l", peer }, T, {
+    on_notify = function(m, p) got[#got + 1] = m .. (p and #p.s or "") end,
+    on_request = function() end,
+    on_exit = function() got[#got + 1] = "exit" end,
+  }))
+  -- split by a pattern, the long line held the loop for a minute
+  assert(vim.wait(10000, function() return got[#got] == "exit" end, 10), "a long line blocked the loop")
+  eq(got, { "big100000", "a", "b", "cut", "exit" })
+end)
+
 test("contract: plan.json and result.md are read, a bad plan says why", function()
   local wt = vim.fs.joinpath(T, "contract")
   local contract = require("sepal.contract")

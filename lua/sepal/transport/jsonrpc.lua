@@ -35,10 +35,16 @@ function M.start(argv, cwd, h, env)
   local ok, p = pcall(vim.system, argv, { cwd = cwd, env = env, stdin = true,
     stdout = function(_, data)
       if not data then return end
-      local s = partial .. data
-      local lines = {}
-      for l in s:gmatch("([^\n]*)\n") do lines[#lines + 1] = l end
-      partial = s:match("[^\n]*$")
+      -- plain finds, from where the last one ended: a pattern retries from every byte of a line
+      -- with no newline after it, seconds for a tool call's 64KB of output
+      local s, lines, from = partial .. data, {}, 1
+      local nl = s:find("\n", #partial + 1, true)
+      while nl do
+        lines[#lines + 1] = s:sub(from, nl - 1)
+        from = nl + 1
+        nl = s:find("\n", from, true)
+      end
+      partial = s:sub(from)
       if #lines > 0 then vim.schedule(function() for _, l in ipairs(lines) do handle(l) end end) end
     end,
     stderr = function(_, data) if data then err[#err + 1] = data end end,

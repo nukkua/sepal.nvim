@@ -2656,6 +2656,22 @@ test(":Sepal models edits the agents: render, save, persist; an invalid line sav
   clean()
 end)
 
+test("models round-trips agent names with spaces", function()
+  local C = sepal.config()
+  local aj = vim.fs.joinpath(C.worktrees, "agents.json")
+  local old = C.agents
+  local agent_row = { key = "t", cmd = { "some-cli", "--extra" }, name = 'Some "CLI"', transport = "term" }
+  C.agents = { agent_row }
+  vim.cmd("Sepal models")
+  local got = msgs(notified(function() vim.cmd("write") end))
+  local saved = read(aj)
+  vim.cmd("close")
+  os.remove(aj)
+  C.agents = old
+  eq(got, { "agents saved: 1" })
+  eq(vim.json.decode(saved), { agent_row })
+end)
+
 test("setup() migrates old claude/pi agents to their ACP adapters, and leaves a transport's alone", function()
   eq(sepal._migrate({ cmd = "claude", model = "opus", args = { "--x" }, effort = "high" }), { cmd = { "claude-agent-acp" }, model = "opus", options = { effort = "high" } })
   eq(sepal._migrate({ cmd = "claude", args = { "--permission-mode", "acceptEdits", "--effort", "low" } }),

@@ -117,8 +117,9 @@ local function dw(s)
   return v
 end
 
-local function wrap(s, w)
-  local k = w .. "\0" .. s
+local function wrap(s, w, max)
+  if w < 1 then return {} end
+  local k = max .. "\0" .. w .. "\0" .. s
   local out = wrap_c[k]
   if out then return out end
   if memo_n > 4096 then memo_n, dw_c, wrap_c, card_c = 0, {}, {}, {} end
@@ -126,9 +127,19 @@ local function wrap(s, w)
   local line = ""
   for word in s:gmatch("%S+") do
     local cand = line == "" and word or line .. " " .. word
-    if dw(cand) > w and line ~= "" then out[#out + 1], line = line, word else line = cand end
+    if dw(cand) <= w then line = cand
+    else
+      if line ~= "" then out[#out + 1] = line end
+      while #out < max and dw(word) > w do
+        local chunk = inbox.take_cells(word, w)
+        if chunk == "" then word = "."; break end
+        out[#out + 1], word = chunk, word:sub(#chunk + 1)
+      end
+      line = word
+    end
+    if #out >= max then break end
   end
-  if line ~= "" then out[#out + 1] = line end
+  if #out < max and line ~= "" then out[#out + 1] = line end
   wrap_c[k] = out
   return out
 end
@@ -258,8 +269,7 @@ local function card(e, w, now, C, icons_sig)
       { " ", "SepalDim" }, { "−" .. s.del, "SepalRemoved" })
   end
   local function para(text, hl, lead, max)
-    for i, l in ipairs(wrap(text, inner - dw(lead))) do
-      if i > max then break end
+    for i, l in ipairs(wrap(text, inner - dw(lead), max)) do
       row({ i == 1 and lead or string.rep(" ", dw(lead)), hl }, { l, hl })
     end
   end

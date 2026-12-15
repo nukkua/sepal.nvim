@@ -72,9 +72,9 @@ end
 -- "claude-opus-5-5[1m]" -> "opus 5.5", "claude-sonnet-4-5-20250929" -> "sonnet 4.5", "openai/gpt-5" -> "gpt-5",
 -- "devin/fusion:high" -> "fusion high", "fusion-claude-opus-5-5-medium-sidekick-swe-2-high" -> "opus 5.5 medium + swe 2 high"
 local THINKING = { off = true, minimal = true, low = true, medium = true, high = true, xhigh = true, max = true }
-local function model(m)
+local function model(m, effort) -- effort: the reasoning level when m has none (an agent's effort option)
   local base, th = m:match("^(.-):([%a]+)$")
-  if th and THINKING[th:lower()] then m = base else th = nil end
+  if th and THINKING[th:lower()] then m = base else th = type(effort) == "string" and effort or nil end
   m = m:gsub("%[.-%]$", ""):gsub("^.*/", "")
   local lead, sidekick = m:match("^fusion%-(.-)%-sidekick%-(.+)$")
   if lead then

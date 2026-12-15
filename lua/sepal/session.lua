@@ -38,6 +38,12 @@ M.transport = transport
 local function model_name(e)
   return e.verifying and (e.verify_model or (C().models or {}).verify) or e.agent and e.agent.model or (C().models or {})[e.kind or "implement"]
 end
+-- m with e's reasoning level, as the panel shows it: its agent's effort option, else its model's ":high"
+local function leveled(e, m)
+  local o = e.agent and e.agent.options
+  local th = type(o) == "table" and type(o.effort) == "string" and o.effort or (model_name(e) or ""):match(":(%a+)$")
+  return m and th and not m:find(":%a+$") and m .. ":" .. th or m
+end
 local readonly = contract.readonly
 
 -- running work per entry id: { job (the agent, check or prepare), buf (the agent's terminal), stopped }
@@ -250,10 +256,11 @@ end
 run = function(e, prompt, wt)
   local j = jobs[e.id]
   local ro = readonly(e.kind)
+  local quiet = e.kind == "btw" or e.kind == "guide" -- their answer is read with <CR>; the chat shows only what they ask and call
   local chat = require("sepal.chat")
   contract.clear(wt)
   chat.add(e.id, (chat.get(e.id) and "\n\n" or "") .. "› " .. (first(prompt, 200) or "") .. "\n\n")
-  e.model = model_name(e) or e.model -- till it says
+  e.model = leveled(e, model_name(e)) or e.model -- till it says
   local text, seen, over, h, sent = {}, {}, false, nil, false
   local timer, t0 = vim.uv.new_timer(), vim.uv.now()
   local function close()
@@ -315,7 +322,7 @@ run = function(e, prompt, wt)
         e.session = ev.session_id
         inbox.save(e.root) -- now, not when it finishes: a quit mid-run keeps the chat for r
       end
-      if ev.model then e.model = ev.model end
+      if ev.model then e.model = leveled(e, ev.model) end
       -- "claude-opus-5-5" runs as "Opus 5.5" (its default's name): the same model, no warning
       local panel = require("sepal.panel")
       if ev.wanted and ev.model ~= ev.wanted and (not ev.model or panel.model(ev.model):lower() ~= panel.model(ev.wanted):lower()) then
@@ -327,7 +334,7 @@ run = function(e, prompt, wt)
       send(ev.resumed)
     elseif t == "message" then
       text[#text + 1] = ev.text
-      chat.add(e.id, ev.text)
+      if not quiet then chat.add(e.id, ev.text) end
     elseif t == "tool" then
       local was, title = e.activity, tostring(ev.title):gsub(vim.pesc(wt .. "/"), ""):gsub(vim.pesc(wt), "."):gsub(vim.pesc(vim.env.HOME or "\0"), "~")
       -- a bare tool name ("Terminal", "bash") says less than what it does
@@ -788,7 +795,7 @@ function M.bar(b)
   local e = r and inbox.find(r[1], r[2])
   if not e then return "" end
   local now = M.asking(e) and "needs you · o answers" or e.activity or e.status
-  local s = e.title .. "\0" .. now .. (e.model and " · " .. e.model or "") .. " · q hides"
+  local s = e.title .. "\0" .. now .. (e.model and " · " .. require("sepal.panel").model(e.model) or "") .. " · q hides"
   return " " .. s:gsub("%%", "%%%%"):gsub("%z", " %%#SepalDim#· ") -- a % in a title isn't a statusline item
 end
 
@@ -824,7 +831,8 @@ function M.open(e)
   if j and j.buf and vim.api.nvim_buf_is_valid(j.buf) then return show(j.buf, e) end
   if queued(e) then return notify("it's queued, it starts when a running task is done") end
   local chat = require("sepal.chat")
-  if not chat.get(e.id) and not j and e.answer then chat.add(e.id, "› " .. (first(e.task, 200) or "") .. "\n\n" .. e.answer) end -- nvim restarted: its answer is kept
+  local quiet = e.kind == "btw" or e.kind == "guide"
+  if not chat.get(e.id) and not j and e.answer and not quiet then chat.add(e.id, "› " .. (first(e.task, 200) or "") .. "\n\n" .. e.answer) end -- nvim restarted: its answer is kept
   local c = chat.get(e.id)
   if c then return show(c, e) end
   if j then return notify("it's starting: making its worktree") end

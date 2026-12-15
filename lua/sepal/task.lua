@@ -251,7 +251,8 @@ local function who(kind, agent)
   local c = agent and agent.cmd or C.cmd
   c = vim.fs.basename(tostring(type(c) == "table" and c[1] or type(c) == "string" and c:match("^%S+") or ""))
   local l, hl = panel.logo(m or c)
-  return { l, hl }, m and panel.model(m), agent and agent.name or c
+  local o = agent and agent.options
+  return { l, hl }, m and panel.model(m, type(o) == "table" and o.effort), agent and agent.name or c
 end
 
 -- at the end of the Done when: line, what it does: green lands, red goes back to the agent; and

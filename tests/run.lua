@@ -686,6 +686,53 @@ test("undoing runs off the main loop too", function()
   eq(e.status, "undone")
 end)
 
+test("a land or undo whose commits git can't read writes nothing and says so, not landed or taken back", function()
+  clean(); reset()
+  vim.env.SEPAL_EDIT = [[echo gone > a.txt]]
+  run({ "Goal: pruned" }, "<c-c><c-w>")
+  local e = newest()
+  local function prune(commit) -- its refs dropped elsewhere, then a gc
+    sh("git for-each-ref --format='delete %(refname)' refs/sepal/" .. e.id .. " | git update-ref --stdin && git prune --expire=now")
+    eq(sh("git cat-file -e " .. commit).code ~= 0, true, "the commit is still there")
+  end
+  prune(e.result)
+  local got = msgs(notified(function() agent.land(e); settled() end))
+  eq(file("a.txt"), "one\ntwo\nthree\n")
+  eq(e.status, "ready")
+  assert(got[1]:find("^not landed: pruned: fatal: bad object %x+$"), vim.inspect(got))
+
+  sh("git checkout -q -- .")
+  vim.env.SEPAL_EDIT = [[echo landed > a.txt]]
+  run({ "Goal: pruned after landing" })
+  e = newest()
+  eq(e.status, "landed")
+  prune(e.landed.to)
+  got = msgs(notified(function() agent.undo(e); settled() end))
+  eq(file("a.txt"), "landed\n")
+  eq(e.status, "landed")
+  assert(got[1]:find("^not taken back: pruned after landing: fatal: bad object"), vim.inspect(got))
+end)
+
+test("a submodule pointer the agent moved is left alone, not read as a missing blob", function()
+  clean(); reset()
+  local sub = T .. "/sub"
+  vim.fn.mkdir(sub, "p")
+  local function at(dir, cmd) return vim.system({ "sh", "-c", cmd }, { cwd = dir, text = true }):wait() end
+  at(sub, "git init -q && echo 1 > s && git add s && git -c user.name=t -c user.email=t@t commit -qm 1 && echo 2 > s && git -c user.name=t -c user.email=t@t commit -qam 2")
+  local one = vim.trim(at(sub, "git rev-parse HEAD~").stdout)
+  local two = vim.trim(at(sub, "git rev-parse HEAD").stdout)
+  vim.fn.mkdir(work .. "/mod", "p")
+  sh("git update-index --add --cacheinfo 160000," .. one .. ",mod")
+  vim.env.SEPAL_EDIT = "git update-index --cacheinfo 160000," .. two .. ",mod; echo also > a.txt"
+  run({ "Goal: bump the submodule" }, "<c-c><c-w>")
+  local e = newest()
+  notified(function() agent.land(e); settled() end)
+  eq(e.status, "landed")
+  eq(file("a.txt"), "also\n")
+  eq(e.conflicts, { "mod" })
+  sh("git rm -q --cached mod"); vim.fn.delete(work .. "/mod", "d")
+end)
+
 test("your edits since the task started are kept; u takes the task back out", function()
   clean(); reset()
   vim.env.SEPAL_HOLD, vim.env.SEPAL_EDIT = "1", [[printf 'one\ntwo\nTHREE\n' > a.txt]]

@@ -621,6 +621,26 @@ test("manual landing never writes through a symlinked parent directory", functio
   eq(e.conflicts, { "dir/file" })
 end)
 
+test("landing and undo merge files as checked out, not as git stores them (eol=crlf)", function()
+  clean(); reset()
+  put(".gitattributes", "*.bat text eol=crlf\n")
+  put("run.bat", "one\r\ntwo\r\nthree\r\n")
+  vim.env.SEPAL_EDIT = [[printf 'one\r\ntwo\r\nTHREE\r\n' > run.bat]]
+  run({ "Goal: crlf" })
+  local e = newest()
+  eq(e.status, "landed")
+  eq(file("run.bat"), "one\r\ntwo\r\nTHREE\r\n")
+  notified(function() agent.undo(e); settled() end)
+  eq(e.status, "undone")
+  eq(file("run.bat"), "one\r\ntwo\r\nthree\r\n")
+  run({ "Goal: crlf merge" }, "<c-c><c-w>")
+  e = newest()
+  put("run.bat", "ONE\r\ntwo\r\nthree\r\n") -- yours meanwhile
+  notified(function() agent.land(e, true); settled() end)
+  eq(e.status, "landed")
+  eq(file("run.bat"), "ONE\r\ntwo\r\nTHREE\r\n")
+end)
+
 test("landing runs off the main loop: the file is yours until the plan is checked fresh", function()
   clean(); reset()
   vim.env.SEPAL_EDIT = [[echo landed-async > a.txt]]

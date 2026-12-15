@@ -388,7 +388,7 @@ local function decide(root, files, blob, on_done)
     local status, rel = f.status, f.rel
     local path = vim.fs.joinpath(root, rel)
     local mode, cur = observe(path)
-    local old, new = status ~= "A" and blob[f.old] or nil, status ~= "D" and blob[f.new] or nil
+    local old, new = status ~= "A" and (f.oldc or blob[f.old]) or nil, status ~= "D" and (f.newc or blob[f.new]) or nil
     local c = { rel = rel, path = path, seen = { mode = mode, cur = cur } }
     c.mode = mode == f.oldmode and f.newmode or mode
     if linked_above(path) or mode == "other" or f.oldmode == "160000" or f.newmode == "160000" then
@@ -415,6 +415,62 @@ local function decide(root, files, blob, on_done)
   if pending == 0 then on_done(changes, false) end
 end
 
+-- the paths of files checkout writes differently from how git stores them (a smudge filter like
+-- git-lfs, crlf line ends, ident, a working-tree-encoding), to cb(set): one check-attr, one config
+local function converted_bg(root, files, cb)
+  local pending, crlf, attrs = 2, false, ""
+  local function done()
+    pending = pending - 1
+    if pending > 0 then return end
+    local set, a = {}, {}
+    local t = vim.split(attrs, "\0", { plain = true })
+    for i = 1, #t - 2, 3 do a[t[i]] = a[t[i]] or {}; a[t[i]][t[i + 1]] = t[i + 2] end
+    local function given(v) return v and v ~= "unspecified" and v ~= "unset" end
+    for path, v in pairs(a) do
+      if given(v.filter) or v.ident == "set" or given(v["working-tree-encoding"]) or v.eol == "crlf"
+        or (crlf and v.text ~= "unset") then set[path] = true end
+    end
+    cb(set)
+  end
+  bg(root, { "config", "--get-regexp", "^core\\.(autocrlf|eol)$" }, nil, function(r)
+    for k, v in (r.code == 0 and r.stdout or ""):gmatch("core%.(%a+) (%S+)") do
+      v = v:lower()
+      if k == "eol" and v == "crlf" or k == "autocrlf" and vim.tbl_contains({ "true", "yes", "on", "1" }, v) then crlf = true end
+    end
+    done()
+  end)
+  local paths = vim.tbl_map(function(f) return f.rel end, files)
+  bg(root, { "check-attr", "-z", "--stdin", "filter", "eol", "text", "ident", "working-tree-encoding" },
+    { stdin = table.concat(paths, "\0") .. "\0", binary = true }, function(r)
+      attrs = r.code == 0 and r.stdout or ""
+      done()
+    end)
+end
+
+-- each regular file of files that checkout converts gets .oldc/.newc: its blobs as checkout would
+-- write them (cat-file --batch --filters can't: its sizes are the stored ones), then on_done()
+local function convert_bg(root, files, on_done)
+  if #files == 0 then return on_done() end
+  converted_bg(root, files, function(set)
+    local pending = 1
+    local function done() pending = pending - 1; if pending == 0 then on_done() end end
+    local function read(f, oid, key)
+      pending = pending + 1
+      bg(root, { "cat-file", "--filters", "--path=" .. f.rel, oid }, { binary = true }, function(r)
+        if r.code == 0 then f[key] = r.stdout end
+        done()
+      end)
+    end
+    for _, f in ipairs(files) do
+      if set[f.rel] then
+        if f.status ~= "A" and f.oldmode:match("^100") then read(f, f.old, "oldc") end
+        if f.status ~= "D" and f.newmode:match("^100") then read(f, f.new, "newc") end
+      end
+    end
+    done()
+  end)
+end
+
 -- what applying a -> b to the work tree would do, to cb({ { rel, path, content (nil: delete),
 -- conflict } } — nil when a file kept changing under it after 3 tries). The diff, the objects and
 -- every merge run off the main loop; before cb each file is observed once more and cb runs in that
@@ -438,12 +494,17 @@ function M.plan_bg(root, a, b, cb, tries)
       for _, c in ipairs(changes) do c.seen = nil end
       cb(changes)
     end
-    local function with_blobs(blob) decide(root, files, blob, check) end
-    if #oids == 0 then return with_blobs({}) end
+    local pending, blob = 2, {}
+    local function ready()
+      pending = pending - 1
+      if pending == 0 then decide(root, files, blob, check) end
+    end
+    convert_bg(root, files, ready)
+    if #oids == 0 then return ready() end
     bg(root, { "cat-file", "--batch", "-Z" }, { stdin = table.concat(oids, "\0") .. "\0", binary = true }, function(r)
-      local list, blob = batch_of(r.code == 0 and r.stdout or "", #oids), {}
+      local list = batch_of(r.code == 0 and r.stdout or "", #oids)
       for i, oid in ipairs(oids) do if list[i] then blob[oid] = list[i] end end
-      with_blobs(blob)
+      ready()
     end)
   end)
 end

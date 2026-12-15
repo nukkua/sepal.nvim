@@ -329,7 +329,7 @@ run = function(e, prompt, wt)
       text[#text + 1] = ev.text
       chat.add(e.id, ev.text)
     elseif t == "tool" then
-      local was, title = e.activity, (tostring(ev.title):gsub(vim.pesc(wt .. "/"), ""))
+      local was, title = e.activity, tostring(ev.title):gsub(vim.pesc(wt .. "/"), ""):gsub(vim.pesc(wt), "."):gsub(vim.pesc(vim.env.HOME or "\0"), "~")
       -- a bare tool name ("Terminal", "bash") says less than what it does
       e.activity = not title:find("%s") and ((ev.kind == "execute" or title == "devin_sidekick") and whim(was) or VERB[ev.kind]) or title
       -- in the chat once it's over: its first title is often only the tool's name ("bash")

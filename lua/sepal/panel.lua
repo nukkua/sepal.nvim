@@ -258,7 +258,8 @@ local function card(e, w, now, C, icons_sig)
       row({ i == 1 and lead or string.rep(" ", dw(lead)), hl }, { l, hl })
     end
   end
-  if e.status == "running" and e.activity then para(e.activity, "SepalInfo", "→ ", 2) end
+  -- one line: wrapped, a long command splits at its first space ("cd" alone, the path below)
+  if e.status == "running" and e.activity then row({ "→ ", "SepalInfo" }, { (inbox.fit(e.activity, inner - 2):gsub("%s+$", "")), "SepalInfo" }) end
   if e.status == "planned" then -- what s starts: each task with its model
     for i, p in ipairs(e.plan or {}) do
       local m = "[" .. (p.model or "default") .. "] "

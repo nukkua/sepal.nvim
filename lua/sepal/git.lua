@@ -369,7 +369,9 @@ end
 -- the change each file of files needs to apply a -> b, against blob (oid -> content); skipped ones
 -- are left out, every kept one gets .seen (what it observed, for plan_bg's freshness check). The
 -- merges run off the main loop: on_done(changes) when the last exits (at once when there are none)
-local function decide(root, files, blob, on_done)
+local EXEC = { ["100644"] = true, ["100755"] = true }
+-- nofilemode: core.fileMode is false (a FAT/NTFS mount shows every file executable): like git, the x bit on disk means nothing
+local function decide(root, files, blob, on_done, nofilemode)
   local changes, pending = {}, 0
   local linked = {}
   local function linked_above(path)
@@ -390,6 +392,8 @@ local function decide(root, files, blob, on_done)
     local mode, cur = observe(path)
     local old, new = status ~= "A" and (f.oldc or blob[f.old]) or nil, status ~= "D" and (f.newc or blob[f.new]) or nil
     local c = { rel = rel, path = path, seen = { mode = mode, cur = cur } }
+    local disk = mode
+    if nofilemode and EXEC[mode] and EXEC[f.oldmode] then mode = f.oldmode end
     c.mode = mode == f.oldmode and f.newmode or mode
     if linked_above(path) or mode == "other" or f.oldmode == "160000" or f.newmode == "160000" then
       c.conflict, c.preserve = true, true
@@ -410,15 +414,16 @@ local function decide(root, files, blob, on_done)
         if pending == 0 then on_done(changes, true) end
       end)
     end
+    if mode ~= disk and f.oldmode == f.newmode then c.mode = disk end -- the x bit on disk stays as it is
     if not c.skip then changes[#changes + 1] = c end
   end
   if pending == 0 then on_done(changes, false) end
 end
 
 -- the paths of files checkout writes differently from how git stores them (a smudge filter like
--- git-lfs, crlf line ends, ident, a working-tree-encoding), to cb(set): one check-attr, one config
+-- git-lfs, crlf line ends, ident, a working-tree-encoding), to cb(set, nofilemode): one check-attr, one config
 local function converted_bg(root, files, cb)
-  local pending, crlf, attrs = 2, false, ""
+  local pending, crlf, nofilemode, attrs = 2, false, false, ""
   local function done()
     pending = pending - 1
     if pending > 0 then return end
@@ -430,12 +435,13 @@ local function converted_bg(root, files, cb)
       if given(v.filter) or v.ident == "set" or given(v["working-tree-encoding"]) or v.eol == "crlf"
         or (crlf and v.text ~= "unset") then set[path] = true end
     end
-    cb(set)
+    cb(set, nofilemode)
   end
-  bg(root, { "config", "--get-regexp", "^core\\.(autocrlf|eol)$" }, nil, function(r)
+  bg(root, { "config", "--get-regexp", "^core\\.(autocrlf|eol|filemode)$" }, nil, function(r)
     for k, v in (r.code == 0 and r.stdout or ""):gmatch("core%.(%a+) (%S+)") do
       v = v:lower()
       if k == "eol" and v == "crlf" or k == "autocrlf" and vim.tbl_contains({ "true", "yes", "on", "1" }, v) then crlf = true end
+      if k == "filemode" then nofilemode = vim.tbl_contains({ "false", "no", "off", "0" }, v) end
     end
     done()
   end)
@@ -448,12 +454,12 @@ local function converted_bg(root, files, cb)
 end
 
 -- each regular file of files that checkout converts gets .oldc/.newc: its blobs as checkout would
--- write them (cat-file --batch --filters can't: its sizes are the stored ones), then on_done()
+-- write them (cat-file --batch --filters can't: its sizes are the stored ones), then on_done(nofilemode)
 local function convert_bg(root, files, on_done)
   if #files == 0 then return on_done() end
-  converted_bg(root, files, function(set)
+  converted_bg(root, files, function(set, nofilemode)
     local pending = 1
-    local function done() pending = pending - 1; if pending == 0 then on_done() end end
+    local function done() pending = pending - 1; if pending == 0 then on_done(nofilemode) end end
     local function read(f, oid, key)
       pending = pending + 1
       bg(root, { "cat-file", "--filters", "--path=" .. f.rel, oid }, { binary = true }, function(r)
@@ -494,12 +500,12 @@ function M.plan_bg(root, a, b, cb, tries)
       for _, c in ipairs(changes) do c.seen = nil end
       cb(changes)
     end
-    local pending, blob = 2, {}
+    local pending, blob, nofilemode = 2, {}, false
     local function ready()
       pending = pending - 1
-      if pending == 0 then decide(root, files, blob, check) end
+      if pending == 0 then decide(root, files, blob, check, nofilemode) end
     end
-    convert_bg(root, files, ready)
+    convert_bg(root, files, function(nofm) nofilemode = nofm; ready() end)
     if #oids == 0 then return ready() end
     bg(root, { "cat-file", "--batch", "-Z" }, { stdin = table.concat(oids, "\0") .. "\0", binary = true }, function(r)
       local list = batch_of(r.code == 0 and r.stdout or "", #oids)

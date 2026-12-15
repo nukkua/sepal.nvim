@@ -225,6 +225,8 @@ as `planned`, its plan unfolded:
     2. [haiku] Document the retry option
 ```
 
+- A plan with a missing task or empty goal is not swarmed. A JSON verdict must use boolean
+  `ok` values; otherwise Sepal shows the verifier's reply instead.
 - `m` on an item changes its model: one of your `agents`' models (each agent's key, as in `:Sepal task`, or its number; the task then runs on that
   agent), one of the `models` option's (numbered after the agents), `d` default (the swarm agent's
   configured model, otherwise the feat's default) or `o` one you type (`d` and `o` move to `-` and

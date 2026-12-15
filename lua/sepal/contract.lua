@@ -54,7 +54,7 @@ end
 function M.read_plan(wt)
   local s = read(path(wt, "plan.json"))
   if not s then return nil end
-  local ok, t = pcall(vim.json.decode, s, { luanil = { object = true, array = true } })
+  local ok, t = pcall(vim.json.decode, s, { luanil = { object = true } })
   if not ok or type(t) ~= "table" or not vim.islist(t) or #t == 0 then return nil, ".sepal/plan.json isn't a list of tasks" end
   local out = {}
   for i, x in ipairs(t) do
@@ -92,13 +92,12 @@ end
 -- verdict.json, as text for the inbox: "1. ok" / "2. ✘ <what to ask of it>"
 function M.read_verdict(wt)
   local s = read(path(wt, "verdict.json"))
-  local ok, t = pcall(vim.json.decode, s or "", { luanil = { object = true, array = true } })
-  if not ok or type(t) ~= "table" or type(t.tasks) ~= "table" then return nil end
+  local ok, t = pcall(vim.json.decode, s or "", { luanil = { object = true } })
+  if not ok or type(t) ~= "table" or not vim.islist(t.tasks) then return nil end
   local out = {}
   for i, x in ipairs(t.tasks) do
-    if type(x) == "table" then
-      out[#out + 1] = ("%s. %s"):format(tostring(x.id or i), x.ok and "ok" or "✘ " .. tostring(x.ask or "not ok"))
-    end
+    if type(x) ~= "table" or type(x.ok) ~= "boolean" then return nil end
+    out[#out + 1] = ("%s. %s"):format(tostring(x.id or i), x.ok and "ok" or "✘ " .. tostring(x.ask or "not ok"))
   end
   return #out > 0 and table.concat(out, "\n") or nil
 end
@@ -230,7 +229,8 @@ function M.plan(reply)
     elseif cur and (vim.trim(l) == "" or ind > cur.ind) then cur.body[#cur.body + 1] = l
     elseif cur then break end -- past the plan: Assumptions:
   end
-  return vim.tbl_map(function(it)
+  local plan = {}
+  for i, it in ipairs(items) do
     while #it.body > 0 and vim.trim(it.body[#it.body]) == "" do it.body[#it.body] = nil end
     local cut = math.huge
     for _, l in ipairs(it.body) do if vim.trim(l) ~= "" then cut = math.min(cut, #l:match("^%s*")) end end
@@ -239,9 +239,14 @@ function M.plan(reply)
       return (l:gsub("^(%s*Done when:%s*)`(.-)`%s*$", "%1%2")) -- run by sh: backticks would be a substitution
     end, it.body)
     local task = table.concat(body, "\n")
-    if not task:match("^%s*Goal:") and not task:match("\n%s*Goal:") then task = "Goal: " .. it.title .. (task ~= "" and "\n" .. task or "") end
-    return { title = it.title ~= "" and it.title or (first(task:gsub("^%s*Goal:%s*", ""), 40) or "task"), model = it.model, task = task }
-  end, items)
+    local goal = ("\n" .. task):match("\n[ \t]*Goal:[ \t]*([^%s\n][^\n]*)")
+    if not goal then
+      if vim.trim(it.title) == "" then return {} end
+      task = "Goal: " .. it.title .. (task ~= "" and "\n" .. task or "")
+    end
+    plan[i] = { title = it.title ~= "" and it.title or first(goal, 40), model = it.model, task = task }
+  end
+  return plan
 end
 
 

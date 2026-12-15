@@ -1974,6 +1974,39 @@ test("stopping a check releases its slot even when a child inherited its output"
   eq(got, { true, "stopped", "nochange" })
 end)
 
+test("stopping a check falls back to the process handle without a process group", function()
+  clean(); reset()
+  local system, has, kill = vim.system, vim.fn.has, vim.uv.kill
+  local check = "exec sleep 30"
+  for _, windows in ipairs({ false, true }) do
+    local targets, stopped, obj, detached = {}, false
+    vim.fn.has = function(name) return name == "win32" and (windows and 1 or 0) or has(name) end
+    vim.system = function(argv, opts, cb)
+      if argv[1] ~= "sh" or argv[3] ~= check then return system(argv, opts, cb) end
+      detached, opts.detach = opts.detach, false
+      obj = system(argv, opts, cb)
+      return obj
+    end
+    vim.uv.kill = function(pid, signal)
+      targets[#targets + 1] = { pid, signal }
+      return kill(pid, signal)
+    end
+    local e
+    local ok, err = pcall(function()
+      e = assert(agent.start("Goal: stop the shell\nDone when: " .. check, work, "manual"))
+      assert(vim.wait(5000, function() return obj ~= nil end, 10), "the check never started")
+      agent.stop(e)
+      stopped = vim.wait(2000, function() return not agent.running(e) end, 10)
+    end)
+    vim.system, vim.fn.has, vim.uv.kill = system, has, kill
+    if not stopped and obj then obj:kill(9) end
+    idle()
+    clean()
+    assert(ok, err)
+    eq({ stopped, e.status, detached, targets }, { true, "stopped", not windows, windows and {} or { { -obj.pid, 15 } } })
+  end
+end)
+
 test("c on a task nvim quit on while sepal checked it: the check runs again, not the agent", function()
   clean(); reset()
   local old = slow_check()

@@ -17,7 +17,7 @@ local WARN, ERROR = vim.log.levels.WARN, vim.log.levels.ERROR
 -- the card's activity for a tool call titled only by its tool's name, by the ACP kind of tool
 local VERB = { read = "reading", edit = "editing", delete = "deleting", move = "moving", search = "searching",
   think = "thinking", fetch = "fetching" }
--- a bare command says nothing: a whimsical word instead, like Claude Code's, kept while the card shows one
+-- a bare command (or pi's devin_sidekick) says nothing: a whimsical word instead, like Claude Code's, kept while the card shows one
 local WORDS = { "brewing", "pondering", "conjuring", "tinkering", "noodling", "percolating", "musing", "simmering",
   "whirring", "crafting", "churning", "spelunking", "cogitating", "marinating", "wrangling", "puzzling" }
 local function whim(was) return vim.tbl_contains(WORDS, was) and was or WORDS[math.random(#WORDS)] end
@@ -331,7 +331,7 @@ run = function(e, prompt, wt)
     elseif t == "tool" then
       local was, title = e.activity, (tostring(ev.title):gsub(vim.pesc(wt .. "/"), ""))
       -- a bare tool name ("Terminal", "bash") says less than what it does
-      e.activity = not title:find("%s") and (ev.kind == "execute" and whim(was) or VERB[ev.kind]) or title
+      e.activity = not title:find("%s") and ((ev.kind == "execute" or title == "devin_sidekick") and whim(was) or VERB[ev.kind]) or title
       -- in the chat once it's over: its first title is often only the tool's name ("bash")
       if (ev.status == "completed" or ev.status == "failed") and not seen[ev.id] then
         seen[ev.id] = true

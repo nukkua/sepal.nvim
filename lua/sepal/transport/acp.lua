@@ -78,7 +78,6 @@ function M.start(o)
       local t = texts(u.content)
       if t then emit({ type = "message", text = t }) end
     elseif k == "tool_call" or k == "tool_call_update" then tool(u)
-    elseif k == "plan" then emit({ type = "plan", entries = u.entries or {} })
     elseif k == "usage_update" and type(u.used) == "number" then
       emit({ type = "usage", used = u.used, size = u.size, cost = u.cost })
     end

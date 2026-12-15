@@ -8,7 +8,7 @@
 -- { open?(cwd) (its session, after a warm start), prompt(text) (one turn), cancel() (the turn, not
 -- the session), close() (the session and its process), buf()? (a terminal to watch) }.
 -- Events (ev.type): started { session_id?, model? }, message { text } (a chunk), tool { id, title,
--- kind, status, paths }, plan { entries }, permission { title, kind, paths, options, respond(kind?) },
+-- kind, status, paths }, permission { title, kind, paths, options, respond(kind?) },
 -- usage { used, size, cost? }, turn_end { reason, error? }, exit { code, stderr }. A transport may
 -- leave any out but turn_end and exit; the core does without the rest.
 

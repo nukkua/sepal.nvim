@@ -3173,6 +3173,23 @@ test("README and doc/sepal.txt list every option with its default", function()
   end
 end)
 
+test("agent and model pickers have reachable keys beyond nine agents", function()
+  local config = sepal.config()
+  local agents = config.agents
+  config.agents = {}
+  for i = 1, 10 do config.agents[i] = { cmd = FAKE, model = "model-" .. i, name = "agent-" .. i } end
+  local shots = picker_shots({ "f", "#", "1", "0" })
+  vim.cmd("Sepal task")
+  assert(shots[2].lines[10]:match("^%s+#10%s"), vim.inspect(shots[2].lines))
+  eq(vim.b[task_buf()].sepal_who[3], "model 10")
+  vim.api.nvim_buf_delete(task_buf(), { force = true })
+  local m
+  key("#", "1", "0")
+  sepal.pick_model("verify model", nil, function(value) m = value end)
+  eq(m, "model-10")
+  config.agents = agents
+end)
+
 print(("%d/%d passed"):format(n - fails, n))
 vim.fn.delete(T, "rf")
 os.exit(fails == 0 and 0 or 1)

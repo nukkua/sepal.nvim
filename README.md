@@ -285,7 +285,8 @@ require("sepal").setup({
 sepal talks to agents through a transport, with nothing agent-specific in sepal: `acp` (the
 default) for any agent with an [Agent Client Protocol](https://agentclientprotocol.com) adapter,
 `term` for any CLI agent in a terminal. With `agents`, `:Sepal task` asks which agent after the
-kind: by its `key`, or `1`, `2`… (its place in the list) without one. With only one agent, it is
+kind: by its `key`, or its place in the list (`1`, `2`… `9`, `#10`, `#11`…) without one. If a key
+is also the start of a longer key, press Enter after it. With only one agent, it is
 used without asking; unset, `cmd` is used. An agent's `model` wins over the kind's entry in
 `models`.
 

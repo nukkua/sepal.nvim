@@ -1177,6 +1177,25 @@ test(":Sepal panel shows each task as a card at the right, and redraws with the 
   eq(vim.fn.bufwinid(b), -1)
 end)
 
+test(":Sepal panel nests a swarm's tasks under its swarmer card", function()
+  clean(); reset()
+  inbox.batch(function()
+    inbox.add({ id = "sub-b", root = work, title = "two", task = "Goal: two", status = "landed", model = "gpt-5" })
+    inbox.add({ id = "sub-a", root = work, title = "one", task = "Goal: one", status = "ready", model = "claude-opus-5-5" })
+    inbox.add({ id = "boss", root = work, title = "plan", task = "Goal: plan", status = "swarmed", kind = "orchestrate",
+      swarm = { "sub-a", "sub-b", "gone" } })
+  end)
+  vim.cmd("Sepal panel")
+  local lines = vim.api.nvim_buf_get_lines(vim.fn.bufnr("sepal://panel"), 0, -1, false)
+  local text = table.concat(lines, "\n")
+  assert(text:find("swarmer  its tasks below", 1, true), text)
+  local a, b = text:find("├ %S+ ✻ one%s+ready"), text:find("└ %S+ ֎ two%s+landed")
+  assert(a and b and a < b, text) -- one row each, in the plan's order, under it
+  local _, cards = text:gsub("\n\n", "")
+  eq(cards, 1) -- not as their own cards
+  vim.cmd("Sepal panel")
+end)
+
 test("inbox tasks are folds: j/k move over closed ones", function()
   clean(); reset()
   vim.env.SEPAL_EDIT = [[echo x > a.txt]]

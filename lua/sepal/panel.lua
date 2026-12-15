@@ -44,7 +44,7 @@ local HINT = {
   undone = "taken back out",
   answered = "<CR> in :Sepal inbox reads it",
   planned = "s in :Sepal inbox starts its tasks",
-  swarmed = "its tasks are in the inbox",
+  swarmed = "its tasks below · v in :Sepal inbox verifies",
 }
 M.HINT, M.COUNTS = HINT, COUNTS -- tests check every status has a hint
 -- the provider's logo, by what its model is called; icons = { claude = "…", … } in setup changes them
@@ -236,7 +236,7 @@ local function card(e, w, now, C, icons_sig)
   local l, hl = logo(e.model or who)
   row({ l, hl }, { (inbox.fit(" " .. who, inner - dw(l)):gsub("%s+$", "")), "SepalDim" })
   -- status · try · check
-  local meta = { { st[2], st[3], shimmer = live } }
+  local meta = { { e.status == "swarmed" and "swarmer" or st[2], st[3], shimmer = live } }
   local hint = require("sepal.agent").asking(e) and "waiting on you · o to answer" or HINT[e.status]
   if hint then meta[#meta + 1] = { "  " .. hint, "SepalDim" } end
   local function add(t, hl) meta[#meta + 1] = { " · ", "SepalDim" }; meta[#meta + 1] = { t, hl or "SepalDim" } end
@@ -372,11 +372,31 @@ function M.render()
       all_rows[#all_rows + 1] = l[1] and bake({ { string.rep(" ", math.max(0, math.floor((width - dw(l[1])) / 2))) .. l[1], l[2] } }) or EMPTY_ROW
     end
   end
+  local byid, owned = {}, {} -- a swarm's tasks show under its card, not as their own
+  for _, e in ipairs(list) do byid[e.id] = e end
   for _, e in ipairs(list) do
-    all_rows[#all_rows + 1] = EMPTY_ROW
-    for _, r in ipairs(card(e, width - 1, now, C, icons_sig)) do
-      all_rows[#all_rows + 1] = r
-      new_rows[#all_rows] = e.id
+    if e.status == "swarmed" then for _, id in ipairs(e.swarm or {}) do owned[id] = byid[id] and true end end
+  end
+  for _, e in ipairs(list) do
+    if not owned[e.id] then
+      all_rows[#all_rows + 1] = EMPTY_ROW
+      for _, r in ipairs(card(e, width - 1, now, C, icons_sig)) do
+        all_rows[#all_rows + 1] = r
+        new_rows[#all_rows] = e.id
+      end
+      local subs = e.status == "swarmed" and vim.tbl_filter(function(id) return byid[id] end, e.swarm or {}) or {}
+      for i, id in ipairs(subs) do -- one row each: tree, state, logo, title, state's label; o watches it
+        local t = byid[id]
+        local st = inbox.STATUS[t.status] or { "?", t.status, "Normal" }
+        local live = inbox.LIVE[t.status]
+        local icon = live and inbox.spin() or require("sepal").icon(t.status, st[1])
+        local l, hl = logo(t.model or "")
+        local lead = (i == #subs and "└ " or "├ ") .. icon .. " " .. l .. " "
+        all_rows[#all_rows + 1] = bake({ { " ", "Normal" }, { "▎ ", "SepalDim" }, { i == #subs and "└ " or "├ ", "SepalDim" },
+          { icon, st[3], spin = live }, { " " .. l .. " ", hl },
+          { inbox.fit(t.title or "", width - 4 - dw(lead) - dw(st[2]) - 1), "Normal" }, { " " .. st[2], st[3] } })
+        new_rows[#all_rows] = id
+      end
     end
   end
   rows = new_rows

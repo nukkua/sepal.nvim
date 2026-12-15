@@ -96,8 +96,13 @@ local function candidates(view, raw, diffopt)
   return trials, skipped
 end
 
+local function covers_file(range, lines)
+  return range.start == 0 and (range.count == #lines or (range.count == 0 and #lines == 1 and lines[1] == ""))
+end
+
 local function replacement(trial)
   local h = trial.h
+  if covers_file(h.before, trial.before) and covers_file(h.after, trial.after) then return trial.a end
   local out = {}
   for i = 1, h.after.start do out[#out + 1] = trial.after[i] end
   for i = h.before.start + 1, h.before.start + h.before.count do out[#out + 1] = trial.before[i] end

@@ -38,7 +38,7 @@ local HINT = {
   nochange = "done, nothing changed",
   failed = "r in :Sepal inbox to fix it",
   error = "c in :Sepal inbox to retry",
-  needs = "waiting on you · o to answer",
+  needs = "see why · L in :Sepal inbox lands it",
   stopped = "c in :Sepal inbox to continue",
   interrupted = "c in :Sepal inbox to continue",
   undone = "taken back out",
@@ -236,7 +236,8 @@ local function card(e, w, now, C, icons_sig)
   row({ l, hl }, { (inbox.fit(" " .. who, inner - dw(l)):gsub("%s+$", "")), "SepalDim" })
   -- status · try · check
   local meta = { { st[2], st[3], shimmer = live } }
-  if HINT[e.status] then meta[#meta + 1] = { "  " .. HINT[e.status], "SepalDim" } end
+  local hint = require("sepal.agent").asking(e) and "waiting on you · o to answer" or HINT[e.status]
+  if hint then meta[#meta + 1] = { "  " .. hint, "SepalDim" } end
   local function add(t, hl) meta[#meta + 1] = { " · ", "SepalDim" }; meta[#meta + 1] = { t, hl or "SepalDim" } end
   if (e.attempts or 0) > 0 then add(("try %d/%d"):format(e.attempts + 1, (C.retries or 0) + 1)) end
   if e.check then

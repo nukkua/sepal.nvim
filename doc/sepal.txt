@@ -168,7 +168,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              reads of `- @/abs/path` files and forced skills' folders) and
              asks you about the rest, "ask" asks about all, "allow" allows
              all. Asking warns ("▲ …: Bash: npm test · a in :Sepal inbox
-             answers"); `a` in the inbox picks one of the agent's options.
+             answers"); `a` in the inbox (or `o`, also in the panel) picks one
+             of the agent's options.
              Only an agent whose mode asks sends requests: see `mode` in
              |sepal-agents|.
                                                       *sepal-task_sharpen*
@@ -340,7 +341,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                           starts over. One cut short in sepal's check: only
                           the check runs again (after `prepare`, with a fresh
                           `retries` budget), on the result the agent finished
-                    o     open its chat, live while it runs
+                    o     open its chat, live while it runs (or answer what
+                          it asks, like `a`)
                     a     answer what the agent asks permission for
                     x     stop a running or queued task (including prep
                           or checking), or close its chat

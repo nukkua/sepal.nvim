@@ -795,6 +795,7 @@ end
 -- mode hides it, it keeps going), else the chat sepal keeps of its runs
 function M.open(e)
   local j = jobs[e.id]
+  if j and j.asking and j.asking.respond then return M.answer(e) end -- its chat is read-only: answer here
   if j and j.buf and vim.api.nvim_buf_is_valid(j.buf) then return show(j.buf) end
   if queued(e) then return notify("it's queued, it starts when a running task is done") end
   local c = require("sepal.chat").get(e.id)

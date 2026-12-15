@@ -164,6 +164,7 @@ local function finish(e, wt, status, extra)
 end
 
 local run, show -- below
+local SAVE_ERROR = "could not save the task's worktree (git add / write-tree failed)"
 
 local function done(e, wt)
   if not e.stat or e.stat.files == 0 then return finish(e, wt, "nochange") end
@@ -219,7 +220,8 @@ local function turn_over(e, wt, j, reply, c)
     return finish(e, wt, status, extra)
   end
   git.result(e.root, wt, e.base, ref(e, "result"), e.exclude, function(result)
-    e.result = result or e.result
+    if not result then return finish(e, nil, "error", { error = SAVE_ERROR }) end
+    e.result = result
     local function rest()
       e.summary = first(c.summary or reply, 100) -- the reply itself isn't kept: only its summary and assumptions are shown
       local seen = {}
@@ -231,8 +233,7 @@ local function turn_over(e, wt, j, reply, c)
       if e.check then return check(e, wt) end
       done(e, wt)
     end
-    if e.result then return git.stat_bg(e.root, e.base, e.result, function(st) e.stat = st; rest() end) end
-    rest()
+    git.stat_bg(e.root, e.base, result, function(st) e.stat = st; rest() end)
   end)
 end
 
@@ -655,11 +656,12 @@ function M.resume(e)
       if j.stopped then e.status = "stopped"; inbox.changed(e); M._next(); return notify("stopped: " .. e.title) end
       go()
     end
-    if result then
-      e.result = result
-      return git.stat_bg(e.root, e.base, result, function(st) e.stat = st; rest() end)
+    if not result then
+      if j.stopped then return rest() end
+      return finish(e, nil, "error", { error = SAVE_ERROR })
     end
-    rest()
+    e.result = result
+    git.stat_bg(e.root, e.base, result, function(st) e.stat = st; rest() end)
   end)
 end
 

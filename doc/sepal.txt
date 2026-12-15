@@ -516,6 +516,9 @@ tasks show as "interrupted" after Neovim quits; `c` continues from what
 was in the worktree (a task cut short in its check reruns only the check).
 If the initial snapshot never finished, send the task again. Dropping
 removes the task's refs, chat and pasted images, not its landed edits.
+If Git cannot save the task's result, the worktree stays on disk and the
+check does not run. For an ACP task with a saved session, fix the Git error
+and use `c` to recover the work.
 
 Lifecycle: queued -> running -> checking -> ready (manual) or landed.
 No diff: nochange ("no changes"); exhausted checks: failed ("check failed");

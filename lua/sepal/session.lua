@@ -836,7 +836,9 @@ function M.open(e)
   local c = chat.get(e.id)
   if c then return show(c, e) end
   if j then return notify("it's starting: making its worktree") end
-  notify(e.session and "no chat kept for it (nvim restarted): r replies to it" or "this task has no chat yet")
+  notify(e.session and "no chat kept for it (nvim restarted): r replies to it"
+    or e.answer and "no chat kept for it (nvim restarted): <CR> in :Sepal inbox reads it"
+    or "this task has no chat yet")
 end
 
 -- a small buffer to write the reply in: <c-c><c-c> sends it, <c-c><c-k> discards it

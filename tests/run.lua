@@ -2028,6 +2028,9 @@ test(":Sepal task picks the kind: b asks a btw read-only, with its model; f impl
   local reopened = msgs(notified(function() require("sepal.agent").open(e) end))
   eq(reopened, { "no chat kept for it (nvim restarted): r replies to it" })
   eq(require("sepal.chat").get(e.id), nil)
+  local s = e.session; e.session = nil
+  eq(msgs(notified(function() require("sepal.agent").open(e) end)), { "no chat kept for it (nvim restarted): <CR> in :Sepal inbox reads it" })
+  e.session = s
   assert(vim.tbl_contains(got, "● how does landing work?: Did it. · <CR> in :Sepal inbox reads it"), vim.inspect(got))
   assert(acp():find("session/set_config_option sonnet", 1, true), acp())
   eq(file("a.txt"), "one\ntwo\nthree\n")

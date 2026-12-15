@@ -128,6 +128,10 @@ local function session_result()
         options = { { value = "opus" }, { value = "sonnet" }, { value = "haiku" } } } } },
       { id = "effort", category = "thought_level", type = "select", currentValue = "medium",
         options = { { value = "low" }, { value = "medium" }, { value = "high" } } } }
+    if env("SEPAL_ACP_DEFAULT") then -- claude-agent-acp's "default" row, its model in the description
+      r.configOptions[1].currentValue = "default"
+      table.insert(r.configOptions[1].options, 1, { value = "default", name = "Default (recommended)", description = "Opus 5.5" })
+    end
   end
   return r
 end

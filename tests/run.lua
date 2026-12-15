@@ -2901,6 +2901,15 @@ test("an ACP agent's model is its model config option's: one it offers is set, a
   clean()
 end)
 
+test("an ACP agent on its \"default\" model shows the model it names", function()
+  reset()
+  vim.env.SEPAL_EDIT, vim.env.SEPAL_ACP_DEFAULT = "echo m > a.txt", "1"
+  local e = start("Goal: on default", nil, ACP)
+  vim.env.SEPAL_ACP_DEFAULT = nil
+  eq({ e.status, e.model }, { "ready", "Opus 5.5" })
+  clean()
+end)
+
 test("an ACP agent's mode: mode for a feat, readonly_mode for a btw; one it doesn't have warns", function()
   reset()
   local a = vim.tbl_extend("force", ACP, { mode = "acceptEdits", readonly_mode = "plan" })

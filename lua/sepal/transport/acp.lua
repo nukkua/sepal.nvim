@@ -19,6 +19,14 @@ local function values(opt)
   end
   return out
 end
+-- the entry of opt that has value v (in a group too)
+local function entry(opt, v)
+  for _, x in ipairs(type(opt.options) == "table" and opt.options or {}) do
+    if type(x) == "table" and x.value == v then return x end
+    local g = type(x) == "table" and x.value == nil and entry(x, v)
+    if g then return g end
+  end
+end
 local function paths(locs)
   local out = {}
   for _, l in ipairs(type(locs) == "table" and locs or {}) do
@@ -151,6 +159,9 @@ function M.start(o)
     local function go()
       local a = table.remove(after, 1)
       if a then return rpc.request(a[1], a[2], function(_, err) a[3](err); go() end) end
+      -- claude-agent-acp runs "default": its entry's description names the model it is (e.g. "Opus 5.5")
+      local d = model == "default" and opt and entry(opt, model)
+      if d and type(d.description) == "string" and d.description ~= "" then model = d.description end
       emit({ type = "started", session_id = sid, resumed = resumed, model = type(model) == "string" and model or nil,
         wanted = o.model, no_mode = no_mode, no_options = #no_opts > 0 and table.concat(no_opts, ", ") or nil })
       if resumed then return flush() end

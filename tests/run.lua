@@ -53,7 +53,7 @@ local function reset()
   for _, f in ipairs({ "acp", "prompts", "cwd", "go", "outcomes" }) do os.remove(T .. "/" .. f) end
   for _, k in ipairs({ "SEPAL_EDIT", "SEPAL_FIX", "SEPAL_HOLD", "SEPAL_FAIL", "SEPAL_ASK", "SEPAL_REPLY", "SEPAL_USAGE",
     "SEPAL_ACP_ASK", "SEPAL_ACP_ROGUE", "SEPAL_ACP_RESULT", "SEPAL_ACP_PLAN", "SEPAL_ACP_VERDICT", "SEPAL_ACP_NOLOAD",
-    "SEPAL_ACP_VERSION", "SEPAL_ACP_NOMODELS" }) do vim.env[k] = nil end
+    "SEPAL_ACP_VERSION", "SEPAL_ACP_NOMODELS", "SEPAL_ACP_LOADFAIL", "SEPAL_ACP_REFUSE" }) do vim.env[k] = nil end
   local last = require("sepal")._last
   last.kind, last.agent = nil, nil
 end
@@ -1312,7 +1312,8 @@ test(":Sepal open shows the agent's chat at work, and keeps it once it's done", 
   local id
   notified(function()
     send({ "Goal: watched" })
-    assert(vim.wait(5000, function() return newest().activity ~= nil end, 5), "the agent never started")
+    -- its first tool_call is the bare tool name ("edit"), the update with its path may come a batch later
+    assert(vim.wait(5000, function() return newest().activity == "Edit a.txt" end, 5), "the agent never started")
     id = newest().id
     eq(newest().activity, "Edit a.txt") -- its tool call, the worktree's path cut
     vim.cmd("Sepal open")
@@ -2441,7 +2442,6 @@ test(":Sepal task: <CR> picks the kind and agent picked last again", function()
 end)
 
 -- the context bar: what the panel shows
-local function lines_of(p) return vim.split(vim.trim(assert(read(p), p)), "\n") end
 local function panel_lines()
   return vim.api.nvim_buf_get_lines(vim.fn.bufnr("sepal://panel"), 0, -1, false)
 end
@@ -2585,6 +2585,33 @@ test("setup() migrates old claude/pi agents to their ACP adapters, and leaves a 
   eq(sepal._migrate({ cmd = { "gemini", "--experimental-acp" } }), { cmd = { "gemini", "--experimental-acp" } })
 end)
 
+test("an inbox entry saved before transports is migrated to its ACP adapter on load", function()
+  local file = vim.fs.joinpath(sepal.config().worktrees, inbox.key(work) .. ".json")
+  vim.fn.mkdir(sepal.config().worktrees, "p")
+  local saved = read(file)
+  put(file, vim.json.encode({ { id = "old1", root = work, title = "old", task = "Goal: old",
+    status = "ready", time = 1, agent = { cmd = "claude", args = { "--x" } } } }))
+  inbox._t.reset() -- read back as if nvim restarted
+  eq(inbox.list(work)[1].agent, { cmd = { "claude-agent-acp" } })
+  if saved then put(file, saved) else os.remove(file) end
+  inbox._t.reset()
+end)
+
+test(":Sepal models migrates an agent's old claude/pi cmd on save", function()
+  local C = sepal.config()
+  local aj = vim.fs.joinpath(C.worktrees, "agents.json")
+  os.remove(aj)
+  C.agents = nil
+  vim.cmd("Sepal models")
+  local b = vim.api.nvim_get_current_buf()
+  vim.api.nvim_buf_set_lines(b, 0, -1, false, { "- old claude - - -" })
+  vim.cmd("write")
+  eq(C.agents, { { name = "old", cmd = { "claude-agent-acp" } } })
+  vim.cmd("close")
+  os.remove(aj)
+  C.agents = nil
+end)
+
 test("setup() ignores a broken agents.json", function()
   reset()
   local C = sepal.config()
@@ -2680,6 +2707,14 @@ test("contract: plan.json and result.md are read, a bad plan says why", function
   eq({ contract.read_plan(wt) }, { nil, ".sepal/plan.json: task 1 has no goal" })
   put(wt .. "/.sepal/result.md", "# Done\n\n- one\n- two (a.txt:3)\n")
   eq({ contract.read_result(wt) }, { "Done", { "one", "two (a.txt:3)" } })
+  -- verdict.json: the task list as text; an empty or unparseable one is nil, not an empty verdict
+  eq(contract.read_verdict(wt), nil)
+  put(wt .. "/.sepal/verdict.json", '{"tasks":[{"id":1,"ok":true},{"id":2,"ok":false,"ask":"redo it"}]}')
+  eq(contract.read_verdict(wt), "1. ok\n2. ✘ redo it")
+  put(wt .. "/.sepal/verdict.json", '{"tasks":[]}')
+  eq(contract.read_verdict(wt), nil)
+  put(wt .. "/.sepal/verdict.json", "not json")
+  eq(contract.read_verdict(wt), nil)
   contract.clear(wt)
   eq(contract.read_result(wt), nil)
 end)
@@ -2729,6 +2764,21 @@ test("an ACP agent's next turn loads its session when it can, else starts over w
   clean()
 end)
 
+test("an ACP run whose session fails to load starts a new one with the task again", function()
+  reset()
+  vim.env.SEPAL_EDIT = "echo one > a.txt"
+  local e = start("Goal: load fallback")
+  eq(e.status, "ready", e.error)
+  os.remove(T .. "/prompts")
+  vim.env.SEPAL_ACP_LOADFAIL = "1"
+  agent.continue(e, "again")
+  idle()
+  assert(vim.tbl_contains({ "ready", "nochange" }, e.status), e.status .. ": " .. tostring(e.error))
+  assert(prompts():find("session is gone", 1, true), prompts())
+  assert(acp():find("session/load\nsession/new", 1, true), acp())
+  clean()
+end)
+
 test("a read-only ACP run is in a throwaway worktree: denied writes, and a rogue write doesn't touch your repo", function()
   reset()
   vim.env.SEPAL_ACP_ASK, vim.env.SEPAL_ACP_ROGUE = "b.txt", "c.txt"
@@ -2741,6 +2791,24 @@ test("a read-only ACP run is in a throwaway worktree: denied writes, and a rogue
   assert(read(T .. "/acp"):find("session/set_mode plan", 1, true), read(T .. "/acp"))
   local cwd = vim.trim(read(T .. "/cwd"))
   assert(cwd ~= work and vim.uv.fs_stat(cwd) == nil, cwd) -- gone with its run
+  clean()
+end)
+
+test("a read-only run's other asks (a shell command) follow `permissions` like a feat's", function()
+  reset()
+  vim.env.SEPAL_ASK = "1" -- asks "Bash: curl example.com", kind execute: allowed under "allow"…
+  sepal.setup({ permissions = "allow" })
+  local e = start("what does a.txt do?", "btw")
+  eq({ e.status, vim.trim(read(T .. "/outcomes")) }, { "answered", "ok" })
+  reset()
+  os.remove(T .. "/outcomes")
+  vim.env.SEPAL_ASK = "1" -- …but asked about under "worktree" (the default)
+  sepal.setup({ permissions = "worktree" })
+  e = assert(agent.start("what does a.txt do?", work, "manual", function(why) error(why) end, "btw", ACP))
+  assert(vim.wait(10000, function() return agent.asking(e) end, 10), "it never asked")
+  agent.stop(e)
+  idle()
+  eq(e.status, "stopped")
   clean()
 end)
 
@@ -2784,6 +2852,19 @@ test("ACP permissions: inside the worktree they're allowed, \"ask\" waits for a"
   clean()
 end)
 
+test("an ACP run stopped while it asks answers the ask cancelled (ACP spec)", function()
+  reset()
+  vim.env.SEPAL_ACP_ASK = "a.txt"
+  sepal.setup({ permissions = "ask" })
+  local e = assert(agent.start("Goal: stop mid-ask", work, "manual", function(why) error(why) end, nil, ACP))
+  assert(vim.wait(10000, function() return agent.asking(e) end, 10), "it never asked")
+  agent.stop(e)
+  idle()
+  sepal.setup({ permissions = "worktree" })
+  eq({ e.status, vim.trim(read(T .. "/outcomes")) }, { "stopped", "cancelled" })
+  clean()
+end)
+
 test("an ACP agent's model is its model config option's: one it offers is set, another warns and runs on its own", function()
   reset()
   vim.env.SEPAL_EDIT = "echo m > a.txt"
@@ -2818,6 +2899,29 @@ test("an ACP agent's mode: mode for a feat, readonly_mode for a btw; one it does
   clean()
 end)
 
+test("an ACP agent that refuses a model or mode request keeps its own and warns", function()
+  reset()
+  vim.env.SEPAL_EDIT = "echo m > a.txt"
+  vim.env.SEPAL_ACP_REFUSE = "session/set_config_option"
+  local e
+  local got = msgs(notified(function()
+    e = start("Goal: refused haiku", nil, vim.tbl_extend("force", ACP, { model = "haiku" }))
+    eq({ e.status, e.model }, { "ready", "claude-opus-5-5[1m]" })
+    eq(acp(), "initialize\nsession/new\nsession/set_config_option haiku\nsession/prompt\n")
+  end))
+  assert(vim.tbl_contains(got, "▲ refused haiku: the agent has no model haiku: it runs on claude-opus-5-5[1m]"), vim.inspect(got))
+  reset()
+  vim.env.SEPAL_EDIT = "echo n > a.txt"
+  vim.env.SEPAL_ACP_REFUSE = "session/set_mode"
+  got = msgs(notified(function()
+    e = start("Goal: refused mode", nil, vim.tbl_extend("force", ACP, { mode = "acceptEdits" }))
+    eq({ e.status, e.model }, { "ready", "claude-opus-5-5[1m]" })
+    eq(acp(), "initialize\nsession/new\nsession/set_mode acceptEdits\nsession/prompt\n")
+  end))
+  assert(vim.tbl_contains(got, "▲ refused mode: the agent has no mode acceptEdits: it runs in its own"), vim.inspect(got))
+  clean()
+end)
+
 test("an ACP agent on another protocol version is an error that says so", function()
   reset()
   vim.env.SEPAL_ACP_VERSION = "2"
@@ -2827,13 +2931,22 @@ test("an ACP agent on another protocol version is an error that says so", functi
   clean()
 end)
 
-test("a term agent: its prompt typed in, its turn over when it's quiet at its prompt", function()
+test("a term agent: its prompt pasted in (bracketed), its turn over when it's quiet at its prompt", function()
   reset()
   local fake = vim.fs.joinpath(T, "bin", "tui")
+  -- a TUI reads a bracketed paste as one prompt: accumulate lines to its ESC[201~, strip the markers
   put(fake, [[#!/bin/sh
+esc=$(printf '\033')
 printf 'fake tui\n> '
-while IFS= read -r line; do
-  printf '%s\n' "$line" >> "$SEPAL_T/prompts"
+while :; do
+  acc=""
+  while :; do
+    IFS= read -r line || exit 0
+    acc="${acc:+$acc
+}$line"
+    case "$line" in *"${esc}[201~"*) break ;; esac
+  done
+  printf '%s\n--\n' "$(printf '%s' "$acc" | sed "s/${esc}\[20[01]~//g")" >> "$SEPAL_T/prompts"
   sleep 0.3
   [ -n "$SEPAL_EDIT" ] && sh -c "$SEPAL_EDIT"
   mkdir -p .sepal && printf 'Typed it.\n- one\n' > .sepal/result.md
@@ -2845,7 +2958,10 @@ done]])
   eq(e.status, "ready", e.error)
   eq(e.summary, "Typed it.")
   eq(e.assumptions, { "one" })
-  assert(prompts():find("^Goal: in a terminal"), prompts())
+  local p = prompts()
+  assert(p:find("^Goal: in a terminal"), p)
+  assert(p:find("How to work on this", 1, true), p) -- sepal's notes: the whole prompt in one paste
+  eq(select(2, p:gsub("\n%-%-\n", "")), 1) -- logged once, as one turn
   clean()
 end)
 

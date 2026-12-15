@@ -31,7 +31,10 @@ for line in io.lines() do
   if ok and m.method == "initialize" then
     send({ id = m.id, result = { protocolVersion = 1, agentCapabilities = {} } })
   elseif ok and m.method == "session/new" then
-    send({ id = m.id, result = { sessionId = "demo" } })
+    send({ id = m.id, result = { sessionId = "demo", models = { currentModelId = "default",
+      availableModels = { { modelId = "opus", name = "opus" }, { modelId = "sonnet", name = "sonnet" }, { modelId = "haiku", name = "haiku" } } } } })
+  elseif ok and m.method == "session/set_model" then
+    send({ id = m.id, result = vim.empty_dict() })
   elseif ok and m.method == "session/prompt" then
     local prompt, sid, reply = m.params.prompt[1].text, m.params.sessionId, nil
     local function tool(kind, path)

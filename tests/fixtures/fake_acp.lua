@@ -9,9 +9,12 @@
 -- $SEPAL_ACP_ASK=path: asks to edit path (relative: in its cwd) and writes it if allowed (the
 -- outcome to $SEPAL_T/outcomes); read:path asks to read it. $SEPAL_ACP_ROGUE=path: writes path whatever it's allowed.
 -- $SEPAL_ACP_RESULT: writes .sepal/result.md. $SEPAL_ACP_PLAN, $SEPAL_ACP_VERDICT: plan.json's,
--- verdict.json's text. $SEPAL_ACP_NOLOAD: no loadSession. $SEPAL_ACP_VERSION: the protocol version
--- it answers. $SEPAL_ACP_NOMODELS: offers no model option (none is set).
+-- verdict.json's text. $SEPAL_ACP_NOLOAD: no loadSession. $SEPAL_ACP_LOADFAIL: session/load
+-- answers an error. $SEPAL_ACP_REFUSE=method: that method (a set_* request) answers an error.
+-- $SEPAL_ACP_VERSION: the protocol version it answers. $SEPAL_ACP_NOMODELS: offers no model option
+-- (none is set).
 local env, T = os.getenv, os.getenv("SEPAL_T")
+local stdout, stderr = io.stdout, io.stderr
 local function log(name, s)
   local f = assert(io.open(T .. "/" .. name, "a"))
   f:write(s .. "\n")
@@ -25,11 +28,11 @@ local function put(p, s)
 end
 local function send(m)
   m.jsonrpc = "2.0"
-  io.stdout:write(vim.json.encode(m) .. "\n")
-  io.stdout:flush()
+  stdout:write(vim.json.encode(m) .. "\n")
+  stdout:flush()
 end
 if env("SEPAL_FAIL") == "start" then
-  io.stderr:write("boom\n")
+  stderr:write("boom\n")
   os.exit(1)
 end
 
@@ -142,13 +145,17 @@ while true do
     send({ id = m.id, result = session_result() })
     update({ sessionUpdate = "agent_message_chunk", content = { type = "text", text = "fake v1 banner" } }) -- before any prompt
   elseif m.method == "session/load" then
-    sid, cwd, loaded = m.params.sessionId, m.params.cwd, true
-    log("cwd", cwd)
-    update({ sessionUpdate = "agent_message_chunk", content = { type = "text", text = "an old reply" } }) -- replayed history
-    local r = session_result()
-    r.sessionId = nil
-    send({ id = m.id, result = r })
-  elseif m.method == "session/set_mode" or m.method == "session/set_config_option" then send({ id = m.id, result = vim.empty_dict() })
+    if env("SEPAL_ACP_LOADFAIL") then send({ id = m.id, error = { code = -32000, message = "no such session" } }) else
+      sid, cwd, loaded = m.params.sessionId, m.params.cwd, true
+      log("cwd", cwd)
+      update({ sessionUpdate = "agent_message_chunk", content = { type = "text", text = "an old reply" } }) -- replayed history
+      local r = session_result()
+      r.sessionId = nil
+      send({ id = m.id, result = r })
+    end
+  elseif m.method == "session/set_mode" or m.method == "session/set_config_option" or m.method == "session/set_model" then
+    if m.method == env("SEPAL_ACP_REFUSE") then send({ id = m.id, error = { code = -32000, message = "refused" } })
+    else send({ id = m.id, result = vim.empty_dict() }) end
   elseif m.method == "session/prompt" then turn(m)
   elseif m.id and m.method then send({ id = m.id, error = { code = -32601, message = "no " .. m.method } })
   end

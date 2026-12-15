@@ -100,7 +100,7 @@ function M.write(b)
       end
       if type(old[j].cmd) == "table" then a.cmd = vim.list_extend({ a.cmd }, vim.list_slice(old[j].cmd, 2)) end
     end
-    list[#list + 1] = a
+    list[#list + 1] = sepal._migrate(a) -- a claude/pi cmd typed without a transport runs as its ACP adapter
   end
   vim.fn.mkdir(cfg().worktrees, "p")
   local f, err = io.open(file(), "w")

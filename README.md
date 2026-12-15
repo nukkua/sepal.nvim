@@ -318,9 +318,10 @@ are dropped).
   the agent's own. Each turn is a
   session; the next one (a retry, `r`, `c`) loads it when the adapter can, else starts a new one
   with the task again. Its permission requests follow `permissions` (see Permissions).
-- `transport = "term"`: any CLI agent in a hidden terminal (`o` shows it). The task is typed in,
-  then `submit` (default `"\r"`). Its turn is over once its screen has been quiet for `idle_ms`
-  (default 1500) with its last line matching the Lua pattern `idle` (default `^%s*>%s*$`). A last
+- `transport = "term"`: any CLI agent in a hidden terminal (`o` shows it). The task is pasted in
+  (bracketed paste, so its lines stay one prompt), then `submit` (default `"\r"`). Its turn is over
+  once its screen has been quiet for `idle_ms` (default 1500) with its last line matching the Lua
+  pattern `idle` (default `^%s*>%s*$`). A last
   line matching `blocked` warns that it needs you, answered in the terminal (`:Sepal open`). A slow
   tool can look idle: the check is the judge.
 
@@ -503,7 +504,8 @@ skill's folder) and asks you about the rest, `"ask"` asks about all, `"allow"` a
 request without paths (a shell command) is asked about under `"worktree"`. Asking warns
 `▲ …: Bash: npm test · a in :Sepal inbox answers`, and the card says it needs you; `a` on the task
 picks one of the agent's options. Read-only runs (btw, guide, swarm planning, verify) have their
-writes denied, except to `.sepal/`. A `term` agent asks in its terminal: `o` shows it.
+writes denied, except to `.sepal/`; their other requests (a shell command) follow `permissions`
+like a feat's. A `term` agent asks in its terminal: `o` shows it.
 
 An agent only asks when its own mode makes it: Claude in `auto` (your `defaultMode` may be that) or
 `bypassPermissions` never does, and Pi never asks. Give the agent a `mode` for feats so it asks and

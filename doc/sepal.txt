@@ -140,7 +140,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              edits. `readonly_mode`: its mode for read-only runs. A
              mode it doesn't have warns.
              `transport = "term"`: any CLI in a hidden terminal (`o` shows
-             it): the task is typed in, then `submit` (default "\r"); the
+             it): the task is pasted in (bracketed paste, so its lines
+             stay one prompt), then `submit` (default "\r"); the
              turn is over once the screen is quiet for `idle_ms` (1500)
              with its last line matching the Lua pattern `idle` (default
              "^%s*>%s*$"); a last line matching `blocked` warns it needs
@@ -152,8 +153,10 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              missing, its reply is read instead. `.sepal/` never lands.
              Btw, guide, swarm and verify runs are in a throwaway worktree
              of your work tree, so your repo stays as it is; on ACP their
-             writes are denied (except to `.sepal/`). Claude's ACP adapter
-             runs on the Agent SDK, which draws from your plan's limits.
+             writes are denied (except to `.sepal/`); their other
+             requests (a shell command) follow `permissions` like a
+             feat's. Claude's ACP adapter runs on the Agent SDK, which
+             draws from your plan's limits.
                                                         *sepal-permissions*
 `permissions` the agent's permission requests: "worktree" (default)
              allows those whose paths are all in the task's worktree (and

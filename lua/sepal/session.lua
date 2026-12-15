@@ -122,7 +122,6 @@ end
 
 -- the run is over: the worktree goes (its result is a commit), the entry gets its status
 local function finish(e, wt, status, extra)
-  local j = jobs[e.id]
   jobs[e.id] = nil
   if wt and wt ~= e.root then git.remove_worktree(e.root, wt) end -- never your repo itself
   e.status, e.activity = status, nil -- usage stays: the card shows what the run used
@@ -225,6 +224,7 @@ end
 -- show what it does, what it writes in .sepal/ (sepal.contract) is read at its end. One process
 -- per turn: a next turn (a retry, r, c) resumes its session when the agent can
 local SAFE = { read = true, search = true, think = true, fetch = true } -- tool kinds a read-only run may use
+local WRITE = { edit = true, delete = true, move = true } -- kinds it can't do at all
 -- every path is under dir (none: no)
 local function within(paths, dir)
   if #paths == 0 then return false end
@@ -287,8 +287,10 @@ run = function(e, prompt, wt)
   local function permission(ev)
     local verdict -- allow, reject, nil: you answer it
     local p = C().permissions or "worktree"
-    if ro then verdict = (SAFE[ev.kind] or within(ev.paths, wt .. "/" .. contract.DIR)) and "allow" or "reject"
+    if ro and (SAFE[ev.kind] or within(ev.paths, wt .. "/" .. contract.DIR)) then verdict = "allow"
+    elseif ro and WRITE[ev.kind] then verdict = "reject" -- a read-only run writes to .sepal/ only
     elseif p == "allow" or p == "worktree" and (within(ev.paths, wt) or ev.kind == "read" and readable(ev.paths)) then verdict = "allow" end
+    -- a read-only run's other asks (a shell command, …) follow `permissions` like a feat's
     if ev.respond and verdict then
       local id = option(ev.options, verdict)
       if id or verdict == "reject" then return ev.respond(id) end -- no reject option: cancelled
@@ -833,7 +835,10 @@ function M.reply(e)
 end
 
 vim.api.nvim_create_autocmd("VimLeavePre", { group = vim.api.nvim_create_augroup("sepal.agent", {}), callback = function()
-  for _, j in pairs(jobs) do if j.job then pcall(j.job.kill, j.job, 15) end end
+  for _, j in pairs(jobs) do
+    if j.job then pcall(j.job.kill, j.job, 15) end -- the agent's turn, a prepare or a check
+    if j.handle then pcall(j.handle.close) end -- an agent's process goes with the editor
+  end
 end })
 
 M._launch, M._entry, M._readonly = launch, entry, readonly

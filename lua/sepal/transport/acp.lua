@@ -29,7 +29,7 @@ end
 
 function M.start(o)
   local emit, agent = o.on_event, o.agent
-  local sid, ready, queued, loading, resumed, tools = nil, false, {}, false, false, {}
+  local sid, ready, queued, loading, resumed, tools, pending = nil, false, {}, false, false, {}, {}
   local turns = 0 -- prompts in flight: text outside a turn (an adapter's banner) is no reply
   local settle -- after a new session: called on each update until the adapter's startup ones stop
   local rpc, why
@@ -79,9 +79,11 @@ function M.start(o)
       for _, x in ipairs(type(params.options) == "table" and params.options or {}) do
         opts[#opts + 1] = { id = x.optionId, name = x.name, kind = x.kind }
       end
+      pending[reply] = true -- kept till answered: a cancel answers the asks it leaves (ACP spec)
       emit({ type = "permission", title = tc.title or known.title or "a tool", kind = tc.kind or known.kind or "other",
         paths = tc.locations and paths(tc.locations) or known.paths or {}, options = opts,
         respond = function(id) -- nil: cancelled
+          pending[reply] = nil
           reply({ outcome = id and { outcome = "selected", optionId = id } or { outcome = "cancelled" } })
         end })
     end,
@@ -96,15 +98,24 @@ function M.start(o)
     for _, c in ipairs(type(r.configOptions) == "table" and r.configOptions or {}) do
       if type(c) == "table" and (c.category == "model" or c.id == "model") then opt = c break end
     end
+    -- its model: set through the config option it lists ours in, else the unstable set_model (asked
+    -- only for a listed modelId); a request it refuses leaves it on its current one, warned of in started
     local after, model = {}, opt and opt.currentValue or models and models.currentModelId
     if o.model and opt then -- only one it offers: another would fail or be a different model
       if vim.tbl_contains(values(opt), o.model) then
-        model = o.model
-        after[#after + 1] = { "session/set_config_option", { sessionId = sid, configId = opt.id, value = o.model } }
+        after[#after + 1] = { "session/set_config_option", { sessionId = sid, configId = opt.id, value = o.model },
+          function(err) if not err then model = o.model end end }
       end
     elseif o.model and models then
-      model = o.model
-      after[#after + 1] = { "session/set_model", { sessionId = sid, modelId = o.model } }
+      local avail = type(models.availableModels) == "table" and models.availableModels or nil
+      local listed = not avail
+      for _, m in ipairs(avail or {}) do
+        if type(m) == "table" and m.modelId == o.model then listed = true end
+      end
+      if listed then
+        after[#after + 1] = { "session/set_model", { sessionId = sid, modelId = o.model },
+          function(err) if not err then model = o.model end end }
+      end
     end
     -- its mode: readonly_mode for read-only runs, mode for the others (e.g. Claude's acceptEdits, so
     -- it asks before anything else and `permissions` decides); only one it has
@@ -113,9 +124,11 @@ function M.start(o)
     for _, m in ipairs(mode and type(r.modes) == "table" and r.modes.availableModes or {}) do
       if type(m) == "table" and m.id == mode then has = true end
     end
-    if has then after[#after + 1] = { "session/set_mode", { sessionId = sid, modeId = mode } } end
-    emit({ type = "started", session_id = sid, resumed = resumed, model = type(model) == "string" and model or nil,
-      wanted = o.model, no_mode = mode and not has and mode or nil })
+    local no_mode = mode and not has and mode or nil
+    if has then
+      after[#after + 1] = { "session/set_mode", { sessionId = sid, modeId = mode },
+        function(err) if err then no_mode = mode end end } -- refused: on its default, warned of
+    end
     local function flush()
       settle, ready = nil, true
       for _, t in ipairs(queued) do prompt(t) end
@@ -123,7 +136,9 @@ function M.start(o)
     end
     local function go()
       local a = table.remove(after, 1)
-      if a then return rpc.request(a[1], a[2], function() go() end) end -- refused: on its default
+      if a then return rpc.request(a[1], a[2], function(_, err) a[3](err); go() end) end
+      emit({ type = "started", session_id = sid, resumed = resumed, model = type(model) == "string" and model or nil,
+        wanted = o.model, no_mode = no_mode })
       if resumed then return flush() end
       -- pi-acp sends a banner as message text right after session/new: prompt once it's quiet
       -- (200ms without an update, 2s at most), so the banner falls outside the turn
@@ -144,23 +159,34 @@ function M.start(o)
       return fail(("the agent speaks ACP %s, sepal %d"):format(tostring(type(init) == "table" and init.protocolVersion), M.PROTOCOL))
     end
     local caps = type(init.agentCapabilities) == "table" and init.agentCapabilities or {}
+    local function fresh()
+      rpc.request("session/new", { cwd = o.cwd, mcpServers = {} }, function(r, e)
+        if e or type(r) ~= "table" or not r.sessionId then return fail("no session: " .. tostring(e and e.message)) end
+        session(r)
+      end)
+    end
     if o.resume and caps.loadSession then
       sid, loading = o.resume, true
       return rpc.request("session/load", { sessionId = o.resume, cwd = o.cwd, mcpServers = {} }, function(r, e)
         loading = false
-        if e then return fail("could not load the session: " .. tostring(e.message)) end
+        -- a session it can't load is gone on its side: start over (the task is sent again)
+        if e then sid = nil; return fresh() end
         resumed = true
         session(r)
       end)
     end
-    rpc.request("session/new", { cwd = o.cwd, mcpServers = {} }, function(r, e)
-      if e or type(r) ~= "table" or not r.sessionId then return fail("no session: " .. tostring(e and e.message)) end
-      session(r)
-    end)
+    fresh()
   end)
   return {
     prompt = function(text) if ready then prompt(text) else queued[#queued + 1] = text end end,
-    cancel = function() if sid then rpc.notify("session/cancel", { sessionId = sid }) else rpc.kill() end end,
+    cancel = function()
+      if not sid then return rpc.kill() end
+      for reply in pairs(pending) do -- its unanswered asks get a cancelled outcome before the cancel
+        pending[reply] = nil
+        reply({ outcome = { outcome = "cancelled" } })
+      end
+      rpc.notify("session/cancel", { sessionId = sid })
+    end,
     close = rpc.kill,
     session_id = function() return sid end,
   }

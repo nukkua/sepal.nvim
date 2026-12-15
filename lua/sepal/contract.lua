@@ -85,7 +85,7 @@ function M.read_verdict(wt)
       out[#out + 1] = ("%s. %s"):format(tostring(x.id or i), x.ok and "ok" or "✘ " .. tostring(x.ask or "not ok"))
     end
   end
-  return table.concat(out, "\n")
+  return #out > 0 and table.concat(out, "\n") or nil
 end
 
 -- the files the prompt asks for, by kind (feat, orchestrate, verify); a reply in the form after it is the fallback

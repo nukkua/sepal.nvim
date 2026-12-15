@@ -5,7 +5,6 @@
 
 local M = {}
 
-local agent = require("sepal.agent")
 local inbox = require("sepal.inbox")
 local NS = vim.api.nvim_create_namespace("sepal.panel")
 local ANIM = vim.api.nvim_create_namespace("sepal.panel.anim") -- the light on a working card, redrawn each tick

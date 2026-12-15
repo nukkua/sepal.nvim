@@ -74,6 +74,7 @@ function M.list(root)
     if e.status == "running" or e.status == "checking" or e.status == "queued" then e.status = "interrupted" end
     e.task, e.spec = e.task or e.spec or "", nil -- older inboxes saved the task as spec
     if e.status == "split" then e.status, e.swarm, e.split = "swarmed", e.split, nil end -- older inboxes: split was renamed swarmed
+    if type(e.agent) == "table" then e.agent = require("sepal")._migrate(e.agent) end -- saved before transports: claude/pi run as their ACP adapters
   end
   cache[root] = list
   roots_version = roots_version + 1

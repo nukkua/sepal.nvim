@@ -37,7 +37,7 @@ function M.start(o)
   local state, queued, tick, quiet_since, was_blocked = "starting", {}, -1, vim.uv.now(), false
   local function send(text)
     state, tick = "busy", vim.api.nvim_buf_get_changedtick(b)
-    vim.api.nvim_chan_send(chan, text)
+    vim.api.nvim_chan_send(chan, "\27[200~" .. text .. "\27[201~") -- a bracketed paste: a multi-line prompt stays one turn
     vim.defer_fn(function() if not over then vim.api.nvim_chan_send(chan, submit) end end, 50) -- a paste, then its submit
   end
   emit({ type = "started" })

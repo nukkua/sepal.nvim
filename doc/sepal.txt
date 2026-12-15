@@ -262,7 +262,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   The agent (read-only, like a
                   btw, on the `orchestrate` model) plans the job as tasks:
                   how many, what each does, its check, and the model for
-                  each from your |sepal-agents|' models or the default.
+                  each from your |sepal-agents|' models or the default (sepal
+                  checks the plan: a model none of your agents has runs on
+                  the default, said in its assumptions).
                   A multi-task swarm waits in the inbox as `planned`
                   (|:Sepal-inbox| `s`, `m`), its plan unfolded;
                   each task gets the swarm's `Done when:` when it has none, and

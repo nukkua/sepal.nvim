@@ -2801,6 +2801,16 @@ test("contract: plan.json and result.md are read, a bad plan says why", function
     { title = "do two", task = "Goal: do two" } })
   put(wt .. "/.sepal/plan.json", '[{"title":"no goal"}]')
   eq({ contract.read_plan(wt) }, { nil, ".sepal/plan.json: task 1 has no goal" })
+  -- a plan's models against your agents': none configured, any goes; else a case slip is theirs, the rest default
+  local C, plan = require("sepal").config(), { { model = "Nope" } }
+  local agents = C.agents
+  C.agents = nil
+  eq({ contract.known_models(plan), plan }, { {}, { { model = "Nope" } } })
+  C.agents = { { cmd = "claude", model = "opus" } }
+  plan = { { model = "OPUS" }, { model = "haiku" }, {} }
+  eq({ contract.known_models(plan), plan }, { { "task 2's model haiku isn't one of your agents': it runs on the default" },
+    { { model = "opus" }, {}, {} } })
+  C.agents = agents
   put(wt .. "/.sepal/result.md", "# Done\n\n- one\n- two (a.txt:3)\n")
   eq({ contract.read_result(wt) }, { "Done", { "one", "two (a.txt:3)" } })
   -- verdict.json: the task list as text; an empty or unparseable one is nil, not an empty verdict

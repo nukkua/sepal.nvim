@@ -160,6 +160,12 @@ end
 
 -- the agent's program: all card shows of its command
 local function cmd1(c) return type(c) == "table" and c[1] or c end
+-- e's logo, its color and its model's name; a run that hasn't said its model yet shows its agent's logo and "loading model…"
+local function who(e, C)
+  local cmd = vim.fs.basename(tostring(cmd1(e.agent and e.agent.cmd or C.cmd)))
+  local l, hl = logo(e.model or cmd)
+  return l, hl, e.model and model(e.model) or e.status == "running" and "loading model…" or cmd
+end
 -- everything card reads of e, as a string: the cache key for its rows
 local function card_sig(e, w, now, C, icons_sig)
   local s, subs, u = e.stat, {}, e.usage
@@ -232,9 +238,8 @@ local function card(e, w, now, C, icons_sig)
   }
   local function row(...) out[#out + 1] = { pad, rail, ... } end
   -- who works on it, under its name: its model's provider logo, else its agent's command's
-  local who = e.model and model(e.model) or vim.fs.basename(tostring(cmd1(e.agent and e.agent.cmd or C.cmd)))
-  local l, hl = logo(e.model or who)
-  row({ l, hl }, { (inbox.fit(" " .. who, inner - dw(l)):gsub("%s+$", "")), "SepalDim" })
+  local l, hl, name = who(e, C)
+  row({ l, hl }, { (inbox.fit(" " .. name, inner - dw(l)):gsub("%s+$", "")), "SepalDim" })
   -- status · try · check
   local meta = { { e.status == "swarmed" and "swarmer" or st[2], st[3], shimmer = live } }
   local hint = require("sepal.agent").asking(e) and "waiting on you · o to answer" or HINT[e.status]
@@ -390,13 +395,12 @@ function M.render()
         local st = inbox.STATUS[t.status] or { "?", t.status, "Normal" }
         local live = inbox.LIVE[t.status]
         local icon = live and inbox.spin() or require("sepal").icon(t.status, st[1])
-        local who = t.model and model(t.model) or vim.fs.basename(tostring(cmd1(t.agent and t.agent.cmd or C.cmd)))
-        local l, hl = logo(t.model or who)
+        local l, hl, name = who(t, C)
         local tree, under = i == #subs and "└ " or "├ ", i == #subs and "  " or "│ "
         local lead = tree .. icon .. " " .. l .. " "
         all_rows[#all_rows + 1] = bake({ { " ", "Normal" }, { "▎ ", "SepalDim" }, { tree, "SepalDim" },
           { icon, st[3], spin = live }, { " " .. l .. " ", hl },
-          { inbox.fit(who, width - 4 - dw(lead) - dw(st[2]) - 1), "Normal" }, { " " .. st[2], st[3] } })
+          { inbox.fit(name, width - 4 - dw(lead) - dw(st[2]) - 1), "Normal" }, { " " .. st[2], st[3] } })
         new_rows[#all_rows] = id
         -- what it changes, not what it said: its files once it has some, else what it was asked
         local s, names = t.stat, {}

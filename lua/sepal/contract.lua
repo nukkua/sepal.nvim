@@ -74,6 +74,21 @@ function M.read_plan(wt)
   return out
 end
 
+-- a plan's models against your agents' (agents option), in place: a case slip takes their spelling,
+-- one that isn't theirs runs on the default. Why, per model dropped (none without agents: any goes)
+function M.known_models(plan)
+  local by, why = {}, {}
+  for _, m in ipairs(sepal().plan_models()) do by[m:lower()] = m end
+  if next(by) == nil then return why end
+  for i, p in ipairs(plan) do
+    if p.model and not by[p.model:lower()] then
+      why[#why + 1] = ("task %d's model %s isn't one of your agents': it runs on the default"):format(i, p.model)
+    end
+    p.model = p.model and by[p.model:lower()]
+  end
+  return why
+end
+
 -- verdict.json, as text for the inbox: "1. ok" / "2. ✘ <what to ask of it>"
 function M.read_verdict(wt)
   local s = read(path(wt, "verdict.json"))
@@ -93,7 +108,7 @@ function M.notes_for(kind)
   if kind == "orchestrate" then
     return "- Write the plan to .sepal/plan.json (relative to your cwd; it isn't part of the work): a JSON list of"
       .. ' { "title", "goal", "done_when", "model", "files" } objects, one per task. If you can\'t write files,'
-      .. " end with it in the form below instead."
+      .. " end with it in the form below instead. sepal checks it: don't validate it yourself."
   elseif kind == "verify" then
     return '- Write your verdict to .sepal/verdict.json: { "tasks": [ { "id": <its number>, "ok": true|false, "ask": "<what to ask of it>" } ] }.'
   end

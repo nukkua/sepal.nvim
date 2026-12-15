@@ -211,7 +211,9 @@ local function turn_over(e, wt, j, reply, c)
     if e.kind == "orchestrate" and status == "answered" then -- a swarm: its tasks, to swarm it into
       e.assumptions = c.decisions or contract.assumptions(reply)
       local plan = c.plan or contract.plan(reply)
-      if #plan > 0 then e.plan, status = plan, "planned"
+      if #plan > 0 then
+        e.plan, status = plan, "planned"
+        vim.list_extend(e.assumptions, contract.known_models(plan))
       else status, extra = "error", { error = (c.plan_error or "its reply has no Plan: list") .. " · <CR> reads it, r asks again" } end
     end
     return finish(e, wt, status, extra)

@@ -3173,6 +3173,52 @@ test("README and doc/sepal.txt list every option with its default", function()
   end
 end)
 
+test("a draft sends from its own directory even after its source window changes directory", function()
+  clean(); reset()
+  local source = vim.api.nvim_get_current_win()
+  vim.cmd.lcd(work)
+  sepal.task(nil, { "Goal: send from the draft repo" })
+  vim.api.nvim_win_call(source, function() vim.cmd.lcd(T) end)
+  vim.env.SEPAL_EDIT = "echo updated > a.txt"
+  notified(function() vim.fn.maparg("<c-c><c-w>", "n", false, true).callback(); idle() end)
+  vim.api.nvim_win_call(source, function() vim.cmd.lcd(work) end)
+  eq(newest() and newest().status, "ready")
+  clean()
+end)
+
+test("a range from another repo does not change the open draft", function()
+  local other = T .. "/draft-other"
+  vim.fn.mkdir(other, "p")
+  assert(vim.system({ "git", "init", "-q", other }):wait().code == 0)
+  sepal.task(nil, { "Goal: stay in this repo" })
+  local b = task_buf()
+  vim.cmd.tabnew(other .. "/a.txt")
+  vim.cmd.tcd(other)
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "other repository" })
+  notified(function() vim.cmd("1Sepal task") end)
+  eq(vim.api.nvim_buf_get_lines(b, 0, -1, false), { "Goal: stay in this repo" })
+  vim.api.nvim_buf_delete(b, { force = true })
+  vim.cmd("silent! tabonly!")
+end)
+
+test("a failed send restores its own draft after the active draft closes", function()
+  local git = require("sepal.git")
+  local snapshot, callback = git.snapshot
+  git.snapshot = function(_, _, cb) callback = cb end
+  sepal.task(nil, { "Goal: original implementation" })
+  notified(function() vim.fn.maparg("<c-c><c-w>", "n", false, true).callback() end)
+  git.snapshot = snapshot
+  sepal.task(nil, { "New question?" }, "btw")
+  local b = task_buf()
+  notified(function() callback(nil) end)
+  eq(vim.api.nvim_buf_get_lines(b, 0, -1, false), { "New question?" })
+  vim.api.nvim_buf_delete(b, { force = true })
+  assert(vim.wait(1000, function() return task_buf() ~= nil end, 10), "failed draft did not return")
+  eq(vim.api.nvim_buf_get_lines(task_buf(), 0, -1, false), { "Goal: original implementation" })
+  eq(vim.b[task_buf()].sepal_kind, "implement")
+  vim.api.nvim_buf_delete(task_buf(), { force = true })
+end)
+
 print(("%d/%d passed"):format(n - fails, n))
 vim.fn.delete(T, "rf")
 os.exit(fails == 0 and 0 or 1)

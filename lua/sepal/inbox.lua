@@ -265,6 +265,7 @@ local function fit(s, w)
   local v = fit_c[k]
   if not v then
     if fit_n > 4096 then fit_c, fit_n = {}, 0 end
+    s = s:gsub("\n", " ")
     if not s:find("[^\32-\126]") then
       if #s > w then v = w >= 1 and (s:sub(1, w - 1) .. "…") or "…"
       else v = s .. string.rep(" ", w - #s) end
@@ -329,7 +330,8 @@ local function details(e)
   for _, a in ipairs(e.assumptions or {}) do d[#d + 1] = "· " .. a end
   for _, c in ipairs(e.conflicts or {}) do d[#d + 1] = "conflict markers in " .. c end
   for _, f in ipairs(e.stat and e.stat.list or {}) do d[#d + 1] = "  " .. f end
-  return d
+  -- an error or a note can span lines, a buffer line can't
+  return vim.iter(d):map(function(l) return vim.split(l, "\n", { plain = true }) end):flatten():totable()
 end
 
 local opened = {} -- task id -> true when you opened its fold: tasks start folded

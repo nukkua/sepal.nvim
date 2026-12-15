@@ -1046,6 +1046,17 @@ test("every task line in the inbox is the same width", function()
   vim.cmd("close")
 end)
 
+test("a multi-line title, error or assumption opens the inbox", function()
+  clean(); reset()
+  vim.env.SEPAL_EDIT = [[echo x > a.txt]]
+  run({ "Goal: one" })
+  inbox.add(vim.tbl_extend("force", newest(), { id = "m", title = "two\nlines", error = "boom\nat x", assumptions = { "a\nb" } }))
+  vim.cmd("Sepal inbox")
+  local text = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+  assert(text:find("two lines", 1, true) and text:find("    at x", 1, true) and text:find("    b", 1, true), text)
+  vim.cmd("close")
+end)
+
 test(":Sepal panel with no tasks shows an empty state that says how to start", function()
   clean(); reset()
   vim.cmd("Sepal panel")

@@ -742,6 +742,17 @@ function M.open(root)
     vim.keymap.set("n", "M", function() require("sepal").models() end, o("Edit the agents"))
     vim.keymap.set("n", "C", function() require("sepal").clean() end, o("Drop the tasks that are over"))
     vim.keymap.set("n", "q", function() require("sepal").close() end, o("Close the inbox"))
+    -- on a task's line, also the lines under it (open fold or not): left alone, :w reads them as the task's above
+    vim.keymap.set("n", "dd", function()
+      local row = vim.api.nvim_win_get_cursor(0)[1]
+      if not head(b, row) then return vim.cmd("normal! " .. vim.v.count1 .. "dd") end
+      local last = row
+      for _, l in ipairs(vim.api.nvim_buf_get_lines(b, row, -1, false)) do
+        if l:sub(1, 4) ~= "    " then break end
+        last = last + 1
+      end
+      vim.cmd(("%d,%ddelete"):format(row, last))
+    end, o("Drop the task and the lines under it, on :w"))
   end
   vim.b[b].sepal_inbox = root
   local w = vim.fn.bufwinid(b)

@@ -381,7 +381,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                           the task's saved session.
                     M     edit the agents themselves (|:Sepal-models|)
                     dd    drop it, once you :w (u before :w takes it
-                          back): the inbox is edited like oil.nvim.
+                          back): the inbox is edited like oil.nvim. On a
+                          task's line it takes the lines under it too.
                           Running tasks stay
                     ·     edit a decision and :w to send the change back
                           to its chat. For ready, landed, check-failed,

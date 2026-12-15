@@ -1237,6 +1237,9 @@ test("the inbox is edited like oil: dd drops on :w, u takes it back, yyp opens a
   vim.cmd("normal dd") -- second's closed fold: its line and the lines under it
   assert(vim.bo[b].modified)
   vim.cmd("normal u")
+  vim.cmd("normal zodd") -- open, too: not left behind for :w to read as first's
+  eq(vim.api.nvim_buf_get_lines(b, 2, 3, false)[1]:match("first") ~= nil, true)
+  vim.cmd("normal u")
   eq(vim.bo[b].modified, false)
   eq(vim.api.nvim_win_get_cursor(0)[1], 3)
   vim.cmd("normal dd")

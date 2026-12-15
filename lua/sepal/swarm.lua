@@ -45,15 +45,17 @@ function M.plan_from_qf(cwd)
   local root = require("sepal.git").root(cwd)
   if not root then return nil, "not in a git repository: a task runs in a git worktree" end
   local by, order = {}, {}
-  for _, it in ipairs(vim.fn.getqflist()) do
-    if it.bufnr > 0 and vim.api.nvim_buf_is_valid(it.bufnr) then
-      local name = vim.api.nvim_buf_get_name(it.bufnr)
-      local rel = vim.fs.relpath(root, name) or name
+  local qf = vim.fn.getqflist()
+  if #qf == 0 then return nil, "the quickfix list is empty" end
+  for _, it in ipairs(qf) do
+    local rel = it.valid == 1 and it.bufnr > 0 and vim.api.nvim_buf_is_valid(it.bufnr)
+      and vim.fs.relpath(root, vim.api.nvim_buf_get_name(it.bufnr))
+    if rel and rel ~= "." then
       if not by[rel] then by[rel] = {}; order[#order + 1] = rel end
       table.insert(by[rel], ("%d: %s"):format(it.lnum, vim.trim(it.text)))
     end
   end
-  if #order == 0 then return nil, "the quickfix list is empty" end
+  if #order == 0 then return nil, "the quickfix list has no valid file entries in this repository" end
   local items = vim.tbl_map(function(rel)
     local l = by[rel]
     return { title = ("fix %s: %s"):format(rel, plural(#l, "item")), model = nil,

@@ -3173,6 +3173,22 @@ test("README and doc/sepal.txt list every option with its default", function()
   end
 end)
 
+test(":Sepal qf ignores invalid entries and files outside the repository", function()
+  clean()
+  local inside, outside = vim.fn.bufadd(work .. "/a.txt"), vim.fn.bufadd(T .. "/outside.txt")
+  vim.fn.setqflist({ { bufnr = inside, valid = 0, lnum = 7, text = "context only" },
+    { bufnr = outside, lnum = 1, text = "outside" } }, "r")
+  local got = msgs(notified(function() vim.cmd("Sepal qf") end))
+  eq(got, { "the quickfix list has no valid file entries in this repository" })
+  eq(#inbox.list(work), 0)
+  vim.fn.setqflist({ { bufnr = inside, lnum = 2, text = "inside" } }, "a")
+  notified(function() vim.cmd("Sepal qf") end)
+  vim.cmd.close()
+  eq(vim.tbl_map(function(p) return p.task end, newest().plan), { "Goal: fix these in a.txt\n2: inside\nFiles:\n- @a.txt" })
+  vim.fn.setqflist({}, "r")
+  clean()
+end)
+
 print(("%d/%d passed"):format(n - fails, n))
 vim.fn.delete(T, "rf")
 os.exit(fails == 0 and 0 or 1)

@@ -468,7 +468,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 :Sepal clean      Drop the tasks that are over: landed, no changes, undone,
                   stopped, interrupted, answered, swarmed.
                                                                   *:Sepal-qf*
-:Sepal qf         The quickfix list as a planned swarm, no planner:
+:Sepal qf         Valid quickfix entries for files in this repository as
+                  a planned swarm, no planner:
                   one plan item per file, each with its entries as
                   "lnum: text" lines. It opens the inbox; `s` swarms it
                   (even for one item), `m` sets the models. It uses

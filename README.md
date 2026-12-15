@@ -323,7 +323,7 @@ dropped).
   with the task again. Its permission requests follow `permissions` (see Permissions).
 - `transport = "term"`: any CLI agent in a hidden terminal (`o` shows it). The task is pasted in
   (bracketed paste, so its lines stay one prompt), then `submit` (default `"\r"`). Its turn is over
-  once its screen has been quiet for `idle_ms` (default 1500) with its last line matching the Lua
+  once its screen has been quiet for `idle_ms` (default 1500) after submission, with its last line matching the Lua
   pattern `idle` (default `^%s*>%s*$`). A last
   line matching `blocked` warns that it needs you, answered in the terminal (`:Sepal open`). A slow
   tool can look idle: the check is the judge.

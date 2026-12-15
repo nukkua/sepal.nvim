@@ -148,7 +148,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              `transport = "term"`: any CLI in a hidden terminal (`o` shows
              it): the task is pasted in (bracketed paste, so its lines
              stay one prompt), then `submit` (default "\r"); the
-             turn is over once the screen is quiet for `idle_ms` (1500)
+             turn is over once the screen is quiet for `idle_ms` (1500) after submission,
              with its last line matching the Lua pattern `idle` (default
              "^%s*>%s*$"); a last line matching `blocked` warns it needs
              you (answered in the terminal).

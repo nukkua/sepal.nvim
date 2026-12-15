@@ -3151,6 +3151,25 @@ done]])
   clean()
 end)
 
+test("a quiet terminal prompt gets a fresh idle window after submit", function()
+  clean(); reset()
+  local cli = [[
+stty -echo
+printf '> '
+while IFS= read -r line; do
+  case "$line" in *"$(printf '\033')[201~") break ;; esac
+done
+sleep 0.10
+echo done > a.txt
+printf '\r\n> '
+sleep 5
+]]
+  local e = start("Goal: quiet terminal", nil, { transport = "term", cmd = { "sh", "-c", cli }, idle_ms = 350 })
+  local got = { e.status, e.stat and e.stat.files }
+  clean()
+  eq(got, { "ready", 1 })
+end)
+
 test("README and doc/sepal.txt list every option with its default", function()
   local function opts(text, from) -- key -> default of each `  key = default,` line in the block after `from`
     local o, keys = {}, {}

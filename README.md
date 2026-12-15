@@ -232,7 +232,7 @@ as `planned`, its plan unfolded:
   on the swarm's own line changes all of them. You can also edit the `[model]` in the line and `:w`.
   `dd` an item (or move it) and `:w` drops (or reorders) it.
 - `s` swarms it: each item becomes a task of its own, run with its model and checked with its
-  `Done when:` (the swarm's own if it has none). Each is told the plan's other tasks, so it does only
+  `Done when:` (the swarm's own if the child's is missing or blank). Each is told the plan's other tasks, so it does only
   its part. All of them start from one snapshot of your work
   tree, run in parallel up to `max_running`, and land the way you sent the swarm (`<c-c><c-c>` by
   themselves, `<c-c><c-w>` on `L`). The swarm stays as `swarmed`.

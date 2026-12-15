@@ -1949,6 +1949,31 @@ local function checked_again(e)
   eq({ e.status, vim.trim(read(T .. "/head") or "") }, { "ready", e.result })
 end
 
+test("stopping a check releases its slot even when a child inherited its output", function()
+  clean(); reset()
+  local slots = sepal.config().max_running
+  sepal.setup({ max_running = 1 })
+  local pidfile = T .. "/check-child"
+  local qpid = vim.fn.shellescape(pidfile)
+  local e = assert(agent.start("Goal: stop a check\nDone when: sleep 30 & echo $! > " .. qpid .. "; wait", work, "manual"))
+  local pid
+  assert(vim.wait(5000, function()
+    pid = tonumber(read(pidfile))
+    return pid ~= nil
+  end, 10), "the check never started its child")
+  local next_ = assert(agent.start("Goal: next in the queue", work, "manual"))
+  assert(vim.wait(5000, function() return #agent._t.queue == 1 end, 10), "the next task never queued")
+  agent.stop(e)
+  local released = vim.wait(2000, function() return not agent.running(next_) end, 10)
+  local got = { released, e.status, next_.status }
+  if not released then pcall(vim.uv.kill, pid, 9) end
+  idle()
+  os.remove(pidfile)
+  sepal.setup({ max_running = slots })
+  clean()
+  eq(got, { true, "stopped", "nochange" })
+end)
+
 test("c on a task nvim quit on while sepal checked it: the check runs again, not the agent", function()
   clean(); reset()
   local old = slow_check()

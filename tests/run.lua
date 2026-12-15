@@ -643,6 +643,35 @@ test("a file of yours where the task made a directory is a conflict, not a landi
   eq(file("x/y"), "y\n")
 end)
 
+test("a directory the task turned into a file lands and undoes, unless it holds files of yours", function()
+  clean(); reset()
+  put("x", "a file\n")
+  vim.env.SEPAL_EDIT = [[rm x; mkdir -p x/sub; echo y > x/sub/y]]
+  run({ "Goal: file to dir" })
+  local e = newest()
+  eq(file("x/sub/y"), "y\n")
+  eq(msgs(notified(function() agent.undo(e); settled() end)), { "took back: file to dir" })
+  eq(e.status, "undone")
+  eq(file("x"), "a file\n", "undo left the directory where the file was")
+
+  clean(); reset()
+  vim.fn.mkdir(work .. "/d", "p")
+  put("d/one", "1\n")
+  vim.env.SEPAL_EDIT = [[rm -r d; echo file > d]]
+  run({ "Goal: dir to file" }, "<c-c><c-w>")
+  e = newest()
+  put("d/mine", "mine\n") -- yours, meanwhile: the directory stays
+  notified(function() agent.land(e); settled() end)
+  eq(e.conflicts, { "d" })
+  eq(file("d/mine"), "mine\n")
+  os.remove(work .. "/d/mine")
+  notified(function() agent.undo(e); settled() end)
+  put("d/one", "1\n")
+  run({ "Goal: dir to file again" })
+  eq(newest().status, "landed")
+  eq(file("d"), "file\n")
+end)
+
 test("landing runs off the main loop: the file is yours until the plan is checked fresh", function()
   clean(); reset()
   vim.env.SEPAL_EDIT = [[echo landed-async > a.txt]]

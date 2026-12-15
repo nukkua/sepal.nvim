@@ -757,6 +757,11 @@ function M.open(root)
   vim.fn.winrestview({ topline = 1 }) -- keep the key help in view
 end
 
-M._t = { sha256 = sha256, reset = function() cache, drawn, ids, prev_inbox = {}, nil, {}, nil; roots_version = roots_version + 1 end }
+-- reset clears cache in place: sepal.status reads it as M.cache, which a new table leaves stale
+M._t = { sha256 = sha256, reset = function()
+  for k in pairs(cache) do cache[k] = nil end
+  drawn, ids, prev_inbox = nil, {}, nil
+  roots_version = roots_version + 1
+end }
 
 return M

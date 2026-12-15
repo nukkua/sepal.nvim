@@ -143,6 +143,8 @@ while true do
     log("acp", m.method .. (arg and " " .. arg or ""))
   end
   if m.method == "initialize" then
+    log("startup", vim.uv.cwd()) -- where it was spawned: a warm start's repo, before its worktree
+    log("pid", tostring(vim.uv.os_getpid()))
     send({ id = m.id, result = { protocolVersion = tonumber(env("SEPAL_ACP_VERSION") or "1"),
       agentCapabilities = { loadSession = not env("SEPAL_ACP_NOLOAD") } } })
   elseif m.method == "session/new" then

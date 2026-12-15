@@ -135,7 +135,9 @@ end
 
 -- the run is over: the worktree goes (its result is a commit), the entry gets its status
 local function finish(e, wt, status, extra)
+  local j = jobs[e.id]
   jobs[e.id] = nil
+  if j and j.handle then pcall(j.handle.close) end -- a warm start whose run never came: no process left
   if wt and wt ~= e.root then git.remove_worktree(e.root, wt) end -- never your repo itself
   e.status, e.activity = status, nil -- usage stays: the card shows what the run used
   for k, v in pairs(extra or {}) do e[k] = v end
@@ -261,12 +263,14 @@ run = function(e, prompt, wt)
   contract.clear(wt)
   chat.add(e.id, (chat.get(e.id) and "\n\n" or "") .. "› " .. (first(prompt, 200) or "") .. "\n\n")
   e.model = leveled(e, model_name(e)) or e.model -- till it says
-  local text, seen, over, h, sent = {}, {}, false, nil, false
+  local text, seen, over, sent = {}, {}, false, false
+  local h = j.handle -- a warm start (see warm): its session opens on wt, its events come here
   local timer, t0 = vim.uv.new_timer(), vim.uv.now()
   local function close()
     over, j.asking = true, nil
     timer:stop(); timer:close()
     if h then h.close() end
+    j.handle = nil -- this turn's process is gone: a later one (a retry) starts its own
   end
   local function ended(reason, err)
     if reason == "cancelled" then j.stopped = true end
@@ -365,11 +369,19 @@ run = function(e, prompt, wt)
     end
   end
   local err
-  h, err = require("sepal.transport").start(transport(e), { cwd = wt, agent = agent_of(e), model = model_name(e), readonly = ro,
-    resume = e.session, on_event = event })
-  if not h then
-    close()
-    return finish(e, wt, "error", { error = err })
+  if h then
+    j.on_event = event
+    for _, ev in ipairs(j.events or {}) do event(ev) end
+    j.events = nil
+    if over then return end -- it failed while its worktree was made: finish said why
+    h.open(wt) -- its session, now that the worktree is there and prepared
+  else
+    h, err = require("sepal.transport").start(transport(e), { cwd = wt, agent = agent_of(e), model = model_name(e), readonly = ro,
+      resume = e.session, on_event = event })
+    if not h then
+      close()
+      return finish(e, wt, "error", { error = err })
+    end
   end
   j.handle, j.buf = h, h.buf and h.buf() or nil
   j.job = { kill = function()
@@ -401,13 +413,30 @@ function M.answer(e)
 end
 
 
+-- an ACP agent starts while its worktree is made: initialize now, in your repo (o.spawn), and its
+-- session once run() has the worktree (its open). A term agent needs the worktree to spawn in
+local function warm(e)
+  local j = jobs[e.id]
+  if transport(e) ~= "acp" or not j then return end
+  local h = require("sepal.transport").start("acp", { spawn = e.root, agent = agent_of(e), model = model_name(e),
+    readonly = readonly(e.kind), resume = e.session,
+    on_event = function(ev)
+      if j.on_event then return j.on_event(ev) end
+      j.events[#j.events + 1] = ev -- run() replays them
+    end })
+  if not h then return end -- run() tries again in the worktree: its error says why
+  j.handle, j.events = h, {}
+end
+
 -- a fresh worktree of `from` for e, prepared (C.prepare), then the agent on prompt;
--- with max_running tasks already running it waits in the queue
-local function launch(e, prompt, from)
+-- with max_running tasks already running it waits in the queue. warmed: its jobs entry with an
+-- agent warm-started while your work tree was saved (see M.start)
+local function launch(e, prompt, from, warmed)
   if readonly(e.kind) then -- a question or a swarm: read-only, at once; no prepare or slot
     jobs[e.id] = { btw = true }
     e.status = "running"
     inbox.changed(e)
+    warm(e)
     -- in a throwaway worktree of your work tree: whatever the agent does, your repo stays as it is
     local wt = wtdir(e)
     if vim.uv.fs_stat(wt) then git.remove_worktree(e.root, wt) end
@@ -425,15 +454,17 @@ local function launch(e, prompt, from)
     end)
   end
   if full() then
+    if warmed and warmed.handle then pcall(warmed.handle.close) end -- no idle process while it waits
     e.status = "queued"
     queue[#queue + 1] = { e, prompt, from }
     return inbox.changed(e)
   end
   local wt = wtdir(e)
   if vim.uv.fs_stat(wt) then git.remove_worktree(e.root, wt) end
-  jobs[e.id] = {} -- from here it counts as running: x stops it, max_running counts it
+  jobs[e.id] = warmed or {} -- from here it counts as running: x stops it, max_running counts it
   e.status = "running"
   inbox.changed(e)
+  if not jobs[e.id].handle then warm(e) end
   local ok, job = pcall(git.add_worktree, e.root, wt, from, function(made, err)
     local j = jobs[e.id]
     -- stopped mid-checkout or failed: finish removes whatever half of it is there
@@ -486,7 +517,7 @@ end
 function M._next()
   if full() then return end
   local q = table.remove(queue, 1)
-  if q then launch(q[1], q[2], q[3]) end
+  if q then launch(q[1], q[2], q[3], q[4]) end
 end
 local function queued(e)
   for i, q in ipairs(queue) do if q[1].id == e.id then return i end end
@@ -509,11 +540,18 @@ local function entry(text, root, land, kind, agent)
 end
 
 -- es are new tasks of root (jobs[e.id] = {} while saving): your work tree is saved once for all of
--- them, each keeps it at its base ref, then they start (or wait their turn) in order. on_fail(why)
--- if saving fails: they're gone from the inbox then
+-- them, each keeps it at its base ref, then they start (or wait their turn) in order, an ACP agent
+-- warm-started meanwhile (its jobs entry's handle) going with it. on_fail(why) if saving fails:
+-- they're gone from the inbox then
 local function snapshot_for(es, root, on_fail)
   local function fail()
-    inbox.batch(function() for _, e in ipairs(es) do jobs[e.id] = nil; inbox.remove(e) end end)
+    inbox.batch(function()
+      for _, e in ipairs(es) do
+        if jobs[e.id] and jobs[e.id].handle then pcall(jobs[e.id].handle.close) end
+        jobs[e.id] = nil
+        inbox.remove(e)
+      end
+    end)
     M._next()
     return (on_fail or function(why) notify(why, ERROR) end)("could not save your work tree (git add / write-tree failed)")
   end
@@ -526,16 +564,20 @@ local function snapshot_for(es, root, on_fail)
         jobs[e.id] = nil
         e.base, e.base0 = base, base
         if j.stopped then
+          if j.handle then pcall(j.handle.close) end
           e.status = "stopped"
           inbox.changed(e)
           notify("stopped: " .. e.title)
         else
-          queue[#queue + 1] = { e, e.task .. "\n" .. contract.notes(e), base } -- behind the tasks queued before it
+          queue[#queue + 1] = { e, e.task .. "\n" .. contract.notes(e), base, j.handle and j or nil } -- behind the tasks queued before it
         end
       end
       for _ = 1, #es do M._next() end
       for _, e in ipairs(es) do
-        if queued(e) and e.status ~= "queued" then e.status = "queued"; inbox.changed(e) end
+        local i = queued(e)
+        local w = i and queue[i][4]
+        if w then pcall(w.handle.close); queue[i][4] = nil end -- still waiting: no idle process
+        if i and e.status ~= "queued" then e.status = "queued"; inbox.changed(e) end
       end
     end)
   end)
@@ -552,6 +594,7 @@ function M.start(text, cwd, land, on_fail, kind, agent)
   local e = entry(text, root, land, kind, agent)
   if readonly(kind) then launch(e, text .. "\n" .. contract.notes(e)); return e end -- its own snapshot, see launch
   jobs[e.id] = {} -- from here it counts as running: x stops it, :Sepal open says it's starting
+  if e.status ~= "queued" then warm(e) end -- its agent boots while your work tree is saved
   snapshot_for({ e }, root, on_fail)
   return e
 end
@@ -567,6 +610,7 @@ function M.start_many(specs, cwd, land, on_fail)
     for i = #specs, 1, -1 do -- the inbox is newest first: the first task on top
       es[i] = entry(specs[i].text, root, land, nil, specs[i].agent)
       jobs[es[i].id] = {}
+      if es[i].status ~= "queued" then warm(es[i]) end
     end
   end)
   snapshot_for(es, root, on_fail)

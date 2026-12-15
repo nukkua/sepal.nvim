@@ -3,6 +3,8 @@
 -- works in the worktree with its own tools. A session per run; resume loads the old one when the
 -- agent can (agentCapabilities.loadSession), else a new one starts. A model is set through the
 -- session's "model" config option (session/set_config_option), else the unstable session/set_model.
+-- Started warm (no o.cwd), the process and initialize run while its worktree is made, and its
+-- session opens with handle.open(cwd) once there is one.
 
 local M = {}
 M.PROTOCOL = 1
@@ -41,6 +43,14 @@ function M.start(o)
   local turns = 0 -- prompts in flight: text outside a turn (an adapter's banner) is no reply
   local settle -- after a new session: called on each update until the adapter's startup ones stop
   local rpc, why
+  local cwd, opened, opener = o.cwd -- the session's cwd: open() gives it on a warm start (o.spawn, o.cwd nil)
+  -- session/new or session/load on a cwd, once there is one and initialize is answered
+  local function open(at)
+    cwd = at or cwd
+    if opened or not cwd or not opener then return end
+    opened = true
+    opener()
+  end
   local function fail(msg)
     emit({ type = "turn_end", reason = "error", error = msg })
     if rpc then rpc.kill() end
@@ -73,7 +83,7 @@ function M.start(o)
       emit({ type = "usage", used = u.used, size = u.size, cost = u.cost })
     end
   end
-  rpc, why = require("sepal.transport.jsonrpc").start(require("sepal.transport").argv(agent.cmd), o.cwd, {
+  rpc, why = require("sepal.transport.jsonrpc").start(require("sepal.transport").argv(agent.cmd), o.cwd or o.spawn, {
     on_notify = function(method, params)
       if method == "session/update" and type(params) == "table" then update(params.update) end
     end,
@@ -162,9 +172,8 @@ function M.start(o)
       for _, t in ipairs(queued) do prompt(t) end
       queued = {}
     end
-    local function go()
-      local a = table.remove(after, 1)
-      if a then return rpc.request(a[1], a[2], function(_, err) a[3](err); go() end) end
+    -- every set_* answer is in: what it runs on is known
+    local function started_()
       -- claude-agent-acp runs "default": its entry's description names the model it is (e.g. "Opus 5.5")
       local d = model == "default" and opt and entry(opt, model)
       if d and type(d.description) == "string" and d.description ~= "" then model = d.description end
@@ -172,14 +181,27 @@ function M.start(o)
         wanted = want, no_mode = no_mode, no_options = #no_opts > 0 and table.concat(no_opts, ", ") or nil })
       if resumed then return flush() end
       -- pi-acp sends a banner as message text right after session/new: prompt once it's quiet
-      -- (200ms without an update, 2s at most), so the banner falls outside the turn
+      -- (50ms without an update, 500ms at most), so the banner falls outside the turn
       local gen, t0 = 0, vim.uv.now()
       settle = function()
         gen = gen + 1
         local g = gen
-        vim.defer_fn(function() if settle and g == gen then flush() end end, vim.uv.now() - t0 > 1800 and 0 or 200)
+        vim.defer_fn(function() if settle and g == gen then flush() end end, vim.uv.now() - t0 > 450 and 0 or 50)
       end
       settle()
+    end
+    -- the set_* requests all at once, not one per answer
+    local function go()
+      local left = #after
+      local function answer(cb)
+        return function(_, err)
+          cb(err)
+          left = left - 1
+          if left == 0 then started_() end
+        end
+      end
+      for _, a in ipairs(after) do rpc.request(a[1], a[2], answer(a[3])) end
+      if left == 0 then started_() end
     end
     go()
   end
@@ -191,24 +213,28 @@ function M.start(o)
     end
     local caps = type(init.agentCapabilities) == "table" and init.agentCapabilities or {}
     local function fresh()
-      rpc.request("session/new", { cwd = o.cwd, mcpServers = {} }, function(r, e)
+      rpc.request("session/new", { cwd = cwd, mcpServers = {} }, function(r, e)
         if e or type(r) ~= "table" or not r.sessionId then return fail("no session: " .. tostring(e and e.message)) end
         session(r)
       end)
     end
-    if o.resume and caps.loadSession then
-      sid, loading = o.resume, true
-      return rpc.request("session/load", { sessionId = o.resume, cwd = o.cwd, mcpServers = {} }, function(r, e)
-        loading = false
-        -- a session it can't load is gone on its side: start over (the task is sent again)
-        if e then sid = nil; return fresh() end
-        resumed = true
-        session(r)
-      end)
+    opener = function()
+      if o.resume and caps.loadSession then
+        sid, loading = o.resume, true
+        return rpc.request("session/load", { sessionId = o.resume, cwd = cwd, mcpServers = {} }, function(r, e)
+          loading = false
+          -- a session it can't load is gone on its side: start over (the task is sent again)
+          if e then sid = nil; return fresh() end
+          resumed = true
+          session(r)
+        end)
+      end
+      fresh()
     end
-    fresh()
+    open() -- started with a cwd: its session starts at once, as ever
   end)
   return {
+    open = open,
     prompt = function(text) if ready then prompt(text) else queued[#queued + 1] = text end end,
     cancel = function()
       if not sid then return rpc.kill() end

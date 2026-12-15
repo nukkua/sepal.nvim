@@ -50,7 +50,7 @@ end
 local function acp() return read(T .. "/acp") or "" end
 local function prompts() return read(T .. "/prompts") or "" end
 local function reset()
-  for _, f in ipairs({ "acp", "prompts", "cwd", "go", "outcomes" }) do os.remove(T .. "/" .. f) end
+  for _, f in ipairs({ "acp", "prompts", "cwd", "go", "outcomes", "startup", "pid" }) do os.remove(T .. "/" .. f) end
   for _, k in ipairs({ "SEPAL_EDIT", "SEPAL_FIX", "SEPAL_HOLD", "SEPAL_FAIL", "SEPAL_ASK", "SEPAL_REPLY", "SEPAL_USAGE",
     "SEPAL_ACP_ASK", "SEPAL_ACP_ROGUE", "SEPAL_ACP_RESULT", "SEPAL_ACP_PLAN", "SEPAL_ACP_VERDICT", "SEPAL_ACP_NOLOAD",
     "SEPAL_ACP_VERSION", "SEPAL_ACP_NOMODELS", "SEPAL_ACP_LOADFAIL", "SEPAL_ACP_REFUSE" }) do vim.env[k] = nil end
@@ -782,6 +782,12 @@ end)
 
 test("a reply continues the task's chat from what it did, and lands only what's new", function()
   local e = newest()
+  if not e then -- this test ran alone: it makes the landed task the one before it leaves
+    clean(); reset()
+    vim.env.SEPAL_EDIT = [[echo manual > a.txt]]
+    run({ "Goal: by hand" })
+    e = newest()
+  end
   reset()
   vim.env.SEPAL_FIX = [[printf 'manual\nmore\n' > a.txt]]
   put("a.txt", "manual\n")
@@ -795,6 +801,12 @@ end)
 
 test("gc in the review comments a line; gC sends the comments to the agent's chat", function()
   local e = newest()
+  if not e then -- this test ran alone: a landed task that changed a.txt's line 2
+    clean(); reset()
+    vim.env.SEPAL_EDIT = [[printf 'manual\nmore\n' > a.txt]]
+    run({ "Goal: commented" })
+    e = newest()
+  end
   reset()
   require("sepal.review").show(e)
   local input = vim.ui.input
@@ -1360,6 +1372,23 @@ test("a task that ends while you're elsewhere doesn't open its chat", function()
   end)
   eq(vim.b.sepal_agent == true, false, "left during the check, its chat opened")
   vim.cmd("silent! only")
+end)
+
+test("chat coalesces", function()
+  local chat = require("sepal.chat")
+  local id = "coalesced"
+  chat.add(id, "one\ntwo")
+  local b = chat.get(id) -- written: a read right after add sees it
+  vim.api.nvim_win_set_buf(0, b)
+  vim.api.nvim_win_set_cursor(0, { vim.api.nvim_buf_line_count(b), 0 })
+  local chunks = { "\nthree", "four", "\nfive\nsix", "seven", "\n", "eight" }
+  for _, c in ipairs(chunks) do chat.add(id, c) end
+  eq(table.concat(vim.api.nvim_buf_get_lines(b, 0, -1, false), "\n"), "one\ntwo", "written before the tick")
+  local want = "one\ntwo" .. table.concat(chunks)
+  vim.wait(1000, function() return table.concat(vim.api.nvim_buf_get_lines(b, 0, -1, false), "\n") == want end)
+  eq(table.concat(vim.api.nvim_buf_get_lines(b, 0, -1, false), "\n"), want)
+  eq(vim.api.nvim_win_get_cursor(0)[1], vim.api.nvim_buf_line_count(b), "its window didn't follow the end")
+  chat.forget(id)
 end)
 
 test(":Sepal clean drops the tasks that are over", function()
@@ -2764,6 +2793,48 @@ test("contract: plan.json and result.md are read, a bad plan says why", function
   eq(contract.read_verdict(wt), nil)
   contract.clear(wt)
   eq(contract.read_result(wt), nil)
+end)
+
+test("ACP warm start: the agent boots while its worktree is made, and one stopped before it leaves no process", function()
+  reset()
+  vim.env.SEPAL_EDIT = "echo w > a.txt"
+  local git = require("sepal.git")
+  local add, snap, made, saved = git.add_worktree, git.snapshot, nil, false
+  -- saving your work tree and making the worktree take a moment: the real ones run later
+  local function slow()
+    git.snapshot = function(root, refs, cb)
+      vim.defer_fn(function() snap(root, refs, function(base) saved = true; cb(base) end) end, 1000)
+    end
+    git.add_worktree = function(root, dir, commit, cb)
+      made = dir
+      vim.defer_fn(function() add(root, dir, commit, cb) end, 1000)
+      return { kill = function() end }
+    end
+  end
+  slow()
+  local e = assert(agent.start("Goal: warm", work, "manual", function(why) error(why) end, nil, ACP))
+  assert(vim.wait(10000, function() return read(T .. "/startup") ~= nil end, 10), "the agent never started")
+  eq(vim.trim(read(T .. "/startup")), work) -- spawns in your repo: its worktree isn't there yet
+  eq({ saved, made, acp() }, { false, nil, "initialize\n" }) -- before your work tree is even saved
+  idle()
+  git.add_worktree, git.snapshot = add, snap
+  eq(e.status, "ready", e.error)
+  eq(acp(), "initialize\nsession/new\nsession/prompt\n") -- its session opens on the worktree, once made
+  eq(vim.trim(read(T .. "/cwd")), made)
+  clean()
+  -- stopped while its worktree is still being made: its agent goes with it
+  reset()
+  slow()
+  local stopped = assert(agent.start("Goal: warm stop", work, "manual", function(why) error(why) end, nil, ACP))
+  assert(vim.wait(10000, function() return read(T .. "/pid") ~= nil end, 10), "the agent never started")
+  local pid = tonumber(vim.trim(read(T .. "/pid")))
+  local function alive() return select(2, pcall(vim.uv.kill, pid, 0)) == 0 end
+  agent.stop(stopped)
+  idle()
+  git.add_worktree, git.snapshot = add, snap
+  eq(stopped.status, "stopped")
+  assert(vim.wait(5000, function() return not alive() end, 10), "its agent is still running")
+  clean()
 end)
 
 test("an ACP agent runs a feat in its worktree: result.md over its reply, .sepal/ never lands", function()

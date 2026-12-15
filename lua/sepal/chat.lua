@@ -3,14 +3,15 @@
 
 local M = {}
 local bufs = {} -- task id -> its chat buffer
+local pend = {} -- task id -> the text its chunks added, written once on the next tick
 
-function M.get(id)
+local function live(id)
   local b = bufs[id]
   return b and vim.api.nvim_buf_is_valid(b) and b or nil
 end
 
 local function buf(id)
-  local b = M.get(id)
+  local b = live(id)
   if b then return b end
   b = vim.api.nvim_create_buf(false, true)
   vim.bo[b].bufhidden, vim.bo[b].filetype, vim.bo[b].modifiable = "hide", "markdown", false
@@ -19,23 +20,44 @@ local function buf(id)
   return b
 end
 
--- text added where the chat ends (a reply comes in chunks); a window at its end follows it
-function M.add(id, text)
-  local b = buf(id)
+-- write what pend[id] holds at the chat's end in one go: its chunks are copied once, not per chunk
+local function flush(id)
+  local p = pend[id]
+  if not p then return end
+  pend[id] = nil
+  local b = live(id)
+  if not b then return end
   local n = vim.api.nvim_buf_line_count(b)
   local follow = {}
   for _, w in ipairs(vim.fn.win_findbuf(b)) do
     if vim.api.nvim_win_get_cursor(w)[1] == n then follow[#follow + 1] = w end
   end
-  local lines = vim.split(vim.api.nvim_buf_get_lines(b, n - 1, n, false)[1] .. text, "\n", { plain = true })
   vim.bo[b].modifiable = true
-  vim.api.nvim_buf_set_lines(b, n - 1, n, false, lines)
+  vim.api.nvim_buf_set_text(b, n - 1, -1, n - 1, -1, vim.split(table.concat(p), "\n", { plain = true }))
   vim.bo[b].modifiable = false
   for _, w in ipairs(follow) do vim.api.nvim_win_set_cursor(w, { vim.api.nvim_buf_line_count(b), 0 }) end
 end
 
+function M.get(id)
+  flush(id) -- a caller reading it right after add sees everything
+  return live(id)
+end
+
+-- text added where the chat ends (a reply comes in chunks); a window at its end follows it
+function M.add(id, text)
+  buf(id)
+  local p = pend[id]
+  if p then
+    p[#p + 1] = text
+    return
+  end
+  pend[id] = { text }
+  vim.schedule(function() flush(id) end)
+end
+
 function M.forget(id)
-  local b = M.get(id)
+  pend[id] = nil
+  local b = live(id)
   bufs[id] = nil
   if b then pcall(vim.api.nvim_buf_delete, b, { force = true }) end
 end

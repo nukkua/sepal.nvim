@@ -2,9 +2,11 @@
 -- calls a transport's start and reads the normalized events it emits; argv, terminals and
 -- protocol messages stay in the transport.
 --
--- start(o) -> handle, or nil, why. o: { cwd, agent (an agents entry), model?, readonly, resume?
--- (a session id), on_event(ev) }. handle: { prompt(text) (one turn), cancel() (the turn, not the
--- session), close() (the session and its process), session_id(), buf()? (a terminal to watch) }.
+-- start(o) -> handle, or nil, why. o: { cwd? (where the agent runs; nil: open(cwd) gives it later),
+-- spawn? (where its process starts when cwd isn't known yet: the worktree is still being made),
+-- agent (an agents entry), model?, readonly, resume? (a session id), on_event(ev) }. handle:
+-- { open?(cwd) (its session, after a warm start), prompt(text) (one turn), cancel() (the turn, not
+-- the session), close() (the session and its process), session_id(), buf()? (a terminal to watch) }.
 -- Events (ev.type): started { session_id?, model? }, message { text } (a chunk), tool { id, title,
 -- kind, status, paths }, plan { entries }, permission { title, kind, paths, options, respond(kind?) },
 -- usage { used, size, cost? }, turn_end { reason, error? }, exit { code, stderr }. A transport may

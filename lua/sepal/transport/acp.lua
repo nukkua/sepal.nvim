@@ -245,7 +245,6 @@ function M.start(o)
       rpc.notify("session/cancel", { sessionId = sid })
     end,
     close = rpc.kill,
-    session_id = function() return sid end,
   }
 end
 

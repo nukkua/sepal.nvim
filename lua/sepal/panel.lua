@@ -22,9 +22,9 @@ local COUNTS = {
   { "running", { running = true, checking = true }, "SepalAccent" },
   { "queued", { queued = true }, "SepalDim" },
   { "need you", { needs = true, failed = true, error = true }, "SepalWarn" },
-  { "ready", { ready = true }, "SepalOk" },
-  { "answered", { answered = true }, "SepalOk" },
-  { "planned", { planned = true }, "SepalOk" },
+  { "ready", { ready = true }, "SepalReady" },
+  { "answered", { answered = true }, "SepalReady" },
+  { "planned", { planned = true }, "SepalReady" },
   { "landed", { landed = true }, "SepalOk" },
 }
 

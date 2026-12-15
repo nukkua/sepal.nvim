@@ -227,11 +227,12 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              `{ SepalOk = { fg = "#a3be8c" }, SepalDim = { link = "NonText" } }`
              Groups and their default links: SepalTitle (Title),
              SepalAccent (Special), SepalInfo (DiagnosticInfo), SepalDim (Comment), SepalAdded (Added),
-             SepalRemoved (Removed), SepalInboxFolded (empty), SepalPanelTitle
+             SepalRemoved (Removed: also undone), SepalInboxFolded (empty), SepalPanelTitle
              (@markup.strong),
              SepalShimmer (SepalPanelTitle: the light over a working task in the panel).
-             SepalOk (green), SepalError (red) and SepalWarn (amber) are
-             fixed colors by default, as is SepalClaude (terracotta).
+             SepalOk (green: landed), SepalReady (blue: ready, answered,
+             planned: waits for you), SepalError (red: failed) and SepalWarn
+             (amber: needs you, stopped, interrupted) are fixed colors by default, as is SepalClaude (terracotta).
              A colorscheme that defines one wins over the links and sakura.
                                                               *sepal-icons*
 `icons`      inbox status -> icon: `{ landed = "✔", running = "~" }`.

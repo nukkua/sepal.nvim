@@ -348,7 +348,8 @@ Everything sepal draws uses its own groups, linked to your colorscheme's: `Sepal
 `SepalShimmer` (SepalPanelTitle: the light running over a working task in the panel). With
 `sakura = true` (the default) the title, accent, info and shimmer groups use cherry-blossom colors, a
 lighter set on a dark background and a deeper one on a light background. The states don't follow
-the theme: `SepalOk` (✔ landed, ready) is green, `SepalError` (✘) red and `SepalWarn` (▲) amber,
+the theme: `SepalOk` (✔ landed) is green, `SepalReady` (● ready, answered, planned: waiting for you) blue,
+`SepalError` (✘ failed) red, `SepalWarn` (▲ needs you, ◌ stopped, interrupted) amber and undone uses `SepalRemoved`,
 lighter on a dark background. `SepalClaude` is terracotta. A colorscheme that defines a `Sepal*`
 group wins over sepal's defaults, and the `highlights` option wins over everything.
 

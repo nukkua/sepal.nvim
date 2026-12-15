@@ -1892,7 +1892,7 @@ test("colors: sakura pinks or your theme's links, the highlights option over bot
   eq({ hl("SepalOk").fg, hl("SepalError").fg }, { 0x7ed491, 0xf2777a }) -- states: green and red, whatever the theme
   vim.o.background = "light"
   eq(hl("SepalTitle").fg, 0xc2185b)
-  eq(hl("SepalOk").fg, 0x1e8e3e)
+  eq({ hl("SepalOk").fg, hl("SepalReady").fg }, { 0x1e8e3e, 0x1565c0 }) -- ready is blue: not landed yet
   sepal.setup({ sakura = false, highlights = { SepalDim = { fg = "#123456" } }, icons = { running = "~" } })
   eq(hl("SepalTitle").link, "Title")
   eq({ hl("SepalOk").fg, hl("SepalWarn").fg }, { 0x1e8e3e, 0xb26a00 })

@@ -2656,6 +2656,24 @@ test(":Sepal models edits the agents: render, save, persist; an invalid line sav
   clean()
 end)
 
+test("models preserves unnamed agents' settings when reordered", function()
+  local C = sepal.config()
+  local aj = vim.fs.joinpath(C.worktrees, "agents.json")
+  local old = C.agents
+  local first = { key = "a", cmd = { "one", "--one" }, env = { AGENT = "one" } }
+  local second = { key = "b", cmd = { "two", "--two" }, env = { AGENT = "two" } }
+  C.agents = { first, second }
+  vim.cmd("Sepal models")
+  local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { lines[2], lines[1] })
+  vim.cmd("write")
+  local saved = C.agents
+  vim.cmd("close")
+  os.remove(aj)
+  C.agents = old
+  eq(saved, { second, first })
+end)
+
 test("setup() migrates old claude/pi agents to their ACP adapters, and leaves a transport's alone", function()
   eq(sepal._migrate({ cmd = "claude", model = "opus", args = { "--x" }, effort = "high" }), { cmd = { "claude-agent-acp" }, model = "opus", options = { effort = "high" } })
   eq(sepal._migrate({ cmd = "claude", args = { "--permission-mode", "acceptEdits", "--effort", "low" } }),

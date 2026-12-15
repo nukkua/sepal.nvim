@@ -3173,6 +3173,18 @@ test("README and doc/sepal.txt list every option with its default", function()
   end
 end)
 
+test(":Sepal open reconstructs a saved swarm chat without a live session", function()
+  clean()
+  local e = { root = work, id = "saved-chat", kind = "orchestrate", status = "planned", task = "Goal: plan it", answer = "A saved plan" }
+  inbox.add(e)
+  eq(require("sepal.chat").get(e.id), nil)
+  notified(function() vim.cmd("Sepal open") end)
+  eq(vim.b.sepal_agent, true)
+  assert(table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n"):find(e.answer, 1, true))
+  vim.cmd("Sepal open")
+  clean()
+end)
+
 print(("%d/%d passed"):format(n - fails, n))
 vim.fn.delete(T, "rf")
 os.exit(fails == 0 and 0 or 1)

@@ -433,7 +433,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                     q     close the panel
                                                                 *:Sepal-land*
 :Sepal land       Land the newest ready, needs-you, undone, check-failed,
-                  failed, interrupted or stopped task. Needs a saved result;
+                  failed, interrupted or stopped task with a saved result.
+                  Tasks without a saved result are skipped; it
                   does not rerun the check. Overlapping text edits can
                   leave conflict markers;
                   unsaved buffers must be saved first, even with L.

@@ -21,10 +21,10 @@ local function entries()
   return root and require("sepal.inbox").list(root), root
 end
 -- the newest task whose status is one of `statuses`
-local function newest(statuses, what)
+local function newest(statuses, what, eligible)
   local list = entries()
   if not list then return end
-  for _, e in ipairs(list) do if vim.tbl_contains(statuses, e.status) then return e end end
+  for _, e in ipairs(list) do if vim.tbl_contains(statuses, e.status) and (not eligible or eligible(e)) then return e end end
   M.notify("no task " .. what)
 end
 
@@ -49,8 +49,10 @@ function M.panel()
 end
 -- :Sepal land / undo / open / stop: the newest task it applies to (the inbox acts on any)
 function M.land()
-  local e = newest({ "ready", "needs", "undone", "failed", "error", "interrupted", "stopped" }, "to land")
-  if e then require("sepal.agent").land(e) end
+  local agent = require("sepal.agent")
+  local e = newest({ "ready", "needs", "undone", "failed", "error", "interrupted", "stopped" }, "to land",
+    function(task) return task.result and not agent.running(task) end)
+  if e then agent.land(e) end
 end
 function M.undo()
   local e = newest({ "landed" }, "landed")

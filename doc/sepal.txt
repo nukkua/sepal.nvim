@@ -239,7 +239,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              failed, error, needs, stopped, interrupted, undone, answered,
              planned, swarmed.
              Also the model logos (panel, :Sepal task's picker and draft):
-             `devin`, `pi`, `claude`, `openai`, `gemini`, `opencode`.
+             `devin`, `pi`, `claude`, `openai`, `gemini`, `deepseek`, `opencode`.
 
 ==============================================================================
 4. COMMANDS                                                    *sepal-commands*

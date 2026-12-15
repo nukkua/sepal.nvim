@@ -361,7 +361,7 @@ missed notification still shows there. sepal fires `User SepalChanged` and redra
 when the counts move.
 Running includes queued and checking tasks; ready includes planned swarms; needing you
 includes check failures and agent errors. `icons` overrides status icons and the provider logos
-(`devin`, `pi`, `claude`, `openai`, `gemini`, `opencode`).
+(`devin`, `pi`, `claude`, `openai`, `gemini`, `deepseek`, `opencode`).
 
 ```lua
 -- lualine

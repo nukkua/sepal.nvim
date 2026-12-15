@@ -1120,7 +1120,7 @@ test(":Sepal panel shows each task as a card at the right, and redraws with the 
     { "devin/swe-2", " ▎ ❖ swe 2" },
     { "devin/claude-opus-5-5", " ▎ ✻ opus 5.5" },
     { "devin/gpt-5", " ▎ ֎ gpt 5" },
-    { "devin/deepseek-v4-pro", " ▎ ❖ deepseek-v4-pro" },
+    { "devin/deepseek-v4-pro", " ▎ 🐋 deepseek-v4-pro" },
     { "fusion-claude-opus-5-5-medium-sidekick-swe-2-high", " ▎ ❖ opus 5.5 medium + swe 2 high" },
     { "devin/fusion-claude-opus-5-5-medium-sidekick-swe-2-high", " ▎ ❖ opus 5.5 medium + swe 2 high" },
   }) do

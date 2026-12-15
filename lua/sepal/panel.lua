@@ -53,8 +53,9 @@ local PROVIDERS = {
   { "claude", "✻", { "claude", "opus", "sonnet", "haiku", "fable" } },
   { "openai", "֎", { "gpt", "chatgpt", "codex", "openai", "^o%d" } },
   { "gemini", "✦", { "gemini" } },
+  { "deepseek", "🐋", { "deepseek" } },
   { "opencode", "⌬", { "opencode" } },
-  { "devin", "❖", { "devin" } }, -- devin provider fallback (e.g. devin/deepseek-…)
+  { "devin", "❖", { "devin" } }, -- devin provider fallback (e.g. devin/kimi-…)
   { "pi", "π", { "^pi$", "^pi[%-%._]" } },
 }
 -- the logo and its color: claude's in its orange

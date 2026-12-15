@@ -240,7 +240,6 @@ local PLAN = "^%s+(%d+)%.%s*%[([^%]]*)%]"
 local function plan_line(i, p) return ("%d. [%s] %s"):format(i, p.model or "default", p.title) end
 
 local function strwidth(s) return not s:find("[^\32-\126]") and #s or vim.api.nvim_strwidth(s) end
-M.strwidth = strwidth
 local function ago(t, now)
   local n = now or os.time()
   local s = n - (t or n)

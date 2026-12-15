@@ -138,7 +138,6 @@ local function fmt(n)
   if n < 1e6 then return ("%.1f"):format(n / 1e3):gsub("%.0$", "") .. "k" end
   return ("%.1f"):format(n / 1e6):gsub("%.0$", "") .. "M"
 end
-M.fmt = fmt
 local function pct(u) return math.floor(u.used * 100 / u.limit + 0.5) end
 M.pct = pct
 -- p percent as 10 cells (filled, empty) and the highlight for the text after them

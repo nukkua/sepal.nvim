@@ -769,7 +769,6 @@ local function screen()
   return { relative = "editor", row = 0, col = 0, style = "minimal", zindex = 1, -- under notifications
     width = vim.o.columns, height = math.max(vim.o.lines - vim.o.cmdheight, 1) }
 end
-M.screen = screen
 
 -- b (a term agent's terminal, an ACP agent's chat) in a full-screen float: no resize, no redraw.
 -- Leaving it (<c-w>w…) hides it

@@ -200,7 +200,7 @@ function M.spin() return SPIN[frame] end
 function M.tick() return ticks end
 local function cfg_icon(...) return require("sepal").icon(...) end
 local NS = vim.api.nvim_create_namespace("sepal.inbox")
-local HELP = "<CR> diff  L land  U undo  B branch  r reply  c continue  o watch/chat  x stop  s swarm  v verify  m model  M models  C clean  · a buffer: dd, yyp, :w"
+local HELP = "<CR> diff  L land  U undo  B branch  r reply  c continue  o watch/chat  a answer  x stop  s swarm  v verify  m model  M models  C clean  · a buffer: dd, yyp, :w"
 local KEYS_NS = vim.api.nvim_create_namespace("sepal.inbox.keys")
 -- the keys that do something on e (the same guards as agent.lua's), then those for the whole inbox;
 -- vim's own (u, za, q) go unsaid: the inbox is a buffer
@@ -212,9 +212,11 @@ function M.keys(e)
   add(not live and not ro and e.result and e.status ~= "landed", "L land")
   add(not live and e.status == "landed", "U undo")
   add(not live and not ro and e.result, "B branch")
-  add(not live and e.session, "r reply")
+  add(not live and (e.session or e.result or e.answer), "r reply")
   add(not live and vim.tbl_contains({ "interrupted", "stopped", "error" }, e.status), "c continue")
-  add(live or e.session, live and "o watch" or "o chat")
+  local chat = package.loaded["sepal.chat"]
+  add(live or chat and chat.get(e.id), live and "o watch" or "o chat")
+  add(agent.asking(e), "a answer")
   add(live, "x stop")
   add(e.kind == "orchestrate" and e.status == "planned", "s swarm")
   add(not live and ((e.status == "ready" or e.status == "landed") and e.result or e.kind == "orchestrate" and e.status == "swarmed"), "v verify")
@@ -289,7 +291,6 @@ local function facts(e)
     f[#f + 1] = e.check .. mark
   end
   if e.status == "running" and e.activity then f[#f + 1] = e.activity end
-  if e.status == "running" and e.subagents and #e.subagents > 0 then f[#f + 1] = ("↳ %d subagent%s"):format(#e.subagents, #e.subagents == 1 and "" or "s") end
   return { s and ("%d file%s"):format(s.files, s.files == 1 and "" or "s") or "", s and "+" .. s.add or "",
     s and "−" .. s.del or "", table.concat(f, "  ") }
 end
@@ -299,9 +300,6 @@ local function details(e)
   local d = {}
   if e.why then d[#d + 1] = e.why end
   if e.error then d[#d + 1] = e.error end
-  if e.status == "running" then
-    for _, a in ipairs(e.subagents or {}) do d[#d + 1] = "↳ " .. a.name end
-  end
   if e.status == "failed" and e.check_out then
     for _, l in ipairs(vim.list_slice(vim.split(vim.trim(e.check_out), "\n"), 1, 3)) do d[#d + 1] = "│ " .. l end
   end
@@ -402,7 +400,7 @@ draw = function()
   -- hidden, it stays loaded: skip it (every tool call of every task redraws); M.open redraws when shown
   if not w then drawn, prev_inbox = nil, nil; return end -- what it showed is stale now: no tick may touch it
   if vim.bo[b].modified then prev_inbox = nil; return end -- your edits wait for :w (or u): a redraw would throw them away
-  local lines, rows, marks, spins, agents, plans = { HELP, "" }, {}, {}, {}, {}, {}
+  local lines, rows, marks, spins, plans = { HELP, "" }, {}, {}, {}, {}
   local row_marks, fold_ranges, spin_rows = {}, {}, {}
   local function mark(row, col, end_col, hl)
     local m = row_marks[row]
@@ -441,11 +439,9 @@ draw = function()
     if f:find("−", 1, true) then for a, z in f:gmatch("()−%d+()") do mark(hrow, #pre + a - 1, #pre + z - 1, "SepalRemoved") end end
     if f:find("✔", 1, true) then for a, z in f:gmatch("()✔()") do mark(hrow, #pre + a - 1, #pre + z - 1, "SepalOk") end end
     if f:find("✘", 1, true) then for a, z in f:gmatch("()✘()") do mark(hrow, #pre + a - 1, #pre + z - 1, "SepalError") end end
-    if f:find("↳ ", 1, true) then for a, z in f:gmatch("()↳ %d+ subagents?()") do mark(hrow, #pre + a - 1, #pre + z - 1, "SepalAgent") end end
     for _, d in ipairs(details(e)) do
       lines[#lines + 1] = "    " .. d; rows[#lines] = e.id
-      if d:match("^↳ ") then agents[#lines] = true -- not dimmed: these are what's running
-      elseif d:match("^· ") then -- nor a decision: what you read, plain text after an accent bullet
+      if d:match("^· ") then -- nor a decision: what you read, plain text after an accent bullet
         plans[#lines] = true
         mark(#lines, 4, 4 + #"·", "SepalAccent")
       elseif d:match("^  ") then -- a file: dimmed, its counts colored like a diff
@@ -460,8 +456,7 @@ draw = function()
     if #lines > hrow then fold_ranges[#fold_ranges + 1] = { hrow, #lines, e.id } end
   end
   for row = 3, #lines do
-    if agents[row] then line_mark(row, "SepalAgent")
-    elseif not marks[row] and not plans[row] and lines[row]:sub(1, 4) == "    " then line_mark(row, "SepalDim") end
+    if not marks[row] and not plans[row] and lines[row]:sub(1, 4) == "    " then line_mark(row, "SepalDim") end
   end
   spun = spins
   drawn = true
@@ -673,12 +668,12 @@ function M.pick_model()
     end)
   end
   sepal.pick_model(e.title .. " model", e.agent and e.agent.model, function(m)
-    local kind = require("sepal.agent").kind
+    local function kind(x) return vim.inspect(x.agent and x.agent.cmd) end -- a chat is its agent's
     local before = kind(e)
     local picked
     if m then
       for _, x in ipairs(sepal.config().agents or {}) do -- an agent's model: the run is that agent's
-        if x.model == m then picked = { cmd = x.cmd, model = x.model, args = x.args } break end
+        if x.model == m then picked = require("sepal.agent").agent_of(x) break end
       end
     end
     if picked then
@@ -716,6 +711,7 @@ function M.open(root)
     vim.keymap.set("n", "c", on(agent.resume), o("Continue a task that was cut short (quit, stopped, crashed)"))
     vim.keymap.set("n", "o", on(agent.open), o("Watch the agent, or open the task's chat"))
     vim.keymap.set("n", "x", on(agent.stop), o("Stop it"))
+    vim.keymap.set("n", "a", on(agent.answer), o("Answer what the agent asks permission for"))
     vim.keymap.set("n", "s", on(agent.swarm), o("Swarm a plan into its tasks"))
     vim.keymap.set("n", "v", on(agent.verify), o("Verify a ready or landed task, or a swarm's tasks"))
     vim.keymap.set("n", "m", M.pick_model, o("Pick the model of the task's next run"))

@@ -59,12 +59,13 @@ end
 function M.open()
   if vim.b.sepal_agent then return M.close() end -- a toggle: from the agent (or a chat) it leaves, like q
   local agent, list = require("sepal.agent"), entries()
-  for _, e in ipairs(list or {}) do if agent.running(e) or e.session then return agent.open(e) end end
+  local chat = require("sepal.chat")
+  for _, e in ipairs(list or {}) do if agent.running(e) or chat.get(e.id) then return agent.open(e) end end
   if list then M.notify("no task has a chat yet") end
 end
 function M.stop()
   local agent, n = require("sepal.agent"), 0
-  for _, e in ipairs(entries() or {}) do if agent.running(e) or agent.chatting(e) then agent.stop(e); n = n + 1 end end
+  for _, e in ipairs(entries() or {}) do if agent.running(e) then agent.stop(e); n = n + 1 end end
   if n == 0 then M.notify("no task is running") end
 end
 -- :Sepal clean: drop the tasks that are over (landed, no changes, undone, stopped, interrupted, answered, swarmed)

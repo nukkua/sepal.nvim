@@ -150,10 +150,9 @@ local function cells(p)
 end
 -- a card's bar row chunks, 10 cells: 70% amber, 90% red (the user's thresholds). No limit is no
 -- denominator, and it says why
-local function bar(u, kind)
+local function bar(u)
   if not u.limit then
-    return { (u.out and fmt(u.used) .. " in · " .. fmt(u.out) .. " out" or fmt(u.used)) .. " · no limit: "
-      .. (agent.AGENT_NAMES[kind] or "the agent") .. " reported none", "SepalDim" }
+    return { (u.out and fmt(u.used) .. " in · " .. fmt(u.out) .. " out" or fmt(u.used)) .. " · no limit: the agent reported none", "SepalDim" }
   end
   local p = pct(u)
   local full, empty, hl = cells(p)
@@ -163,7 +162,6 @@ end
 -- everything card reads of e, as a string: the cache key for its rows
 local function card_sig(e, w, now, C, icons_sig)
   local s, subs, u = e.stat, {}, e.usage
-  for _, a in ipairs(e.subagents or {}) do subs[#subs + 1] = tostring(a.name) end
   if e.status == "planned" then
     for _, p in ipairs(e.plan or {}) do subs[#subs + 1] = tostring(p.model) .. "\2" .. tostring(p.title) end
   end
@@ -171,8 +169,8 @@ local function card_sig(e, w, now, C, icons_sig)
     tostring(e.check), tostring(e.checked), tostring(s and s.files), tostring(s and s.add), tostring(s and s.del),
     tostring(e.activity), table.concat(subs, "\1"), tostring(e.why), tostring(e.error), tostring(e.summary),
     tostring(not e.summary and e.task), #(e.assumptions or {}), tostring(e.model),
-    tostring(u and u.used), tostring(u and u.limit), tostring(u and u.out), tostring(agent.kind(e)),
-    tostring(e.agent and e.agent.cmd), tostring(require("sepal").icon(e.status, "?")),
+    tostring(u and u.used), tostring(u and u.limit), tostring(u and u.out),
+    vim.inspect(e.agent and e.agent.cmd), tostring(require("sepal").icon(e.status, "?")),
     tostring(C.retries), tostring(C.sakura), icons_sig }, "\0")
 end
 
@@ -232,15 +230,11 @@ local function card(e, w, now, C, icons_sig)
       { " " .. age, "SepalDim" } },
   }
   local function row(...) out[#out + 1] = { pad, rail, ... } end
-  -- who works on it, under its name: its model's provider logo, else its agent's logo row
-  if e.model then
-    local l, hl = logo(e.model)
-    row({ l, hl }, { (inbox.fit(" " .. model(e.model), inner - dw(l)):gsub("%s+$", "")), "SepalDim" })
-  else
-    local kind = agent.kind(e)
-    if kind == "pi" then row({ require("sepal").icon("pi", "π"), "SepalDim" }, { " pi", "SepalDim" })
-    elseif kind == "claude" then row({ require("sepal").icon("claude", "✻"), "SepalClaude" }, { " claude", "SepalDim" }) end
-  end
+  -- who works on it, under its name: its model's provider logo, else its agent's command's
+  local c = e.agent and e.agent.cmd or C.cmd
+  local who = e.model and model(e.model) or vim.fs.basename(tostring(type(c) == "table" and c[1] or c))
+  local l, hl = logo(e.model or who)
+  row({ l, hl }, { (inbox.fit(" " .. who, inner - dw(l)):gsub("%s+$", "")), "SepalDim" })
   -- status · try · check
   local meta = { { st[2], st[3], shimmer = live } }
   if HINT[e.status] then meta[#meta + 1] = { "  " .. HINT[e.status], "SepalDim" } end
@@ -251,7 +245,7 @@ local function card(e, w, now, C, icons_sig)
       e.checked == true and "SepalOk" or e.checked == false and "SepalError" or "SepalDim")
   end
   row(unpack(meta))
-  if e.usage then row(bar(e.usage, agent.kind(e))) end -- its context window, kept after the run
+  if e.usage then row(bar(e.usage)) end -- its context window, kept after the run
   local s = e.stat
   if s and s.files > 0 then
     row({ ("%d file%s "):format(s.files, s.files == 1 and "" or "s"), "SepalDim" }, { "+" .. s.add, "SepalAdded" },
@@ -264,12 +258,6 @@ local function card(e, w, now, C, icons_sig)
     end
   end
   if e.status == "running" and e.activity then para(e.activity, "SepalInfo", "→ ", 2) end
-  local subs = e.status == "running" and e.subagents or {}
-  if #subs > 0 then -- in their own color: work fanned out is easy to miss among the dim rows
-    local t = ("↳ %d subagent%s: %s"):format(#subs, #subs == 1 and "" or "s",
-      table.concat(vim.tbl_map(function(a) return a.name end, subs), ", "))
-    row({ (inbox.fit(t, inner):gsub("%s+$", "")), "SepalAgent" })
-  end
   if e.status == "planned" then -- what s starts: each task with its model
     for i, p in ipairs(e.plan or {}) do
       local m = "[" .. (p.model or "default") .. "] "

@@ -144,10 +144,10 @@ function M.remove_worktree(root, dir)
 end
 
 -- what the agent left in its worktree, as a commit on top of base (nil if git failed), to on_done;
--- exclude: paths that aren't its work (what prepare made). In the background: add -A and the first
+-- exclude: paths that aren't its work (what prepare made); .sepal/ (sepal.contract) never is. In the background: add -A and the first
 -- write-tree of a big checkout take a while
 function M.result(root, wt, base, ref, exclude, on_done)
-  bg(wt, { "add", "-A" }, { env = ENV }, function(r)
+  bg(wt, { "add", "-A", "--", ".", ":!.sepal" }, { env = ENV }, function(r)
     if r.code ~= 0 then return on_done(nil) end
     local function tree()
       bg(wt, { "write-tree" }, nil, function(w)

@@ -1,0 +1,136 @@
+-- sepal.swarm — a swarm: a planner reads your repo and plans the work as tasks (sepal.contract
+-- reads its plan), you edit the plan in the inbox, s starts each task with its model, v has the
+-- planner check what they did. Also :Sepal qf (the quickfix list as a plan) and v on a feat.
+
+local M = {}
+local inbox = require("sepal.inbox")
+local contract = require("sepal.contract")
+local function session() return require("sepal.session") end
+local function sepal() return require("sepal") end
+local function C() return require("sepal").config() end
+local function notify(...) return sepal().notify(...) end
+local ERROR = vim.log.levels.ERROR
+local function plural(n, word) return ("%d %s%s"):format(n, word, n == 1 and "" or "s") end
+
+-- "3 tasks: 2 opus, 1 sonnet"
+local function plan_summary(plan)
+  local n, order = {}, {}
+  for _, p in ipairs(plan) do
+    local m = p.model or "default"
+    if not n[m] then order[#order + 1] = m end
+    n[m] = (n[m] or 0) + 1
+  end
+  return plural(#plan, "task") .. ": " .. table.concat(vim.tbl_map(function(m) return n[m] .. " " .. m end, order), ", ")
+end
+M.plan_summary = plan_summary
+
+-- the task that item i of e's plan becomes: its own text, e's check when it has none, and the
+-- plan's other tasks, so it sticks to its part
+function M.subtask(e, i)
+  local plan = e.plan
+  local t = plan[i].task
+  if e.check and not ("\n" .. t):match("\n%s*Done when:") then t = t .. "\n\nDone when: " .. e.check end
+  if #plan > 1 then
+    local o = { "", ("Part of a plan, task %d of %d (the others run in parallel: do only this one):"):format(i, #plan) }
+    for k, p in ipairs(plan) do o[#o + 1] = ("%d. %s"):format(k, p.title) end
+    t = t .. "\n" .. table.concat(o, "\n")
+  end
+  return t
+end
+
+
+-- :Sepal qf: the quickfix list as a planned orchestrate, one task per file (siblings never collide
+-- when landing), no planner. The entry, or nil, why
+function M.plan_from_qf(cwd)
+  local root = require("sepal.git").root(cwd)
+  if not root then return nil, "not in a git repository: a task runs in a git worktree" end
+  local by, order = {}, {}
+  for _, it in ipairs(vim.fn.getqflist()) do
+    if it.bufnr > 0 and vim.api.nvim_buf_is_valid(it.bufnr) then
+      local name = vim.api.nvim_buf_get_name(it.bufnr)
+      local rel = vim.fs.relpath(root, name) or name
+      if not by[rel] then by[rel] = {}; order[#order + 1] = rel end
+      table.insert(by[rel], ("%d: %s"):format(it.lnum, vim.trim(it.text)))
+    end
+  end
+  if #order == 0 then return nil, "the quickfix list is empty" end
+  local items = vim.tbl_map(function(rel)
+    local l = by[rel]
+    return { title = ("fix %s: %s"):format(rel, plural(#l, "item")), model = nil,
+      task = "Goal: fix these in " .. rel .. "\n" .. table.concat(l, "\n") .. "\nFiles:\n- @" .. rel }
+  end, order)
+  local e = session()._entry(("Fix the quickfix list (%d files)"):format(#order), root, nil, "orchestrate")
+  e.plan, e.status, e.check = items, "planned", C().check or (sepal().find_check(root))
+  inbox.changed(e)
+  notify(("◇ plan ready: %s · %s · s in :Sepal inbox makes the tasks, m sets a model"):format(e.title, plan_summary(e.plan)))
+  return e
+end
+
+-- s: a planned orchestrate becomes its tasks, one per item of its plan, each run by the agent with
+-- the item's model (agents option), else by the orchestrate's agent with that model; they land like the orchestrate was sent (<c-c><c-c> by themselves, <c-c><c-w> on L)
+function M.swarm(e)
+  if e.kind ~= "orchestrate" then return notify("only a swarm has a plan to swarm") end
+  if session().running(e) then return notify("it's still planning") end
+  if e.status == "swarmed" then return notify("already swarmed: its tasks are in the inbox") end
+  if e.status ~= "planned" or #(e.plan or {}) == 0 then return notify("it has no plan to swarm: r asks for one") end
+  local specs = {}
+  for i, p in ipairs(e.plan) do
+    local a
+    for _, x in ipairs(p.model and C().agents or {}) do if x.model == p.model then a = vim.deepcopy(x); break end end
+    a = a or vim.tbl_extend("force", e.agent or {}, { model = p.model }) -- no model: the agent's, else models.implement
+    specs[i] = { text = M.subtask(e, i), agent = next(a) and a or nil }
+  end
+  local es, why = session().start_many(specs, e.root, e.land, function(why)
+    e.status, e.swarm = "planned", nil
+    inbox.changed(e)
+    notify(why, ERROR)
+  end)
+  if not es then return notify(why, ERROR) end
+  e.status, e.swarm = "swarmed", vim.tbl_map(function(x) return x.id end, es)
+  inbox.changed(e)
+  notify(("swarm: %s · %s started"):format(e.title, plan_summary(e.plan)))
+end
+
+-- v: the planner checks what each swarmed task did against what it asked of it, in its own chat
+-- (read-only, in a throwaway worktree), on the verify model (see model). The plan stays swarmed.
+-- On a ready or landed feat: a btw on the model you pick (an agent's model runs on that agent) reviews
+-- its changes against its task, in a chat of its own; the feat stays as it is
+function M.verify(e)
+  if session().running(e) then return notify("it's still verifying") end
+  if (e.status == "ready" or e.status == "landed") and e.result then
+    local function run(m)
+      e.verify_model = m
+      inbox.changed(e)
+      local a
+      for _, x in ipairs(C().agents or {}) do if m and x.model == m then a = x break end end
+      a = a or vim.tbl_extend("force", e.agent and session().agent_of(e.agent) or {}, { model = m })
+      local text = table.concat({ "Goal: verify " .. e.title,
+        "Another agent did the task below. Did it do all the task asked, and is it right?",
+        ("Read its changes with `git diff %s %s`; change nothing. Say ok or what's wrong or missing."):format(e.base0 or e.landed and e.landed.from or e.base, e.result),
+        "", "---", "", e.task }, "\n")
+      local _, why = session().start(text, e.root, nil, nil, "btw", a)
+      if why then notify(why, ERROR) end
+    end
+    local v = (C().models or {}).verify -- set: no question each time
+    if v then return run(v) end
+    return require("sepal").pick_model(e.title .. " verify model", e.verify_model, run)
+  end
+  if e.kind ~= "orchestrate" or e.status ~= "swarmed" then return notify("only a swarmed plan or a ready or landed task verifies") end
+  local p = { "Verify the tasks your plan was swarmed into: did each do what you asked of it, and do they fit together?",
+    "Read each one's changes with the git diff under it; change nothing. For each task, say ok or what's wrong or missing,"
+      .. " then what to ask of it to fix that.", "" }
+  for i, id in ipairs(e.swarm or {}) do
+    local t, item = inbox.find(e.root, id), (e.plan or {})[i] or {}
+    if t and session().running(t) then return notify("its tasks are still running: v once they're over") end
+    local ck = t and t.check and t.checked ~= nil and (" · `%s` %s"):format(t.check, t.checked and "passes" or "fails") or ""
+    p[#p + 1] = ("%d. %s · %s%s"):format(i, item.title or t and t.title or "task", t and t.status or "gone from the inbox", ck)
+    if item.task then p[#p + 1] = (item.task:gsub("[^\n]+", "   %0")) end
+    if t and t.result then p[#p + 1] = ("   Changes: git diff %s %s"):format(t.base0 or t.base, t.result) end
+  end
+  p[#p + 1] = contract.notes_for("verify")
+  e.verifying, e.error, e.time = true, nil, os.time()
+  session()._launch(e, table.concat(p, "\n"))
+end
+
+
+return M

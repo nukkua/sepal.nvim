@@ -1,6 +1,6 @@
 -- nvim -l tests/run.lua  (from the repo root)
 local REPO = vim.fn.getcwd()
-local FIXTURES = REPO .. "/tests/fixtures" -- real sessions, recorded; read, never written
+local FIXTURES = REPO .. "/tests/fixtures"
 vim.opt.rtp:prepend(vim.fn.getcwd())
 vim.cmd.runtime("plugin/sepal.lua")
 
@@ -17,148 +17,14 @@ vim.fn.chdir(work)
 local function sh(cmd) return vim.system({ "sh", "-c", cmd }, { cwd = work, text = true }):wait() end
 sh("git init -q && printf 'one\\ntwo\\nthree\\n' > a.txt && git add a.txt && git -c user.name=t -c user.email=t@t commit -qm init")
 vim.env.SEPAL_T = T
-vim.env.CLAUDE_CONFIG_DIR = vim.fs.joinpath(T, "claude") -- drop deletes chats from there
-vim.env.PI_CODING_AGENT_DIR = vim.fs.joinpath(T, "pi") -- Pi's skills and sessions are looked up there
-vim.env.PI_CODING_AGENT_SESSION_DIR = nil
-vim.env.SEPAL_EVENTS = nil
-vim.env.SEPAL_READONLY = nil
-vim.env.PI_DEVIN_FUSION_CHILD = nil
+vim.env.CLAUDE_CONFIG_DIR = vim.fs.joinpath(T, "claude") -- user skills are looked up there
+vim.env.PI_CODING_AGENT_DIR = vim.fs.joinpath(T, "pi")
+for _, k in ipairs({ "SEPAL_FAIL", "SEPAL_HOLD", "SEPAL_EDIT" }) do vim.env[k] = nil end
 
--- replay FILE, shared by the fakes: the fixture's lines to $SEPAL_EVENTS, /tmp/sepal-rec/<dir>
--- rewritten to the run's $PWD and transcript_path to the fake's transcript; after a line number in
--- the space-separated $SEPAL_PAUSE it waits for $SEPAL_T/go (a test's go()), then removes it
-local replay = vim.fs.joinpath(T, "replay.sh")
-local f = assert(io.open(replay, "w"))
-f:write([[
-replay() {
-  n=0
-  while IFS= read -r l; do
-    n=$((n+1))
-    l=$(printf '%s\n' "$l" | sed -e "s|/tmp/sepal-rec/[^\"/]*|$PWD|g" \
-      -e "s|\"transcript_path\":\"[^\"]*\"|\"transcript_path\":\"$SEPAL_EVENTS.jsonl\"|g")
-    printf '%s\n' "$l" >> "$SEPAL_EVENTS"
-    case " $SEPAL_PAUSE " in
-      *" $n "*) while [ ! -f "$SEPAL_T/go" ]; do sleep 0.05; done; rm "$SEPAL_T/go";;
-    esac
-  done < "$1"
-}
-]])
-f:close()
+-- the agent: a scripted ACP agent (tests/fixtures/fake_acp.lua, its env vars there), run by this nvim
+local FAKE = { vim.v.progpath, "--clean", "-l", FIXTURES .. "/fake_acp.lua" }
 
-local function exe(name, body) -- a fake CLI: a real executable, its basename is its agent
-  local p = vim.fs.joinpath(T, "bin", name)
-  local w = assert(io.open(p, "w"))
-  w:write("#!/bin/sh\n. \"$SEPAL_T/replay.sh\"\n" .. body)
-  w:close()
-  vim.uv.fs_chmod(p, 493) -- 0755
-  return p
-end
-
--- a fake Claude Code: logs where it runs, its arguments (without --settings and the prompt) and the
--- prompt (its last argument), reports through the hooks ($SEPAL_EVENTS), runs $SEPAL_EDIT ($SEPAL_FIX
--- when it continues a chat), ends its turn with a reply with assumptions, and stays open like claude.
--- $SEPAL_FAIL=start: dies before starting; =quit: quits mid-turn. $SEPAL_ASK: asks for permission. $SEPAL_HOLD: after its first tool call it waits for a go() (busy until the test lets it go).
--- $SEPAL_REPLY: a file with the transcript line of its reply instead of the usual one.
--- $SEPAL_REPLAY=file: runs $SEPAL_EDIT, then replays that file instead of the usual events
-local claude = exe("claude", [[
-n=$#; i=0; logged=; skip=
-for a; do
-  i=$((i+1))
-  if [ $i -eq $n ]; then prompt=$a
-  elif [ -n "$skip" ]; then skip=; printf '%s' "$a" > "$SEPAL_T/settings"
-  elif [ "$a" = --settings ]; then skip=1
-  else logged="$logged${logged:+ }$a"; fi
-done
-pwd >> "$SEPAL_T/cwd"
-printf '%s\n' "$logged" >> "$SEPAL_T/args"
-printf '%s\n--\n' "$prompt" >> "$SEPAL_T/prompts"
-case "$logged" in *--resume*) resumed=1; echo "the chat so far";; esac
-if [ "$SEPAL_FAIL" = start ]; then echo boom; exit 1; fi
-if [ -n "$SEPAL_TRUST" ]; then echo "Quick safety check: Is this a project you trust?"; read _; fi
-ev() { printf '%s\n' "$1" >> "$SEPAL_EVENTS"; }
-t="$SEPAL_EVENTS.jsonl"
-: > "$t"
-if [ -n "$SEPAL_REPLAY" ]; then
-  if [ -n "$SEPAL_EDIT" ]; then sh -c "$SEPAL_EDIT"; fi
-  replay "$SEPAL_REPLAY"
-  while :; do sleep 1; done
-fi
-ev "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"s1\",\"model\":\"claude-opus-5-5[1m]\",\"transcript_path\":\"$t\"}"
-ev "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"s1\",\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$PWD/a.txt\"}}"
-if [ -n "$SEPAL_SUB" ]; then
-  ev '{"hook_event_name":"SubagentStart","session_id":"s1","agent_id":"a1","agent_type":"Explore"}'
-  ev '{"hook_event_name":"SubagentStart","session_id":"s1","agent_id":"a2","agent_type":"Plan"}'
-  ev '{"hook_event_name":"SubagentStop","session_id":"s1","agent_id":"a1","agent_type":"Explore"}'
-  ev '{"hook_event_name":"SubagentStart","session_id":"s1","agent_id":"a3","agent_type":"general-purpose"}'
-fi
-if [ -n "$SEPAL_HOLD" ]; then while [ ! -f "$SEPAL_T/go" ]; do sleep 0.01; done; rm "$SEPAL_T/go"; fi
-if [ -n "$resumed" ] && [ -n "$SEPAL_FIX" ]; then sh -c "$SEPAL_FIX"; elif [ -n "$SEPAL_EDIT" ]; then sh -c "$SEPAL_EDIT"; fi
-if [ "$SEPAL_FAIL" = quit ]; then exit 1; fi
-if [ -n "$SEPAL_INTERRUPT" ]; then # Esc: no Stop hook, it waits at its prompt
-  sleep 0.2
-  printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","content":"[Request interrupted by user"}]}}' >> "$t"
-  sleep 0.3
-  printf '%s\n' '{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}' >> "$t"
-  while :; do sleep 1; done
-fi
-if [ -n "$SEPAL_ASK" ]; then ev '{"hook_event_name":"Notification","session_id":"s1","message":"Claude needs your permission to use Bash"}'; fi
-if [ -n "$SEPAL_REPLY" ]; then { printf '%s\n' '{"type":"user","message":{"content":"go"}}'; cat "$SEPAL_REPLY"; } > "$t"
-else printf '%s\n' '{"type":"user","message":{"content":"go"}}' '{"type":"assistant","message":{"content":[{"type":"text","text":"Did it.\n\nAssumptions:\n- kept the old API\n- no new deps"}]}}' > "$t"; fi
-ev "{\"hook_event_name\":\"Stop\",\"session_id\":\"s1\",\"transcript_path\":\"$t\"}"
-while :; do sleep 1; done]])
-
--- a fake Pi: logs its arguments (without --extension, whose path goes to pi_ext) and its prompt,
--- reports through $SEPAL_EVENTS, edits, ends its turn and stays open. With --session and no events
--- it is a chat: Pi's missing-cwd prompt, answered here. $SEPAL_INTERRUPT: aborted. $SEPAL_TRUST:
--- the trust prompt. $SEPAL_REPLAY=file: $SEPAL_EDIT, then that file's lines as its events
-local pi = exe("pi", [[
-logged=; prompt=; session=
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --extension) printf '%s\n' "$2" > "$SEPAL_T/pi_ext"; shift 2;;
-    --) shift; prompt=$1; shift;;
-    --session) session=$2; logged="$logged${logged:+ }$1 $2"; shift 2;;
-    *) logged="$logged${logged:+ }$1"; shift;;
-  esac
-done
-printf '%s\n' "$logged" >> "$SEPAL_T/args"
-if [ -n "$prompt" ]; then printf '%s\n--\n' "$prompt" >> "$SEPAL_T/prompts"; fi
-printf '%s\n' "$SEPAL_READONLY" >> "$SEPAL_T/pi_ro"
-if [ -n "$session" ] && [ -z "$SEPAL_EVENTS" ]; then
-  printf 'cwd from session file does not exist\n/gone/wt\n\ncontinue in current cwd\n%s\n' "$PWD"
-  read ans
-  printf '%s\n' continued > "$SEPAL_T/resume_answer"
-  printf 'the chat so far\n'
-  while :; do sleep 1; done
-fi
-if [ -n "$SEPAL_TRUST" ]; then printf 'Trust project folder?\n%s\n' "$PWD"; read _; fi
-ev() { printf '%s\n' "$1" >> "$SEPAL_EVENTS"; }
-if [ -n "$SEPAL_REPLAY" ]; then
-  if [ -n "$SEPAL_EDIT" ]; then sh -c "$SEPAL_EDIT"; fi
-  replay "$SEPAL_REPLAY"
-  while :; do sleep 1; done
-fi
-sid="$PI_CODING_AGENT_DIR/sessions/--wt--/2026_pi1.jsonl"
-mkdir -p "$(dirname "$sid")"
-printf '%s\n' '{"type":"message","message":{"role":"user","content":"go"}}' > "$sid"
-ev "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"$sid\",\"model\":\"devin/fusion\"}"
-ev "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"edit\",\"tool_input\":{\"path\":\"$PWD/a.txt\"}}"
-if [ -n "$SEPAL_INTERRUPT" ]; then
-  sleep 0.1
-  ev "{\"hook_event_name\":\"Stop\",\"session_id\":\"$sid\",\"aborted\":true,\"last_assistant_message\":\"cut short\"}"
-  while :; do sleep 1; done
-fi
-if [ -n "$SEPAL_ASK" ]; then ev '{"hook_event_name":"Notification","message":"Pi needs your input"}'; fi
-if [ -n "$SEPAL_EDIT" ]; then sh -c "$SEPAL_EDIT"; fi
-usage=${SEPAL_USAGE:-'{"input_tokens":42000}'}
-case "$usage" in
-  *context_window*) ev "$usage";;
-  *) ev "{\"context_window\":{\"current_usage\":$usage,\"context_window_size\":1000000}}";;
-esac
-ev "{\"hook_event_name\":\"Stop\",\"session_id\":\"$sid\",\"last_assistant_message\":\"Did it.\n\nAssumptions:\n- used pi\"}"
-while :; do sleep 1; done]])
-
-sepal.setup({ cmd = { claude }, worktrees = vim.fs.joinpath(T, "state") })
+sepal.setup({ cmd = FAKE, worktrees = vim.fs.joinpath(T, "state") })
 
 local fails, n = 0, 0
 local function test(name, fn)
@@ -180,12 +46,14 @@ local function read(p)
   f:close()
   return s
 end
-local function args() return vim.split(vim.trim(read(T .. "/args") or ""), "\n") end
+-- the ACP methods the fake was sent since reset(), one a line ("session/set_mode plan")
+local function acp() return read(T .. "/acp") or "" end
 local function prompts() return read(T .. "/prompts") or "" end
 local function reset()
-  for _, f in ipairs({ "args", "prompts", "cwd", "go" }) do os.remove(T .. "/" .. f) end
-  for _, k in ipairs({ "SEPAL_EDIT", "SEPAL_FIX", "SEPAL_HOLD", "SEPAL_FAIL", "SEPAL_ASK", "SEPAL_TRUST", "SEPAL_INTERRUPT", "SEPAL_SUB",
-    "SEPAL_REPLY", "SEPAL_REPLAY", "SEPAL_PAUSE", "SEPAL_USAGE" }) do vim.env[k] = nil end
+  for _, f in ipairs({ "acp", "prompts", "cwd", "go", "outcomes" }) do os.remove(T .. "/" .. f) end
+  for _, k in ipairs({ "SEPAL_EDIT", "SEPAL_FIX", "SEPAL_HOLD", "SEPAL_FAIL", "SEPAL_ASK", "SEPAL_REPLY", "SEPAL_USAGE",
+    "SEPAL_ACP_ASK", "SEPAL_ACP_ROGUE", "SEPAL_ACP_RESULT", "SEPAL_ACP_PLAN", "SEPAL_ACP_VERDICT", "SEPAL_ACP_NOLOAD",
+    "SEPAL_ACP_VERSION", "SEPAL_ACP_NOMODELS" }) do vim.env[k] = nil end
   local last = require("sepal")._last
   last.kind, last.agent = nil, nil
 end
@@ -303,12 +171,13 @@ test("/name in a task sends the skill along: a SKILL.md path as a pointer to it,
   local skill = vim.fs.joinpath(T, "SKILL.md")
   local f = assert(io.open(skill, "w")); f:write("---\nname: how\n---\n\n# How\nExplore it.\n"); f:close()
   sepal.setup({ skills = { how = skill, why = "Ask why." } })
+  vim.env.SEPAL_ACP_ASK = "read:" .. T .. "/SKILL.md"
   run({ "Goal: /how does a.txt load", "", "Files:", "- @src/how" })
   sepal.setup({ skills = {} })
   local p = prompts()
   assert(p:find("Skill /how: read " .. skill .. " first and follow it; paths in it are relative to " .. T .. "/", 1, true), p)
   assert(not p:find("Explore it.", 1, true) and not p:find("Ask why.", 1, true), p)
-  assert(args()[1]:find("--allowedTools Read(/" .. T .. "/**)", 1, true), args()[1]) -- it can read the skill's folder
+  eq(vim.trim(read(T .. "/outcomes")), "ok") -- it can read the skill's folder
 end)
 
 test("/name finds Claude Code's and Pi's user skills by name; the skills option wins", function()
@@ -396,7 +265,7 @@ test("a task runs in a worktree and lands as unstaged changes, with what the age
   local cwd = vim.trim(read(T .. "/cwd"))
   assert(cwd ~= work and vim.startswith(cwd, vim.fs.joinpath(T, "state")), "the agent ran in " .. cwd)
   eq(vim.uv.fs_stat(cwd), nil, "the worktree was left behind")
-  eq(args(), { "--permission-mode acceptEdits" })
+  eq(acp(), "initialize\nsession/new\nsession/prompt\n")
   local p = prompts()
   assert(p:find("Goal: shout two\n\nFiles:\n- @a.txt\n\n---\n", 1, true), p) -- no empty Constraints: or Done when:
   assert(p:find("Assumptions:", 1, true), "no assumptions asked for")
@@ -838,12 +707,8 @@ test("sepal runs the check itself; when it fails the agent gets the output and t
   vim.env.SEPAL_EDIT, vim.env.SEPAL_FIX = [[echo broken > a.txt]], [[echo fixed > a.txt]]
   local got = run({ "Goal: fix it", "Done when: grep -q fixed a.txt" })
   eq(got[#got], "landed: fix it · 1 file +1 −3 · grep -q fixed a.txt ✔\n· kept the old API\n· no new deps")
-  local a = args()
-  eq(a[1], "--permission-mode acceptEdits --allowedTools Bash(grep -q fixed a.txt)")
-  local allow = vim.json.decode(read(T .. "/settings")).permissions.allow
-  eq({ allow[1], allow[#allow]:match("^Bash%(cd .+ && grep %-q fixed a%.txt%)$") ~= nil }, { "Bash(git status:*)", true })
   assert(prompts():find("never `cd` to its path", 1, true), prompts())
-  eq(vim.endswith(a[2], "--resume s1"), true, a[2])
+  eq(acp(), "initialize\nsession/new\nsession/prompt\ninitialize\nsession/load\nsession/prompt\n") -- the retry resumes its session
   assert(prompts():find("`grep -q fixed a.txt` failed (exit 1)", 1, true), "the agent never got the failure")
   assert(prompts():find("(fix 1 of ", 1, true), "the agent never saw its tries left")
   eq(file("a.txt"), "fixed\n")
@@ -857,7 +722,7 @@ test("a task whose check keeps failing doesn't land", function()
   eq(file("a.txt"), "one\ntwo\nthree\n")
   local e = newest()
   eq({ e.status, e.checked, vim.trim(e.check_out) }, { "failed", false, "nope" })
-  eq(#args(), 2)
+  eq(select(2, acp():gsub("session/prompt", "")), 2)
 end)
 
 test("check: the default for tasks without Done when:", function()
@@ -921,7 +786,7 @@ test("a reply continues the task's chat from what it did, and lands only what's 
   vim.env.SEPAL_FIX = [[printf 'manual\nmore\n' > a.txt]]
   put("a.txt", "manual\n")
   local got = notified(function() agent.continue(e, "add a line"); idle() end)
-  eq(vim.endswith(args()[1], "--resume s1"), true)
+  assert(acp():find("session/load", 1, true), acp())
   assert(vim.startswith(prompts(), "add a line\n"), prompts())
   assert(prompts():find("same rules as before", 1, true) and not prompts():find("How to work on this", 1, true), prompts()) -- its chat has them
   eq(file("a.txt"), "manual\nmore\n")
@@ -938,7 +803,7 @@ test("gc in the review comments a line; gC sends the comments to the agent's cha
   vim.api.nvim_feedkeys("gc", "x", false)
   vim.ui.input = input
   notified(function() vim.api.nvim_feedkeys("gC", "x", false); idle() end)
-  eq(vim.endswith(args()[1], "--resume s1"), true)
+  assert(acp():find("session/load", 1, true), acp())
   assert(prompts():find("Review comments on your changes (path:line: comment), address each one:\n- a.txt:2: say more\n", 1, true), prompts())
   eq(#vim.api.nvim_list_tabpages(), 1, "the review stayed open")
 end)
@@ -994,24 +859,17 @@ test("no changes, an agent that quits, one that never started, and one that asks
   got = notified(function() send({ "Goal: no start" }); idle() end)
   eq(got[2], { "✘ no start: the agent didn't start: boom · :Sepal inbox", vim.log.levels.ERROR })
   vim.env.SEPAL_FAIL, vim.env.SEPAL_ASK = nil, "1"
-  got = notified(function() send({ "Goal: asks" }); idle() end)
-  eq(got[2], { "▲ asks: Claude needs your permission to use Bash · :Sepal open", vim.log.levels.WARN })
-end)
-
-test("a task waiting on Claude Code's trust prompt says so; answering it in :Sepal open lets it go on", function()
-  clean(); reset()
-  vim.env.SEPAL_TRUST = "1"
-  local got = notified(function()
-    send({ "Goal: trust" })
-    vim.wait(2000, function() return newest().activity == "needs you" end)
-    vim.cmd("Sepal open")
-    vim.api.nvim_chan_send(vim.bo.channel, "\r")
-    vim.cmd.stopinsert()
-    idle()
-    vim.cmd("Sepal open") -- watched to its end, so its chat is up in the float: leave it
+  got = notified(function()
+    send({ "Goal: asks" })
+    assert(vim.wait(10000, function() return agent.asking(newest()) end, 10), "it never asked")
   end)
-  eq(got[2], { "▲ trust: Claude Code asks to trust the worktree · :Sepal open", vim.log.levels.WARN })
-  eq(newest().status, "nochange")
+  eq(got[2], { "▲ asks: Bash: curl example.com · a in :Sepal inbox answers", vim.log.levels.WARN })
+  eq(newest().activity, "needs you")
+  local select = vim.ui.select
+  vim.ui.select = function(items, o, cb) eq(o.prompt, "asks: Bash: curl example.com"); cb(items[1]) end
+  notified(function() agent.answer(newest()); idle() end)
+  vim.ui.select = select
+  eq({ newest().status, vim.trim(read(T .. "/outcomes")) }, { "nochange", "ok" })
 end)
 
 test("max_running: the tasks past it wait in a queue and start when one is done", function()
@@ -1078,22 +936,16 @@ test("timeout: an agent past it is stopped and what it did is kept", function()
   assert(msgs(got)[2]:match("^▲ slow: still running after 0%.002 min %(timeout%): stopped"), msgs(got)[2])
 end)
 
-test("budget: a Claude Code turn spending past it is stopped", function()
+test("budget: a turn spending past it is stopped", function()
   clean(); reset()
   sepal.setup({ budget = 0.5 })
   vim.env.SEPAL_HOLD = "1"
-  local got = notified(function()
-    send({ "Goal: pricey" })
-    assert(vim.wait(5000, function() return newest().activity ~= nil end, 5), "the agent never started")
-    local e = newest()
-    local f = assert(io.open(vim.fs.joinpath(T, "state", inbox.key(e.root), e.id) .. ".events", "a"))
-    f:write('{"cost":{"total_cost_usd":0.75}}\n')
-    f:close()
-    idle()
-  end)
+  vim.env.SEPAL_USAGE = '{"used":1000,"size":200000,"cost":{"amount":0.75,"currency":"USD"}}'
+  local got = notified(function() send({ "Goal: pricey" }); idle() end)
   sepal.config().budget = nil
   eq(newest().status, "stopped")
   eq(msgs(got)[2], "▲ pricey: spent $0.75, over budget ($0.50): stopped, what it did is kept · c continues")
+  assert(acp():find("session/cancel", 1, true), acp())
 end)
 
 test("a warning while nvim isn't focused is a desktop notification too", function()
@@ -1109,22 +961,6 @@ test("a warning while nvim isn't focused is a desktop notification too", functio
   end)
   vim.system, vim.fn.executable = sys, ex
   eq(sent, { { "notify-send", "sepal", "needs you" } })
-end)
-
-test("Esc in the agent (no Stop hook) stops the task and keeps what it did", function()
-  clean(); reset()
-  vim.env.SEPAL_INTERRUPT, vim.env.SEPAL_EDIT = "1", [[echo half > a.txt]]
-  local got
-  got = notified(function()
-    send({ "Goal: esc" })
-    vim.wait(400)
-    eq(newest().status, "running", "a tool's output quoting the interrupt counted")
-    idle()
-  end)
-  eq(msgs(got), { "working on it: esc · :Sepal open watches", "stopped: esc" })
-  local e = newest()
-  eq(e.status, "stopped")
-  assert(e.stat and e.stat.files == 1, "what it did was lost")
 end)
 
 test("the inbox lists the tasks and survives a restart", function()
@@ -1394,33 +1230,6 @@ test("a task's chat is saved as soon as it starts: o and r still work after a qu
   inbox._t.reset()
 end)
 
-test("the panel and the inbox show the running subagents: their count, and their names unfolded", function()
-  clean(); reset()
-  vim.env.SEPAL_HOLD, vim.env.SEPAL_SUB = "1", "1"
-  notified(function()
-    send({ "Goal: with helpers" })
-    assert(vim.wait(2000, function()
-      for _, a in ipairs(newest().subagents or {}) do if a.id == "a3" then return true end end
-    end, 20), "the last subagent never started")
-    eq(vim.tbl_map(function(a) return a.name end, newest().subagents), { "Plan", "general-purpose" })
-    vim.cmd("Sepal panel")
-    local pl = vim.api.nvim_buf_get_lines(vim.fn.bufnr("sepal://panel"), 0, -1, false)
-    assert(vim.tbl_contains(pl, " ▎ ↳ 2 subagents: Plan, general-purpose"), vim.inspect(pl))
-    vim.cmd("Sepal panel")
-    vim.cmd("Sepal inbox")
-    local il = vim.api.nvim_buf_get_lines(0, 0, -1, false)
-    assert(il[3]:match("↳ 2 subagents"), il[3])
-    local hl = vim.tbl_map(function(m) return m[4].line_hl_group or m[4].hl_group end,
-      vim.api.nvim_buf_get_extmarks(0, -1, 0, -1, { details = true }))
-    assert(vim.tbl_contains(hl, "SepalAgent"), vim.inspect(hl))
-    assert(vim.tbl_contains(il, "    ↳ Plan") and vim.tbl_contains(il, "    ↳ general-purpose"), vim.inspect(il))
-    vim.cmd("close")
-    go()
-    idle()
-  end)
-  eq(newest().subagents, nil) -- gone when the run is over
-end)
-
 test("q in the agent's last window shows another buffer instead of E444, and the agent keeps working", function()
   clean(); reset()
   vim.env.SEPAL_HOLD = "1"
@@ -1444,7 +1253,7 @@ test("q in the agent's last window shows another buffer instead of E444, and the
   end)
 end)
 
-test(":Sepal open toggles the agent and its chat when it's the only window of a fresh nvim", function()
+test(":Sepal open toggles the agent's chat when it's the only window of a fresh nvim", function()
   clean(); reset()
   local function fresh() -- one tab, one window, one empty buffer
     vim.cmd("silent! tabonly | silent! only | enew")
@@ -1473,20 +1282,11 @@ test(":Sepal open toggles the agent and its chat when it's the only window of a 
     idle()
   end)
   fresh()
-  vim.cmd("Sepal open") -- done: its chat, a spinner until it's printed
-  eq({ vim.b.sepal_agent, vim.bo.buftype }, { true, "nofile" }, "no loading float")
-  vim.wait(1000, function() return vim.bo.buftype == "terminal" end)
+  vim.cmd("Sepal open") -- done: the same chat, kept
+  eq({ vim.b.sepal_agent, vim.bo.buftype }, { true, "nofile" })
   local chat = vim.api.nvim_get_current_buf()
-  eq(vim.bo.buftype, "terminal", "the chat didn't show")
   toggled("chat")
-  eq(vim.api.nvim_get_current_buf(), chat, "toggling the chat started another one")
-  vim.cmd("enew!") -- hidden any other way, it keeps going too
-  vim.wait(50)
-  eq(vim.api.nvim_buf_is_valid(chat), true, "hiding the chat ended it")
-  notified(function() vim.cmd("Sepal stop") end) -- only stopping ends it
-  eq(vim.api.nvim_buf_is_valid(chat), false, ":Sepal stop left the chat running")
-  local leaked = vim.tbl_filter(function(b) return vim.api.nvim_buf_get_name(b):match("^term://.*/state/") end, vim.api.nvim_list_bufs())
-  eq(#leaked, 0, "renamed agent terminals left their old names behind")
+  eq(vim.api.nvim_get_current_buf(), chat, "toggling the chat made another one")
 end)
 
 test("while its worktree is being made, :Sepal open says so and :Sepal stop stops it cleanly", function()
@@ -1506,28 +1306,26 @@ test("while its worktree is being made, :Sepal open says so and :Sepal stop stop
   eq(read(T .. "/prompts"), nil, "the agent ran")
 end)
 
-test(":Sepal open shows the agent at work, and the chat once it's done", function()
+test(":Sepal open shows the agent's chat at work, and keeps it once it's done", function()
   clean(); reset()
   vim.env.SEPAL_HOLD = "1"
+  local id
   notified(function()
     send({ "Goal: watched" })
     assert(vim.wait(5000, function() return newest().activity ~= nil end, 5), "the agent never started")
+    id = newest().id
+    eq(newest().activity, "Edit a.txt") -- its tool call, the worktree's path cut
     vim.cmd("Sepal open")
-    eq({ vim.bo.buftype, vim.api.nvim_buf_get_name(0) }, { "terminal", "sepal://" .. newest().id })
-    eq(vim.wo.number, false, "line numbers on the agent")
-    vim.cmd.stopinsert()
+    eq({ vim.bo.buftype, vim.api.nvim_buf_get_name(0) }, { "nofile", "sepal://chat/" .. id })
+    eq(vim.wo.number, false, "line numbers on the chat")
     go()
     idle()
   end)
   eq(#vim.api.nvim_list_tabpages(), 1, "the agent's tab stayed open")
-  eq(vim.b.sepal_agent, true, "watching it to its end took you out of it") -- its chat comes up in the same float
-  eq(vim.bo.buftype, "terminal", "a spinner instead of the agent's last screen")
-  local id = newest().id
-  vim.wait(4000, function() return #args() == 2 and vim.api.nvim_buf_get_name(0) ~= "sepal://" .. id end)
-  eq({ vim.bo.buftype, args()[2], vim.split(vim.trim(read(T .. "/cwd")), "\n")[2] }, { "terminal", "--resume", work })
-  eq(vim.wo.number, false, "line numbers on the chat")
-  vim.cmd.stopinsert()
-  vim.cmd("bwipeout!")
+  eq(vim.api.nvim_buf_get_name(0), "sepal://chat/" .. id, "watching it to its end took you out of it")
+  local text = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+  assert(text:find("› Goal: watched", 1, true) and text:find("● Edit a.txt", 1, true) and text:find("- no new deps", 1, true), text)
+  sepal.close()
 end)
 
 test("a task that ends while you're elsewhere doesn't open its chat", function()
@@ -1569,9 +1367,8 @@ test("a decision ending in (path:line) shows on that line of the review; an edit
   eq({ agent.where("uses X (a.txt:3)") }, { "a.txt", 3 })
   eq({ agent.where("uses X") }, {})
   clean(); reset()
-  local reply = vim.fs.joinpath(T, "decide.jsonl")
-  vim.fn.writefile({ vim.json.encode({ type = "assistant", message = { content = { { type = "text",
-    text = "Did it.\n\nAssumptions:\n- uses X (a.txt:3)\n- no new deps" } } } }) }, reply)
+  local reply = vim.fs.joinpath(T, "decide.txt")
+  put(reply, "Did it.\n\nAssumptions:\n- uses X (a.txt:3)\n- no new deps")
   vim.env.SEPAL_REPLY, vim.env.SEPAL_EDIT = reply, [[printf 'one\ntwo\nTHREE\n' > a.txt]]
   run({ "Goal: decide" })
   local e = newest()
@@ -1595,37 +1392,6 @@ test("a decision ending in (path:line) shows on that line of the review; an edit
   assert(p:find("Change these decisions", 1, true) and p:find("now: uses Y (a.txt:3)", 1, true), p)
   eq(vim.tbl_contains({ "ready", "landed" }, newest().status), true, newest().status)
   vim.cmd("close")
-end)
-
-test("a reply is read from the transcript's end, past a line that spans a read chunk", function()
-  local reply_of = agent._t.reply_of
-  local early = '{"type":"assistant","message":{"content":[{"type":"text","text":"early"}]}}'
-  local function user() return '{"type":"user","message":{"content":"' .. string.rep("u", 1024) .. '"}}' end
-  local function tr(lines)
-    local p = vim.fn.tempname()
-    local f = assert(io.open(p, "w"))
-    f:write(table.concat(lines, "\n") .. "\n")
-    f:close()
-    return p
-  end
-  local big = string.rep("b", 100 * 1024) -- wider than a read chunk: it takes a retry to see it whole
-  local lines = { early }
-  for _ = 1, 200 do lines[#lines + 1] = user() end
-  lines[#lines + 1] = '{"type":"assistant","message":{"content":[{"type":"text","text":"' .. big .. '"}]}}'
-  lines[#lines + 1] = user()
-  eq(reply_of({ transcript_path = tr(lines) }), big)
-  table.remove(lines, #lines - 1) -- only the early assistant line, ~200KB of user lines before the end
-  table.remove(lines, #lines)
-  eq(reply_of({ transcript_path = tr(lines) }), "early")
-  eq(reply_of({ last_assistant_message = "from the hook", transcript_path = tr(lines) }), "from the hook")
-end)
-
-test("a tool call's activity is its name and first string field: a Bash command counts", function()
-  local about = agent._t.about
-  eq(about({ name = "Bash", input = { command = "make test", description = "run tests" } }, work), "Bash make test")
-  eq(about({ name = "Task", input = { description = "explore" } }, work), "Task explore")
-  eq(about({ name = "Edit", input = { file_path = work .. "/a.txt" } }, work), "Edit a.txt")
-  eq(about({ name = "Read", input = {} }, work), "Read")
 end)
 
 test("a removed worktree's path is free at once; the checkout and git's record of it go in the background", function()
@@ -1802,14 +1568,6 @@ test("notify: info goes to fidget, warnings to vim.notify", function()
   eq(got, { { "fidget", "task sent", vim.log.levels.INFO, "sepal" }, { "notify", "the task is empty", vim.log.levels.WARN, "sepal" } })
 end)
 
-test("auto_mode: every run in Claude Code's auto mode, instead of args' permission mode", function()
-  clean(); reset()
-  sepal.config().auto_mode = true
-  run({ "Goal: shout two" })
-  sepal.config().auto_mode = false
-  eq(args(), { "--permission-mode auto" })
-end)
-
 test("notify: held while in the agent, shown once you leave it", function()
   local got, notify = {}, vim.notify
   vim.notify = function(msg) got[#got + 1] = msg end -- a notifier plugin
@@ -1901,7 +1659,7 @@ test("<c-c><c-a> picks the model a draft runs on, from the list or typed", funct
     vim.api.nvim_feedkeys(vim.keycode("<c-c><c-c>"), "tx", false)
     idle()
   end)
-  assert(args()[1]:find("--model sonnet", 1, true), args()[1])
+  assert(acp():find("session/set_config_option sonnet", 1, true), acp())
   eq(newest().agent.model, "sonnet")
   sepal.task()
   shots = picker_shots({ "o" })
@@ -1932,8 +1690,9 @@ test("<c-c><c-p> pastes the clipboard's image, the agent may read just that", fu
   assert(img, lines[#lines])
   eq(vim.fn.readfile(img, "b"), { "png" })
   vim.api.nvim_feedkeys(vim.keycode("<c-c><c-k>"), "tx", false)
+  vim.env.SEPAL_ACP_ASK = "read:" .. img
   run({ "Goal: match the mockup", "", "Files:", "- @" .. img, "- @a.txt" })
-  eq(args()[1], "--permission-mode acceptEdits --allowedTools Read(/" .. img .. ")")
+  eq(vim.trim(read(T .. "/outcomes")), "ok") -- read outside its worktree: allowed, it's listed
   -- a discarded draft's image, over a day old, goes on the next paste; the task's stays until it's dropped
   local old = vim.fs.joinpath(agent.PASTES, "paste-1.png")
   vim.fn.writefile({ "png" }, old)
@@ -1941,15 +1700,8 @@ test("<c-c><c-p> pastes the clipboard's image, the agent may read just that", fu
   vim.uv.fs_utime(img, os.time() - 2 * 86400, os.time() - 2 * 86400)
   agent.sweep_pastes()
   eq({ vim.uv.fs_stat(old) == nil, vim.uv.fs_stat(img) ~= nil }, { true, true })
-  -- and its chat in Claude Code's folder, with the project dir it leaves empty; another chat stays
-  local proj = vim.fs.joinpath(vim.env.CLAUDE_CONFIG_DIR, "projects", "-wt")
-  vim.fn.mkdir(vim.fs.joinpath(proj, newest().session, "subagents"), "p")
-  vim.fn.writefile({}, vim.fs.joinpath(proj, newest().session .. ".jsonl"))
-  local other = vim.fs.joinpath(vim.env.CLAUDE_CONFIG_DIR, "projects", "-repo", "other.jsonl")
-  vim.fn.mkdir(vim.fs.dirname(other), "p"); vim.fn.writefile({}, other)
   agent.drop(newest())
   eq(vim.uv.fs_stat(img), nil)
-  eq({ vim.uv.fs_stat(proj) == nil, vim.uv.fs_stat(other) ~= nil }, { true, true })
 end)
 
 test("task opens the template above, <c-c><c-f> adds files with fff", function()
@@ -1997,7 +1749,7 @@ test("status: what's running, ready and needs you, for the statusline; User Sepa
   local prender = panel.render
   panel.render = function(...) renders = renders + 1; return prender(...) end -- draw calls it each render
   local au = vim.api.nvim_create_autocmd("User", { pattern = "SepalChanged", callback = function() events = events + 1 end })
-  vim.env.SEPAL_SUB, vim.env.SEPAL_HOLD = "1", "1"
+  vim.env.SEPAL_HOLD = "1"
   vim.env.SEPAL_EDIT = [[printf 'one\nTWO\nthree\n' > a.txt]]
   local seen = {}
   notified(function()
@@ -2105,7 +1857,7 @@ test("c continues a task nvim quit on: what its worktree had is kept, the agent 
   sh(("git worktree add -q --detach %q %s && printf 'half\\n' > %q/c.txt"):format(wt, e.base, wt))
   reset()
   local got = msgs(notified(function() agent.resume(e); idle() end))
-  eq(vim.endswith(args()[1], "--resume s1"), true)
+  assert(acp():find("session/load", 1, true), acp())
   assert(vim.startswith(prompts(), "You were interrupted."), prompts())
   eq(e.status, "ready")
   eq(vim.tbl_contains(e.stat.list, "c.txt +1 −0"), true, vim.inspect(e.stat.list))
@@ -2210,13 +1962,13 @@ test("c starts over a task that never got its agent going; x keeps what the agen
     agent.stop(e)
     idle()
   end)
-  eq(vim.endswith(args()[1], "--resume s1"), false)
+  assert(not acp():find("session/load", 1, true), acp())
   assert(vim.startswith(prompts(), "Goal: never went\n"), prompts())
   assert(prompts():find("How to work on this", 1, true), prompts()) -- a new chat: the rules in full
   eq({ e.status, e.stat and e.stat.list }, { "stopped", { "d.txt +1 −0" } })
 end)
 
-test(":Sepal task g: a guide runs read-only in your repo and answers with a guide, no check", function()
+test(":Sepal task g: a guide runs read-only in a throwaway worktree and answers with a guide, no check", function()
   clean(); reset()
   key("g")
   sepal.pick()
@@ -2227,12 +1979,12 @@ test(":Sepal task g: a guide runs read-only in your repo and answers with a guid
   idle()
   local e = newest()
   eq({ e.kind, e.status, e.check }, { "guide", "answered", nil })
-  eq(args()[1], "--permission-mode plan --disallowedTools ExitPlanMode")
-  eq(vim.split(vim.trim(read(T .. "/cwd")), "\n")[1], work)
+  local cwd = vim.trim(read(T .. "/cwd"))
+  assert(cwd ~= work and vim.startswith(cwd, vim.fs.joinpath(T, "state")) and not vim.uv.fs_stat(cwd), cwd)
   assert(prompts():find("an implementation guide, not an", 1, true), prompts())
 end)
 
-test(":Sepal task picks the kind: b asks a btw in your repo, read-only, with its model; f implements", function()
+test(":Sepal task picks the kind: b asks a btw read-only, with its model; f implements", function()
   clean(); reset()
   sepal.setup({ max_running = 1 })
   vim.env.SEPAL_HOLD = "1" -- both hold: the btw still starts first, the feat is making its worktree
@@ -2252,10 +2004,8 @@ test(":Sepal task picks the kind: b asks a btw in your repo, read-only, with its
   eq({ e.kind, e.status, e.answer, e.check }, { "btw", "answered", "Did it.\n\nAssumptions:\n- kept the old API\n- no new deps", nil })
   eq(got[1], "asking: how does landing work? · :Sepal open watches")
   assert(vim.tbl_contains(got, "● how does landing work?: Did it. · <CR> in :Sepal inbox reads it"), vim.inspect(got))
-  -- plan: Claude Code's read-only mode; it started first: the other was still making its worktree
-  eq(args()[1], "--permission-mode plan --disallowedTools ExitPlanMode --model sonnet")
-  eq(vim.split(vim.trim(read(T .. "/cwd")), "\n")[1], work) -- your repo itself, no worktree
-  eq(vim.uv.fs_stat(work) ~= nil and file("a.txt"), "one\ntwo\nthree\n")
+  assert(acp():find("session/set_config_option sonnet", 1, true), acp())
+  eq(file("a.txt"), "one\ntwo\nthree\n")
   sepal.setup({ max_running = 2 })
   assert(prompts():find("not a change", 1, true), prompts())
   require("sepal.review").show(e)
@@ -2301,7 +2051,8 @@ test(":Sepal task picks the kind: b asks a btw in your repo, read-only, with its
     vim.api.nvim_feedkeys(vim.keycode("<c-c><c-c>"), "tx", false)
     idle()
   end)
-  eq({ newest().status, args() }, { "landed", { "--permission-mode acceptEdits --model opus" } })
+  eq(newest().status, "landed")
+  eq(acp(), "initialize\nsession/new\nsession/set_config_option opus\nsession/prompt\n")
   sepal.setup({ models = {} })
   notified(function() key("x"); sepal.pick() end) -- any other key: no draft
   eq(task_buf(), nil)
@@ -2340,10 +2091,9 @@ test("s (swarm) orchestrates: the agent plans the tasks and their models; edit t
   local cmd = sepal.config().cmd
   sepal.config().agents = { { cmd = cmd, name = "claude" }, { cmd = cmd, model = "opus", name = "lead" },
     { cmd = cmd, model = "sonnet", name = "review" }, { cmd = cmd, model = "haiku" } }
-  local reply = vim.fs.joinpath(T, "plan.jsonl")
-  vim.fn.writefile({ vim.json.encode({ type = "assistant", message = { content = { { type = "text", text = table.concat({
-    "Two parts.", "", "Plan:", "1. [opus] Shout two", "   Goal: upper case line two", "   Done when: `test -n ok`",
-    "   Files:", "   - @a.txt", "2. [haiku] Add b", "   Goal: add b.txt", "", "Assumptions:", "- two tasks are enough" }, "\n") } } } }) }, reply)
+  local reply = vim.fs.joinpath(T, "plan.txt")
+  put(reply, table.concat({ "Two parts.", "", "Plan:", "1. [opus] Shout two", "   Goal: upper case line two", "   Done when: `test -n ok`",
+    "   Files:", "   - @a.txt", "2. [haiku] Add b", "   Goal: add b.txt", "", "Assumptions:", "- two tasks are enough" }, "\n"))
   vim.env.SEPAL_REPLY = reply
   local got = msgs(notified(function()
     key("s", "1")
@@ -2358,8 +2108,7 @@ test("s (swarm) orchestrates: the agent plans the tasks and their models; edit t
     "◇ plan ready: shout and add · 2 tasks: 1 opus, 1 haiku · s in :Sepal inbox makes the tasks, m sets a model" })
   eq({ e.kind, e.status, e.check, e.assumptions }, { "orchestrate", "planned", "true", { "two tasks are enough" } })
   eq(vim.tbl_map(function(p) return { p.title, p.model } end, e.plan), { { "Shout two", "opus" }, { "Add b", "haiku" } })
-  eq(args(), { "--permission-mode plan --disallowedTools ExitPlanMode --allowedTools Bash(true)" }) -- read-only, in your repo
-  eq(vim.split(vim.trim(read(T .. "/cwd")), "\n")[1], work)
+  assert(vim.trim(read(T .. "/cwd")) ~= work) -- read-only, in a throwaway worktree
   assert(prompts():find("only from these: opus, sonnet, haiku (or default", 1, true), prompts())
   eq(sepal.status(), "●1") -- waits for you, like a task ready to land
   vim.cmd("Sepal panel")
@@ -2381,7 +2130,7 @@ test("s (swarm) orchestrates: the agent plans the tasks and their models; edit t
   local shots = picker_shots({ "q" })
   vim.cmd("normal m")
   eq(#shots, 1)
-  eq(shots[1].lines, { "  2  ✻ lead     opus  ●", "  3  ✻ review   sonnet", "  4  ✻ claude   haiku", "", "  d    default", "  o    other…" })
+  eq(shots[1].lines, { "  2  ✻ lead     opus  ●", "  3  ✻ review   sonnet", "  4  ✻ nvim     haiku", "", "  d    default", "  o    other…" })
   eq({ shots[1].title, shots[1].config.relative }, { "sepal · task 1 model", "" })
   eq(shots[1].wrap, false)
   eq(vim.tbl_contains(marked_texts(shots[1], 0, "SepalAccent"), "2"), true)
@@ -2414,9 +2163,7 @@ test("s (swarm) orchestrates: the agent plans the tasks and their models; edit t
   eq(vim.tbl_map(function(x) return { x.title, x.status, x.check } end, vim.list_slice(l, 1, 2)),
     { { "upper case line two", "landed", "test -n ok" }, { "add b.txt", "landed", "true" } })
   eq(l[1].base0, l[2].base0) -- one snapshot (base moves on when a task lands)
-  local a = args()
-  table.sort(a)
-  eq(a, { "--permission-mode acceptEdits --allowedTools Bash(test -n ok)", "--permission-mode acceptEdits --model sonnet --allowedTools Bash(true)" })
+  eq({ select(2, acp():gsub("session/set_config_option sonnet", "")), select(2, acp():gsub("session/set_config_option", "")) }, { 1, 1 })
   assert(prompts():find("Part of a plan, task 2 of 2", 1, true), prompts())
   eq(msgs(notified(function() agent.swarm(e) end)), { "already swarmed: its tasks are in the inbox" })
   -- v: the planner verifies its tasks, read-only, on the verify model m picked; the plan stays swarmed
@@ -2425,7 +2172,7 @@ test("s (swarm) orchestrates: the agent plans the tasks and their models; edit t
   got = msgs(notified(function() agent.verify(e); idle() end))
   eq({ e.status, e.verifying }, { "swarmed", nil })
   assert(got[1]:match("^✔ verified: shout and add: Did it%."), got[1])
-  eq(args(), { "--permission-mode plan --disallowedTools ExitPlanMode --model haiku --allowedTools Bash(true) --resume s1" }) -- in the planner's chat
+  eq(acp(), "initialize\nsession/load\nsession/set_config_option haiku\nsession/prompt\n") -- in the planner's chat
   local pr = prompts()
   assert(pr:find("1. Shout two · landed · `test -n ok` passes", 1, true) and pr:find("   Changes: git diff " .. l[1].base0 .. " " .. l[1].result, 1, true), pr)
   assert(e.verdict:find("Did it.", 1, true), e.verdict)
@@ -2437,7 +2184,7 @@ test("s (swarm) orchestrates: the agent plans the tasks and their models; edit t
   sepal.pick_model = pick
   local v = inbox.list(work)[1]
   eq({ t.status, t.verify_model, v.kind, v.title, v.status }, { "landed", "opus", "btw", "verify upper case line two", "answered" })
-  assert(args()[1]:find("^%-%-permission%-mode plan .*%-%-model opus"), args()[1])
+  assert(acp():find("session/set_config_option opus", 1, true), acp())
   assert(prompts():find("git diff " .. t.base0 .. " " .. t.result, 1, true), prompts())
   eq(msgs(notified(function() agent.verify({ id = "x", status = "failed" }) end)), { "only a swarmed plan or a ready or landed task verifies" })
   sepal.clean()
@@ -2450,13 +2197,12 @@ test("a 1-task swarm starts by itself: it lands like it was sent", function()
   clean(); reset()
   local cmd = sepal.config().cmd
   sepal.config().agents = { { cmd = cmd, name = "claude" }, { cmd = cmd, model = "sonnet" } }
-  local reply = vim.fs.joinpath(T, "one-plan.jsonl")
-  vim.fn.writefile({ vim.json.encode({ type = "assistant", message = { content = { { type = "text", text = table.concat({
-    "One part.", "", "Plan:", "1. [sonnet] Add b", "   Goal: add b.txt" }, "\n") } } } }) }, reply)
+  local reply = vim.fs.joinpath(T, "one-plan.txt")
+  put(reply, "One part.\n\nPlan:\n1. [sonnet] Add b\n   Goal: add b.txt")
   local function send_one(send_key)
     reset()
     vim.env.SEPAL_REPLY = reply
-    vim.env.SEPAL_EDIT = [[case "$PWD" in */work) ;; *) echo hi > b.txt ;; esac]]
+    vim.env.SEPAL_EDIT = [[echo hi > b.txt]] -- the planner's is a throwaway worktree
     return msgs(notified(function()
       key("s", "1")
       sepal.pick()
@@ -2481,7 +2227,7 @@ test("a 1-task swarm starts by itself: it lands like it was sent", function()
   local l = inbox.list(work)
   eq(l[1].id, e.swarm[1])
   eq({ l[1].status, l[1].check }, { "landed", "true" })
-  assert(vim.tbl_contains(args(), "--permission-mode acceptEdits --model sonnet --allowedTools Bash(true)"), vim.inspect(args()))
+  assert(acp():find("session/set_config_option sonnet", 1, true), acp())
   assert(not prompts():find("Part of a plan", 1, true), prompts())
   eq(file("b.txt"), "hi\n")
 
@@ -2535,7 +2281,7 @@ test("m on a queued task sets the model it starts on", function()
   sepal.setup({ max_running = 1 })
   vim.env.SEPAL_HOLD = "1"
   send({ "Goal: first" })
-  assert(vim.wait(4000, function() return (read(T .. "/args") or "") ~= "" end, 10), "the first task never started")
+  assert(vim.wait(4000, function() return newest().activity ~= nil end, 10), "the first task never started")
   vim.env.SEPAL_HOLD = nil -- only the first one holds; it was already started
   send({ "Goal: queued" })
   vim.cmd("Sepal inbox")
@@ -2553,13 +2299,14 @@ test("m on a queued task sets the model it starts on", function()
   vim.cmd("close")
   go()
   idle()
-  eq(args()[2], "--permission-mode acceptEdits --model sonnet")
+  eq(select(2, acp():gsub("session/set_config_option sonnet", "")), 1)
   sepal.setup({ max_running = slots })
 end)
 
-test("m picking an agent's model adopts that agent; a kind change drops the session", function()
+test("m picking an agent's model adopts that agent; another cmd drops the session", function()
   clean(); reset()
   local C = sepal.config()
+  local claude, pi = "claude-agent-acp", "pi-acp"
   C.agents = { { cmd = { claude } }, { cmd = { pi }, model = "devin/fusion" } }
   local function add(id, session, a)
     local x = { id = id, root = work, title = id, task = "", status = "landed", time = os.time(), session = session, agent = a }
@@ -2623,13 +2370,13 @@ test(":Sepal task shows who works on it: each kind's or agent's provider logo an
   sepal.pick()
   local btw = draft()
   eq(#shots, 1)
-  eq(shots[1].lines, { "  s  swarm  ✻ claude", "  f  feat   ✻ opus 5.5",
-    "  b  btw    ✻ sonnet", "  g  guide  ✻ claude" })
+  eq(shots[1].lines, { "  s  swarm  ◇ nvim", "  f  feat   ✻ opus 5.5",
+    "  b  btw    ✻ sonnet", "  g  guide  ◇ nvim" }) -- no model: the cmd's name
   eq({ shots[1].title, shots[1].config.relative }, { "sepal", "" })
   eq(shots[1].wrap, false)
   eq(vim.tbl_contains(marked_texts(shots[1], 0, "SepalAccent"), "s"), true)
-  eq(vim.tbl_contains(marked_texts(shots[1], 0, "SepalClaude"), "✻"), true)
-  eq(vim.tbl_contains(marked_texts(shots[1], 0, "SepalDim"), "claude"), true)
+  eq(vim.tbl_contains(marked_texts(shots[1], 1, "SepalClaude"), "✻"), true)
+  eq(vim.tbl_contains(marked_texts(shots[1], 0, "SepalDim"), "nvim"), true)
   picker_closed(shots[1])
   sepal.setup({ agents = { { cmd = "claude", name = "claude" },
     { cmd = "pi", model = "devin/fusion", name = "fusion review" }, { cmd = "pi", model = "devin/fusion:high" },
@@ -2642,12 +2389,12 @@ test(":Sepal task shows who works on it: each kind's or agent's provider logo an
   vim.o.columns = columns
   if not ok then error(err, 0) end
   local gpt = draft()
-  sepal.setup({ models = {}, agents = nil })
+  sepal.setup({ models = {} }); sepal.config().agents = nil
   eq(#shots, 2)
   eq(shots[1].lines, { "  s  swarm", "  f  feat", "  b  btw  ●", "  g  guide" }) -- b, picked above
   eq(shots[2].lines, { "  1  ✻ claude", "  2  ❖ fusion review  fusion",
-    "  3  ❖ pi" .. (" "):rep(13) .. "fusion high", "  t  ֎ pi" .. (" "):rep(13) .. "gpt 5",
-    "  5  π pi", "  6  ✻ opus" .. (" "):rep(11) .. "opus 5.5" })
+    "  3  ❖ pi-acp" .. (" "):rep(9) .. "fusion high", "  t  ֎ pi-acp" .. (" "):rep(9) .. "gpt 5",
+    "  5  π pi-acp", "  6  ✻ opus" .. (" "):rep(11) .. "opus 5.5" })
   eq(shots[2].title, "sepal · feat")
   eq({ shots[2].width, shots[2].height, shots[2].wrap }, { 40, 8, false })
   local function detail_col(line, detail)
@@ -2681,7 +2428,7 @@ end)
 
 test(":Sepal task: <CR> picks the kind and agent picked last again", function()
   clean(); reset()
-  sepal.setup({ agents = { { cmd = { claude }, name = "claude" }, { cmd = { pi }, name = "pi" } } })
+  sepal.setup({ agents = { { cmd = { "claude-agent-acp" }, name = "claude" }, { cmd = { "pi-acp" }, name = "pi" } } })
   key("g", "2")
   sepal.pick()
   vim.api.nvim_feedkeys(vim.keycode("<c-c><c-k>"), "tx", false)
@@ -2690,63 +2437,10 @@ test(":Sepal task: <CR> picks the kind and agent picked last again", function()
   local b = task_buf()
   eq({ vim.b[b].sepal_kind, vim.b[b].sepal_who[3] }, { "guide", "pi" })
   vim.api.nvim_feedkeys(vim.keycode("<c-c><c-k>"), "tx", false)
-  sepal.setup({ agents = nil })
+  sepal.config().agents = nil
 end)
 
-test("effort passes --effort for the kind to Claude Code, not to Pi", function()
-  clean(); reset()
-  sepal.setup({ effort = { implement = "high" } })
-  run({ "Goal: effort", "Done when: true" })
-  assert(args()[1]:find("%-%-effort high"), args()[1])
-  -- v on a ready task: a btw on verify's effort, not btw's
-  sepal.setup({ effort = { btw = "low", verify = "max" }, models = { verify = "opus" } })
-  local e = newest()
-  e.status, e.result = "ready", e.result or e.base
-  reset()
-  agent.verify(e); idle()
-  assert(args()[1]:find("%-%-effort max"), args()[1])
-  sepal.setup({ effort = {}, models = {} })
-end)
-
-test(":Sepal task asks which agent with agents set: Pi runs its extension; Esc is caught as aborted", function()
-  clean(); reset()
-  sepal.setup({ agents = { { cmd = { claude }, name = "claude" }, { cmd = { pi }, model = "devin/fusion", args = { "--sandbox" } } } })
-  vim.env.SEPAL_EDIT, vim.env.SEPAL_ASK = [[echo pi > a.txt]], "1"
-  local got = msgs(notified(function()
-    key("f", "2")
-    sepal.pick()
-    vim.api.nvim_buf_set_lines(task_buf(), 0, -1, false, { "Goal: by pi", "", "Done when: true" })
-    vim.api.nvim_feedkeys(vim.keycode("<c-c><c-c>"), "tx", false)
-    idle()
-  end))
-  local e = newest()
-  local session = vim.fs.joinpath(T, "pi", "sessions", "--wt--", "2026_pi1.jsonl")
-  eq({ e.status, e.session, e.model, e.agent, file("a.txt") },
-    { "landed", session, "devin/fusion", { cmd = { pi }, model = "devin/fusion", args = { "--sandbox" } }, "pi\n" })
-  eq(args(), { "--sandbox --model devin/fusion" })
-  eq(vim.trim(read(T .. "/pi_ext") or ""), agent._t.pi_ext)
-  assert(vim.tbl_contains(got, "▲ by pi: Pi needs your input · :Sepal open"), vim.inspect(got))
-  assert(vim.tbl_contains(got, "landed: by pi · 1 file +1 −3 · true ✔\n· used pi"), vim.inspect(got))
-  -- its chat: Pi's missing-cwd prompt (the worktree's gone) is answered: continue, this once
-  vim.cmd("Sepal open")
-  vim.wait(4000, function() return vim.bo.buftype == "terminal" end)
-  eq(vim.bo.buftype, "terminal", "the chat didn't show")
-  local chat = vim.api.nvim_get_current_buf()
-  vim.wait(4000, function()
-    return table.concat(vim.api.nvim_buf_get_lines(chat, 0, -1, false)):find("the chat so far", 1, true) ~= nil
-  end)
-  assert(table.concat(vim.api.nvim_buf_get_lines(chat, 0, -1, false)):find("the chat so far", 1, true), "no chat text")
-  eq(vim.trim(read(T .. "/resume_answer") or ""), "continued")
-  vim.cmd.stopinsert()
-  vim.cmd("bwipeout!")
-  clean(); reset()
-  vim.env.SEPAL_INTERRUPT = "1"
-  notified(function() agent.start("Goal: cut short", work, "auto", nil, nil, { cmd = { pi } }); idle() end)
-  eq(newest().status, "stopped")
-  sepal.setup({ agents = false })
-end)
-
--- the context bar, from the recorded sessions: what each CLI emitted, and what it printed for it
+-- the context bar: what the panel shows
 local function lines_of(p) return vim.split(vim.trim(assert(read(p), p)), "\n") end
 local function panel_lines()
   return vim.api.nvim_buf_get_lines(vim.fn.bufnr("sepal://panel"), 0, -1, false)
@@ -2766,53 +2460,38 @@ local function has_bar() -- a bar row of a card: cells or a "no limit"
   for _, l in ipairs(panel_lines()) do if vim.startswith(l, " ▎ █") or vim.startswith(l, " ▎ ░") or l:find("no limit", 1, true) then return l end end
 end
 
-test("the card's context bar is Claude Code's statusLine: none yet, its numbers, over the limit, a reset; the header shows the fullest", function()
+test("the card's context bar is the agent's usage_update: its numbers, over the limit; the header shows it while running", function()
   clean(); reset()
-  local ev, sl = lines_of(FIXTURES .. "/claude/events.jsonl"), lines_of(FIXTURES .. "/claude/statusline.jsonl")
-  local four = vim.json.decode(sl[4])
-  local u = four.context_window.current_usage
-  local function sized(sum, size) -- line 4, its cache reads making the sum, in a window of size
-    local d = vim.deepcopy(four)
-    d.context_window.current_usage.cache_read_input_tokens = sum - u.input_tokens - u.cache_creation_input_tokens
-    d.context_window.context_window_size = size
-    return vim.json.encode(d)
-  end
-  local feed = vim.fs.joinpath(T, "claude-feed.jsonl")
-  local w = assert(io.open(feed, "w"))
-  w:write(table.concat({ ev[1], sl[1], ev[3], ev[5], sl[2], sl[3], sl[4], sized(1100000, 1000000), sized(150000, 200000), ev[7] }, "\n") .. "\n")
-  w:close()
-  vim.env.SEPAL_REPLAY, vim.env.SEPAL_PAUSE, vim.env.SEPAL_EDIT = feed, "2 7 8 9", [[echo x > a.txt]]
   vim.cmd("Sepal panel")
-  notified(function()
-    send({ "Goal: fed" })
-    local e = newest()
-    assert(vim.wait(5000, function() return e.session ~= nil end, 10), "no SessionStart")
-    vim.wait(300)
-    eq({ e.usage, has_bar() }, { nil, nil }) -- statusLine's first line has no current_usage yet
-    go()
-    assert(vim.wait(5000, function() return e.usage and e.usage.used == 39149 end, 10), vim.inspect(e.usage))
-    eq(e.usage, { used = 39149, limit = four.context_window.context_window_size })
-    eq(require("sepal.panel").pct(e.usage), four.context_window.used_percentage) -- Claude Code's own percent
-    eq(has_bar(), " ▎ ░░░░░░░░░░ 39.1k/1M · 4%")
+  local function fed(usage, title, f)
+    reset()
+    vim.env.SEPAL_HOLD, vim.env.SEPAL_USAGE, vim.env.SEPAL_EDIT = "1", usage, [[echo x > a.txt]]
+    notified(function()
+      send({ "Goal: " .. title })
+      local e = newest()
+      assert(vim.wait(5000, function() return e.usage ~= nil end, 10), "no usage: " .. vim.inspect({ e.title, e.status, e.error, e.activity }))
+      f(e)
+      go()
+      idle()
+    end)
+  end
+  fed('{"used":39149,"size":1000000}', "fed", function(e)
+    eq(e.usage, { used = 39149, limit = 1000000 })
+    assert(vim.wait(1000, function() return has_bar() == " ▎ ░░░░░░░░░░ 39.1k/1M · 4%" end, 10), tostring(has_bar()))
     eq(panel_lines()[3], " ░░░░░░░░░░ 4% context · fed")
-    go()
-    assert(vim.wait(5000, function() return e.usage.used == 1100000 end, 10), vim.inspect(e.usage))
-    eq(has_bar(), " ▎ ██████████ 1.1M/1M · 110% · over the limit") -- the card's cache refreshed
-    assert(vim.tbl_contains(hl_on(has_bar()), "SepalError"), vim.inspect(hl_on(has_bar())))
-    eq(panel_lines()[3], " ██████████ 110% context · fed")
-    go()
-    assert(vim.wait(5000, function() return e.usage.limit == 200000 end, 10), vim.inspect(e.usage))
-    eq(has_bar(), " ▎ ████████░░ 150k/200k · 75%")
-    assert(vim.tbl_contains(hl_on(has_bar()), "SepalWarn"), vim.inspect(hl_on(has_bar())))
-    go()
-    idle()
   end)
   local e = newest()
-  eq({ e.status, e.usage, has_bar() }, { "landed", { used = 150000, limit = 200000 }, " ▎ ████████░░ 150k/200k · 75%" }) -- kept after the run
+  eq({ e.status, e.usage, has_bar() }, { "landed", { used = 39149, limit = 1000000 }, " ▎ ░░░░░░░░░░ 39.1k/1M · 4%" }) -- kept after the run
   assert(not panel_lines()[3]:find("% context", 1, true), panel_lines()[3])
+  fed('{"used":1100000,"size":1000000}', "over", function()
+    assert(vim.wait(1000, function() return has_bar() == " ▎ ██████████ 1.1M/1M · 110% · over the limit" end, 10), tostring(has_bar()))
+    assert(vim.tbl_contains(hl_on(has_bar()), "SepalError"), vim.inspect(hl_on(has_bar())))
+  end)
+  fed('{"used":150000,"size":200000}', "warm", function()
+    assert(vim.wait(1000, function() return has_bar() == " ▎ ████████░░ 150k/200k · 75%" end, 10), tostring(has_bar()))
+    assert(vim.tbl_contains(hl_on(has_bar()), "SepalWarn"), vim.inspect(hl_on(has_bar())))
+  end)
   vim.cmd("Sepal panel")
-  local s = vim.json.decode(read(T .. "/settings") or "{}")
-  eq(s.statusLine and s.statusLine.type, "command")
 end)
 
 test("with several running tasks the header names the fullest and says it's the fullest", function()
@@ -2828,347 +2507,39 @@ test("with several running tasks the header names the fullest and says it's the 
   eq(line, " ████████░░ 80% · fullest of 2: big")
 end)
 
-test("a Pi card's context bar is its extension's getContextUsage: live, over the limit, kept; no limit says so", function()
-  clean(); reset()
-  local function write_lines(path, lines)
-    local w = assert(io.open(path, "w"))
-    w:write(table.concat(lines, "\n") .. "\n")
-    w:close()
-  end
-  local sid = vim.fs.joinpath(T, "pi", "sessions", "--wt--", "2026_ctx.jsonl")
-  local function usage(tokens, limit)
-    return vim.json.encode({ context_window = { current_usage = { input_tokens = tokens }, context_window_size = limit } })
-  end
-  local function stop(id) return vim.json.encode({ hook_event_name = "Stop", session_id = id, last_assistant_message = "Did it.\n\nAssumptions:\n- used pi" }) end
-  local feed = vim.fs.joinpath(T, "pi-feed.jsonl")
-  write_lines(feed, {
-    vim.json.encode({ hook_event_name = "SessionStart", session_id = sid, model = "devin/fusion" }),
-    usage(42000, 1000000), usage(1100000, 1000000), usage(150000, 200000), stop(sid),
-  })
-  vim.env.SEPAL_REPLAY, vim.env.SEPAL_PAUSE, vim.env.SEPAL_EDIT = feed, "1 2 3", [[echo pi > a.txt]]
-  vim.cmd("Sepal panel")
-  notified(function()
-    agent.start("Goal: pi's tokens", work, "auto", nil, nil, { cmd = { pi }, model = "devin/fusion:high" })
-    local e = newest()
-    assert(vim.wait(5000, function() return e.session == sid end, 10), "no SessionStart")
-    eq(e.model, "devin/fusion:high") -- SessionStart's "devin/fusion" keeps the :high suffix
-    vim.wait(300)
-    eq({ e.usage, has_bar() }, { nil, nil }) -- Pi hasn't reported a context window yet
-    go()
-    assert(vim.wait(5000, function() return e.usage and e.usage.used == 42000 end, 10), vim.inspect(e.usage))
-    eq(e.usage, { used = 42000, limit = 1000000 })
-    eq(has_bar(), " ▎ ░░░░░░░░░░ 42k/1M · 4%")
-    eq(panel_lines()[3], " ░░░░░░░░░░ 4% context · pi's tokens")
-    go()
-    assert(vim.wait(5000, function() return e.usage.used == 1100000 end, 10), vim.inspect(e.usage))
-    eq(has_bar(), " ▎ ██████████ 1.1M/1M · 110% · over the limit")
-    assert(vim.tbl_contains(hl_on(has_bar()), "SepalError"), vim.inspect(hl_on(has_bar())))
-    eq(panel_lines()[3], " ██████████ 110% context · pi's tokens")
-    go()
-    assert(vim.wait(5000, function() return e.usage.limit == 200000 end, 10), vim.inspect(e.usage))
-    eq(has_bar(), " ▎ ████████░░ 150k/200k · 75%")
-    assert(vim.tbl_contains(hl_on(has_bar()), "SepalWarn"), vim.inspect(hl_on(has_bar())))
-    idle()
-  end)
-  local e = newest()
-  eq({ e.status, e.usage, has_bar() }, { "landed", { used = 150000, limit = 200000 }, " ▎ ████████░░ 150k/200k · 75%" })
-  inbox._t.reset() -- a restart reads it back
-  eq(newest().usage, { used = 150000, limit = 200000 })
-
-  clean(); reset()
-  local sid2 = vim.fs.joinpath(T, "pi", "sessions", "--wt--", "2026_nolimit.jsonl")
-  write_lines(feed, {
-    vim.json.encode({ hook_event_name = "SessionStart", session_id = sid2, model = "devin/fusion" }),
-    usage(42000, nil), stop(sid2),
-  })
-  vim.env.SEPAL_REPLAY, vim.env.SEPAL_EDIT = feed, [[echo pi > a.txt]]
-  agent.start("Goal: no pi limit", work, "auto", nil, nil, { cmd = { pi } })
-  idle()
-  eq(has_bar(), " ▎ 42k · no limit: Pi reported none")
-  assert(not panel_lines()[3]:find("% context", 1, true), "no limit: not in the header")
-  vim.cmd("Sepal panel")
-end)
-
-test("Pi read-only runs replace its tools and gate chats through the extension", function()
-  clean(); reset()
-  local spec = { cmd = { pi }, args = { "--tools", "dangerous", "--tools=other", "-t", "x" } }
-  local function last_args()
-    local a = args()
-    return a[#a]
-  end
-  local function readonly_env()
-    local lines = vim.split(vim.trim(read(T .. "/pi_ro") or ""), "\n")
-    return lines[#lines]
-  end
-  for _, kind in ipairs({ "btw", "guide", "orchestrate" }) do
-    reset()
-    agent.start("Goal: read-only " .. kind, work, "auto", nil, kind, spec)
-    idle()
-    eq(last_args(), "--tools +grep,+find,+ls,-edit,-write" .. (kind == "btw" and " --model sonnet" or ""))
-    eq(readonly_env(), "1")
-    clean()
-  end
-
-  reset()
-  local e = agent.start("Goal: read-only verify", work, "auto", nil, "orchestrate", spec)
-  idle()
-  e.status, e.swarm, e.plan = "swarmed", {}, {}
-  inbox.changed(e)
-  agent.verify(e)
-  idle()
-  assert(last_args():find("^%-%-tools %+grep,%+find,%+ls,%-edit,%-write %-%-session "), last_args())
-  eq(readonly_env(), "1")
-  clean()
-
-  reset()
-  e = agent.start("Goal: read-only chat", work, "auto", nil, "btw", spec)
-  idle()
-  for _, f in ipairs({ "args", "pi_ro", "pi_ext", "resume_answer" }) do os.remove(T .. "/" .. f) end
-  local outer = vim.fs.joinpath(T, "outer.events")
-  os.remove(outer)
-  vim.env.SEPAL_EVENTS = outer -- an inherited events path must not leak into the chat
-  vim.cmd("Sepal open")
-  vim.env.SEPAL_EVENTS = nil
-  vim.wait(4000, function() return vim.bo.buftype == "terminal" end)
-  local chat = vim.api.nvim_get_current_buf()
-  vim.wait(4000, function()
-    return table.concat(vim.api.nvim_buf_get_lines(chat, 0, -1, false)):find("the chat so far", 1, true) ~= nil
-  end)
-  eq(vim.uv.fs_stat(outer), nil)
-  eq(last_args(), "--tools +grep,+find,+ls,-edit,-write --model sonnet --session " .. e.session)
-  eq(vim.trim(read(T .. "/pi_ext") or ""), agent._t.pi_ext)
-  eq(readonly_env(), "1")
-  vim.cmd.stopinsert()
-  vim.cmd("bwipeout!")
-end)
-
-test("a task waiting on Pi's trust prompt says so; answering it in :Sepal open lets it go on", function()
-  clean(); reset()
-  vim.env.SEPAL_TRUST, vim.env.SEPAL_EDIT = "1", [[echo pi > a.txt]]
-  local got = notified(function()
-    agent.start("Goal: pi trust", work, "auto", nil, nil, { cmd = { pi } })
-    vim.wait(2000, function() return newest().activity == "needs you" end)
-    vim.cmd("Sepal open")
-    vim.api.nvim_chan_send(vim.bo.channel, "\r")
-    vim.cmd.stopinsert()
-    idle()
-    vim.cmd("Sepal open") -- watched to its end, so its chat is up in the float: leave it
-  end)
-  eq(got[1], { "▲ pi trust: Pi asks to trust the worktree · :Sepal open", vim.log.levels.WARN })
-  eq(newest().status, "landed")
-end)
-
-test("dropping a Pi task deletes its session file inside sessions, never outside", function()
-  clean(); reset()
-  vim.env.SEPAL_EDIT = [[echo pi > a.txt]]
-  agent.start("Goal: pi session cleanup", work, "auto", nil, nil, { cmd = { pi } })
-  idle()
-  local e = newest()
-  local session, dir = e.session, vim.fs.dirname(e.session)
-  assert(session:find(vim.fs.joinpath(T, "pi", "sessions"), 1, true) == 1, session)
-  assert(vim.uv.fs_stat(session), session)
-  agent.drop(e)
-  eq({ vim.uv.fs_stat(session) ~= nil, vim.uv.fs_stat(dir) ~= nil }, { false, false })
-
-  local sub = vim.fs.joinpath(T, "pi", "sessions", "--other--")
-  vim.fn.mkdir(sub, "p")
-  local scanned = vim.fs.joinpath(sub, "2026_cleanme.jsonl")
-  put(scanned, "{}\n")
-  local victim = { id = "victim", root = work, title = "victim", task = "", status = "landed", time = os.time(),
-    session = "cleanme", agent = { cmd = { pi } } }
-  inbox.add(victim)
-  agent.drop(victim)
-  eq({ vim.uv.fs_stat(scanned) ~= nil, vim.uv.fs_stat(sub) ~= nil }, { false, false })
-
-  local outside = vim.fs.joinpath(T, "pi", "outside.jsonl")
-  put(outside, "{}\n")
-  victim = { id = "outside", root = work, title = "outside", task = "", status = "landed", time = os.time(),
-    session = outside, agent = { cmd = { pi } } }
-  inbox.add(victim)
-  agent.drop(victim)
-  assert(vim.uv.fs_stat(outside), "a session outside sessions/ was deleted")
-  os.remove(outside)
-end)
-
-test("a Pi task starting with @ reaches it as the prompt, not a file arg", function()
-  clean(); reset()
-  notified(function() agent.start("@a.txt what does this do?", work, nil, nil, "btw", { cmd = { pi } }); idle() end)
-  assert(vim.startswith(prompts(), " @a.txt"), vim.inspect(prompts()))
-end)
-
-test(":Sepal open on a task of an unsupported agent says so and opens nothing", function()
-  clean(); reset()
-  local e = { id = "legacy", root = work, title = "legacy", task = "", status = "landed", time = os.time(),
-    session = "s1", agent = { cmd = { "devin" } } }
-  inbox.add(e)
-  local got = msgs(notified(function() agent.open(e) end))
-  eq(got, { "unsupported agent devin: sepal runs claude or pi" })
-  for _, b in ipairs(vim.api.nvim_list_bufs()) do
-    assert(vim.bo[b].buftype ~= "terminal", "a terminal opened for devin")
-  end
-  inbox.remove(e)
-end)
-
-test("lua/sepal/pi.js emits sepal's events and enforces read-only mode", function()
-  if vim.fn.executable("node") == 0 then return end
-  local script = vim.fs.joinpath(T, "pi-test.js")
-  local w = assert(io.open(script, "w"))
-  w:write([=[
-const fs = require("node:fs");
-const assert = require("node:assert/strict");
-const [ext, events] = process.argv.slice(2);
-const factory = require(ext);
-function load(readOnly) {
-  process.env.SEPAL_EVENTS = events;
-  process.env.SEPAL_READONLY = readOnly ? "1" : "";
-  const handlers = {};
-  const pi = {
-    on(name, fn) { handlers[name] = fn; },
-    getAllTools() {
-      return [
-        { name: "read", annotations: { readOnlyHint: true } },
-        { name: "danger", annotations: { readOnlyHint: false, destructiveHint: true } },
-      ];
-    },
-  };
-  factory(pi);
-  return handlers;
-}
-function lines() {
-  const text = fs.readFileSync(events, "utf8").trim();
-  return text ? text.split("\n").map(JSON.parse) : [];
-}
-function ctx(branch, usage) {
-  return {
-    sessionManager: { getSessionFile: () => "sid", getBranch: () => branch },
-    model: { provider: "devin", id: "fusion" },
-    getContextUsage: () => usage,
-  };
-}
-fs.writeFileSync(events, "");
-const h = load(false);
-const branch = [
-  { type: "message", message: { role: "assistant", content: [{ type: "text", text: "old turn" }] } },
-  { type: "message", message: { role: "user", content: "go" } },
-  { type: "message", message: { role: "assistant", content: [{ type: "text", text: "Did" }, { type: "text", text: "more" }] } },
-];
-const c = ctx(branch, { tokens: 100, contextWindow: 1000 });
-h.session_start({}, c);
-let out = lines();
-assert.equal(out[0].hook_event_name, "SessionStart");
-assert.equal(out[0].session_id, "sid");
-assert.equal(out[0].model, "devin/fusion");
-assert.deepEqual(out[1], { context_window: { current_usage: { input_tokens: 100 }, context_window_size: 1000 } });
-h.model_select({ model: { provider: "openai", id: "gpt-5" } });
-assert.equal(lines().at(-1).hook_event_name, "SessionStart");
-assert.equal(lines().at(-1).model, "openai/gpt-5");
-h.tool_execution_start({ toolName: "read", args: { path: "a.txt" } });
-assert.equal(lines().at(-1).hook_event_name, "PreToolUse");
-assert.equal(lines().at(-1).tool_name, "read");
-h.tool_execution_start({ toolName: "ask_user_question", args: { question: "which one?" } });
-assert.equal(lines().at(-1).hook_event_name, "Notification");
-assert.equal(lines().at(-1).message, "asks: which one?");
-let before = lines().length;
-h.ui_prompt_start({ title: "pick one" });
-assert.equal(lines().length, before, "ui prompt duplicated ask_user_question");
-h.tool_execution_end({ toolName: "ask_user_question" });
-h.ui_prompt_start({ title: "pick one" });
-assert.equal(lines().at(-1).message, "pick one");
-before = lines().length;
-h.turn_end({}, ctx(branch, { tokens: 0, contextWindow: 1000 }));
-h.turn_end({}, ctx(branch, null));
-assert.equal(lines().length, before, "zero or missing token counts are not usage");
-h.turn_end({}, ctx(branch, { tokens: 200, contextWindow: 1000 }));
-assert.equal(lines().at(-1).context_window.current_usage.input_tokens, 200);
-h.agent_settled({ aborted: false }, ctx(branch, { tokens: 0 }));
-let stop = lines().at(-1);
-assert.equal(stop.hook_event_name, "Stop");
-assert.equal(stop.aborted, false);
-assert.equal(stop.last_assistant_message, "Did\nmore");
-const errored = branch.slice(0, 2);
-h.agent_settled({ aborted: true }, ctx(errored, { tokens: 0 }));
-stop = lines().at(-1);
-assert.equal(stop.aborted, true);
-assert.equal(Object.hasOwn(stop, "last_assistant_message"), false, "an errored turn leaked an earlier reply");
-const ro = load(true);
-assert.deepEqual(ro.tool_call({ toolName: "edit", input: {} }), { block: true, reason: "read-only mode: file edits are not allowed" });
-assert.deepEqual(ro.tool_call({ toolName: "write", input: {} }), { block: true, reason: "read-only mode: file edits are not allowed" });
-for (const command of ["rm -rf x", "git status && rm x", "git diff --output=x", "git log -n 5 > x"]) {
-  assert.equal(ro.tool_call({ toolName: "bash", input: { command } }).block, true, command);
-}
-for (const command of ["git status", "git diff a b", "git log -n 5", "git show HEAD"]) {
-  assert.equal(ro.tool_call({ toolName: "bash", input: { command } }), undefined, command);
-}
-assert.equal(ro.tool_call({ toolName: "read", input: {} }), undefined);
-assert.equal(ro.tool_call({ toolName: "grep", input: {} }), undefined);
-assert.equal(ro.tool_call({ toolName: "danger", input: {} }).block, true);
-before = lines().length;
-process.env.PI_DEVIN_FUSION_CHILD = "1";
-const child = load(true);
-delete process.env.PI_DEVIN_FUSION_CHILD;
-child.session_start({}, c);
-child.tool_execution_start({ toolName: "read", args: { path: "a.txt" } });
-child.agent_settled({ aborted: false }, c);
-assert.equal(lines().length, before, "a fusion sidekick emitted events");
-assert.equal(child.tool_call({ toolName: "edit", input: {} }).block, true, "a fusion sidekick lost the read-only gate");
-]=])
-  w:close()
-  local events = vim.fs.joinpath(T, "pi-node-events.jsonl")
-  local out = vim.system({ "node", script, agent._t.pi_ext, events }, { text = true }):wait()
-  assert(out.code == 0, (out.stderr or "") .. (out.stdout or ""))
-end)
-
-test("a cmd that isn't claude or pi fails clearly: in setup, when it runs, in checkhealth", function()
-  clean(); reset()
-  for _, bad in ipairs({ "sh", "devin", "pip" }) do
-    local got = notified(function() sepal.setup({ cmd = { bad } }) end)
-    eq(got, { { ("cmd { \"" .. bad .. "\" } isn't a supported agent: sepal runs claude or pi"), vim.log.levels.ERROR } })
-    got = msgs(notified(function() agent.start("Goal: by " .. bad, work, "auto"); idle() end))
-    local e = newest()
-    eq(e.status, "error")
-    assert(e.error:find("unsupported agent " .. bad, 1, true), e.error)
-    assert(e.error:find("sepal runs claude or pi", 1, true), e.error)
-    agent.drop(e)
-  end
-  eq({ agent.kind({ agent = { cmd = "pi" } }), agent.kind({ agent = { cmd = "/usr/bin/pi" } }), agent.kind({ agent = { cmd = "pi-1.4" } }) },
-    { "pi", "pi", "pi" })
-  require("sepal.health").check()
-  sepal.setup({ cmd = { claude } })
-end)
-
 test(":Sepal models edits the agents: render, save, persist; an invalid line saves nothing", function()
   clean(); reset()
   local C = sepal.config()
   local aj = vim.fs.joinpath(C.worktrees, "agents.json")
   os.remove(aj)
-  local cmd = C.cmd
-  C.agents = { { cmd = { cmd[1], "--verbose" }, model = "opus", name = "lead", key = "l", args = { "--x" }, effort = "high" },
-    { cmd = { pi }, model = "devin/fusion", name = "fusion", key = "p" } }
+  local cmd, pi = C.cmd, "pi-acp"
+  C.agents = { { cmd = { cmd[1], "--verbose" }, model = "opus", name = "lead", key = "l", env = { X = "1" } },
+    { cmd = { pi }, model = "devin/fusion", name = "fusion", key = "p", transport = "term", idle = "^%$ $" } }
   vim.cmd("Sepal models")
   local b = vim.api.nvim_get_current_buf()
   eq(vim.api.nvim_buf_get_name(b), "sepal://models")
   eq({ vim.bo[b].buftype, vim.bo[b].filetype, vim.bo[b].modified }, { "acwrite", "sepal-models", false })
   local lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
   eq(#lines, 2)
-  eq(vim.split(lines[1], "%s+"), { "l", "lead", cmd[1], "-", "opus", "high" })
-  eq(vim.split(lines[2], "%s+"), { "p", "fusion", pi, "devin", "fusion", "-" })
+  eq(vim.split(lines[1], "%s+"), { "l", "lead", cmd[1], "-", "opus", "-" })
+  eq(vim.split(lines[2], "%s+"), { "p", "fusion", pi, "devin", "fusion", "term" })
   -- the dim header above line 1 names the columns, says what each holds, and the keys
   local marks = vim.api.nvim_buf_get_extmarks(b, -1, 0, 0, { details = true })
   assert(marks[1][4].virt_lines[2][1][1]:match("^key: picks it"), vim.inspect(marks[1][4].virt_lines[2]))
   eq(marks[1][4].virt_lines[3][1][1], ":w saves  q close")
-  assert(marks[1][4].virt_lines[1][1][1]:match("^key%s+name%s+cmd%s+provider%s+model%s+effort$"), vim.inspect(marks[1][4].virt_lines[1]))
-  -- edit effort and provider on line 1, drop line 2, add one
-  vim.api.nvim_buf_set_lines(b, 0, 1, false, { (lines[1]:gsub(" %-", " devin", 1):gsub("high$", "low")) })
+  assert(marks[1][4].virt_lines[1][1][1]:match("^key%s+name%s+cmd%s+provider%s+model%s+transport$"), vim.inspect(marks[1][4].virt_lines[1]))
+  -- edit the provider on line 1, drop line 2, add one
+  vim.api.nvim_buf_set_lines(b, 0, 1, false, { (lines[1]:gsub(" %-", " devin", 1)) })
   vim.api.nvim_buf_set_lines(b, 1, 2, false, {})
-  vim.api.nvim_buf_set_lines(b, 1, 1, false, { "n new " .. pi .. " openai gpt-5 -" })
+  vim.api.nvim_buf_set_lines(b, 1, 1, false, { "n new " .. pi .. " openai gpt-5 term" })
   local got = msgs(notified(function() vim.cmd("write") end))
   eq(got, { "agents saved: 2" })
   eq(vim.bo[b].modified, false)
-  eq(C.agents, { { cmd = { cmd[1], "--verbose" }, model = "devin/opus", name = "lead", key = "l", args = { "--x" }, effort = "low" },
-    { cmd = pi, model = "openai/gpt-5", name = "new", key = "n" } })
+  eq(C.agents, { { cmd = { cmd[1], "--verbose" }, model = "devin/opus", name = "lead", key = "l", env = { X = "1" } },
+    { cmd = pi, model = "openai/gpt-5", name = "new", key = "n", transport = "term" } })
   lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
-  eq(vim.split(lines[1], "%s+"), { "l", "lead", cmd[1], "devin", "opus", "low" })
-  eq(vim.split(lines[2], "%s+"), { "n", "new", pi, "openai", "gpt-5", "-" })
+  eq(vim.split(lines[1], "%s+"), { "l", "lead", cmd[1], "devin", "opus", "-" })
+  eq(vim.split(lines[2], "%s+"), { "n", "new", pi, "openai", "gpt-5", "term" })
   -- persisted: a re-setup reads agents.json over the option
   assert(read(aj), "no agents.json")
   sepal.setup({ agents = false })
@@ -3183,28 +2554,35 @@ test(":Sepal models edits the agents: render, save, persist; an invalid line sav
   vim.cmd("normal M")
   eq(vim.api.nvim_get_current_buf(), b)
   eq(vim.bo[b].modified, true) -- your edits are kept, not re-rendered away
-  vim.api.nvim_buf_set_lines(b, 0, 1, false, { "l lead " .. cmd[1] .. " devin opus low" })
+  vim.api.nvim_buf_set_lines(b, 0, 1, false, { "l lead " .. cmd[1] .. " devin opus -" })
   vim.bo[b].modified = false
   vim.cmd("close")
-  -- a bad effort, a bad cmd, effort on pi, a provider without a model: an error, nothing saved
+  -- a bad transport, too many fields, a provider without a model, no cmd: an error, nothing saved
   local before = vim.deepcopy(C.agents)
-  for _, bad in ipairs({ "l lead " .. cmd[1] .. " devin opus nope", "l lead sh devin opus low",
-    "n new " .. pi .. " openai gpt-5 high", "l lead " .. cmd[1] .. " devin - low" }) do
+  for _, bad in ipairs({ "l lead " .. cmd[1] .. " devin opus ssh", "l lead " .. cmd[1] .. " devin opus acp x",
+    "l lead " .. cmd[1] .. " devin - acp", "l lead" }) do
     vim.cmd("Sepal models")
     vim.api.nvim_buf_set_lines(b, 0, 1, false, { bad })
     got = notified(function() vim.cmd("write") end)
     eq(#got, 1)
     eq(got[1][2], vim.log.levels.ERROR)
-    assert(got[1][1]:match("^line 1: "), got[1][1])
     eq(vim.bo[b].modified, true)
     eq(C.agents, before)
-    vim.api.nvim_buf_set_lines(b, 0, 1, false, { "l lead " .. cmd[1] .. " devin opus low" })
+    vim.api.nvim_buf_set_lines(b, 0, 1, false, { "l lead " .. cmd[1] .. " devin opus -" })
     vim.bo[b].modified = false
     vim.cmd("close")
   end
   os.remove(aj)
   C.agents = nil
   clean()
+end)
+
+test("setup() migrates old claude/pi agents to their ACP adapters, and leaves a transport's alone", function()
+  eq(sepal._migrate({ cmd = "claude", model = "opus", args = { "--x" }, effort = "high" }), { cmd = { "claude-agent-acp" }, model = "opus" })
+  eq(sepal._migrate({ cmd = { "/usr/bin/pi", "--y" } }), { cmd = { "pi-acp" } })
+  local t = { cmd = "claude", transport = "term" }
+  eq(sepal._migrate(t), t)
+  eq(sepal._migrate({ cmd = { "gemini", "--experimental-acp" } }), { cmd = { "gemini", "--experimental-acp" } })
 end)
 
 test("setup() ignores a broken agents.json", function()
@@ -3251,6 +2629,224 @@ test("every status has its panel hint, its doc entry and its README label", func
     for s in pairs(c[2]) do assert(inbox.STATUS[s], "panel.lua COUNTS has an unknown status " .. s) end
   end
   for s in pairs(inbox.COUNTS) do assert(inbox.STATUS[s], "inbox.lua COUNTS has an unknown status " .. s) end
+end)
+
+-- transports: an ACP agent (tests/fixtures/fake_acp.lua) and a CLI in a terminal (a shell fake)
+local ACP = { name = "fake", transport = "acp", cmd = FAKE }
+local function start(text, kind, a)
+  local e = assert(agent.start(text, work, "manual", function(why) error(why) end, kind, a or ACP))
+  idle()
+  return e
+end
+
+test("jsonrpc: requests, notifications, the peer's requests, stray lines and an exit mid-request", function()
+  local peer = vim.fs.joinpath(T, "peer.lua")
+  put(peer, [[
+local function send(s) io.stdout:write(s .. "\n"); io.stdout:flush() end
+local req = vim.json.decode(io.read("l"))
+send("not json, a log line")
+send('{"jsonrpc":"2.0","method":"note","params":{"n":1}}')
+send('{"jsonrpc":"2.0","id":"r1","method":"ask","params":{}}')
+local answer = io.read("l")
+send(vim.json.encode({ jsonrpc = "2.0", id = req.id, result = { echo = req.params.x, answer = vim.json.decode(answer).result } }))
+io.read("l") -- a second request, never answered
+os.exit(3)
+]])
+  local got = {}
+  local rpc = require("sepal.transport.jsonrpc").start({ vim.v.progpath, "--clean", "-l", peer }, T, {
+    on_notify = function(m, p) got[#got + 1] = { "notify", m, p.n } end,
+    on_request = function(m, _, reply) got[#got + 1] = { "request", m }; reply({ ok = true }) end,
+    on_exit = function(code) got[#got + 1] = { "exit", code } end,
+  })
+  local first_, second
+  rpc.request("hello", { x = 7 }, function(r, err) first_ = { r, err } end)
+  assert(vim.wait(10000, function() return first_ ~= nil end, 10), "no answer")
+  eq(first_[1], { echo = 7, answer = { ok = true } })
+  rpc.request("again", {}, function(r, err) second = { r, err } end)
+  assert(vim.wait(10000, function() return second ~= nil end, 10), "never failed")
+  eq(second[2].message, "the agent exited")
+  eq(got, { { "notify", "note", 1 }, { "request", "ask" }, { "exit", 3 } })
+end)
+
+test("contract: plan.json and result.md are read, a bad plan says why", function()
+  local wt = vim.fs.joinpath(T, "contract")
+  local contract = require("sepal.contract")
+  eq(contract.read_plan(wt), nil)
+  vim.fn.mkdir(wt .. "/.sepal", "p")
+  put(wt .. "/.sepal/plan.json", '[{"title":"one","goal":"do one","done_when":"make t","model":"opus","files":["a.txt"]},{"goal":"do two","model":"default"}]')
+  eq(contract.read_plan(wt), { { title = "one", model = "opus", task = "Goal: do one\nDone when: make t\nFiles:\n- @a.txt" },
+    { title = "do two", task = "Goal: do two" } })
+  put(wt .. "/.sepal/plan.json", '[{"title":"no goal"}]')
+  eq({ contract.read_plan(wt) }, { nil, ".sepal/plan.json: task 1 has no goal" })
+  put(wt .. "/.sepal/result.md", "# Done\n\n- one\n- two (a.txt:3)\n")
+  eq({ contract.read_result(wt) }, { "Done", { "one", "two (a.txt:3)" } })
+  contract.clear(wt)
+  eq(contract.read_result(wt), nil)
+end)
+
+test("an ACP agent runs a feat in its worktree: result.md over its reply, .sepal/ never lands", function()
+  reset()
+  vim.env.SEPAL_EDIT, vim.env.SEPAL_ACP_RESULT = "echo acp > a.txt", "1"
+  vim.env.SEPAL_USAGE = '{"used":42000,"size":200000}'
+  local e = start("Goal: edit through ACP")
+  eq(e.status, "ready", e.error)
+  eq(e.summary, "Did it, from the file.")
+  eq(e.assumptions, { "kept the old API", "no new deps (a.txt:2)" })
+  eq(e.session, "s1")
+  eq(e.usage, { used = 42000, limit = 200000 })
+  eq(e.stat.files, 1)
+  eq(vim.trim(sh("git diff --name-only " .. e.base .. " " .. e.result).stdout), "a.txt")
+  assert(vim.startswith(vim.trim(read(T .. "/cwd")), vim.fs.joinpath(T, "state")), read(T .. "/cwd"))
+  assert(prompts():find(".sepal/result.md", 1, true), prompts())
+  local log = read(T .. "/acp")
+  assert(log:find("initialize\nsession/new\nsession/prompt", 1, true), log)
+  assert(not log:find("set_mode", 1, true), log) -- a feat isn't read-only
+  -- o: the chat sepal kept
+  agent.open(e)
+  local b = vim.api.nvim_get_current_buf()
+  local text = table.concat(vim.api.nvim_buf_get_lines(b, 0, -1, false), "\n")
+  assert(text:find("● Edit a.txt", 1, true) and text:find("no new deps", 1, true), text)
+  sepal.close()
+  clean()
+end)
+
+test("an ACP agent's next turn loads its session when it can, else starts over with the task", function()
+  reset()
+  vim.env.SEPAL_EDIT, vim.env.SEPAL_ACP_RESULT = "echo one > a.txt", "1"
+  local e = start("Goal: turn one")
+  eq(e.status, "ready", e.error)
+  os.remove(T .. "/prompts")
+  agent.continue(e, "and more")
+  idle()
+  assert(read(T .. "/acp"):find("session/load", 1, true), read(T .. "/acp"))
+  assert(not prompts():find("an old reply", 1, true) and not prompts():find("session is gone", 1, true), prompts())
+  eq(e.summary, "Did it, from the file.")
+  os.remove(T .. "/prompts")
+  vim.env.SEPAL_ACP_NOLOAD = "1"
+  agent.continue(e, "again")
+  idle()
+  assert(prompts():find("^Goal: turn one\n.*session is gone.*\nagain"), prompts())
+  clean()
+end)
+
+test("a read-only ACP run is in a throwaway worktree: denied writes, and a rogue write doesn't touch your repo", function()
+  reset()
+  vim.env.SEPAL_ACP_ASK, vim.env.SEPAL_ACP_ROGUE = "b.txt", "c.txt"
+  local e = start("how does a.txt load?", "btw", vim.tbl_extend("force", ACP, { readonly_mode = "plan" }))
+  eq(e.status, "answered", e.error)
+  eq(vim.trim(read(T .. "/outcomes")), "no")
+  eq({ file("b.txt"), file("c.txt") }, { nil, nil })
+  eq(vim.trim(sh("git status --porcelain").stdout), "")
+  assert(e.answer:find("Did it.", 1, true), e.answer)
+  assert(read(T .. "/acp"):find("session/set_mode plan", 1, true), read(T .. "/acp"))
+  local cwd = vim.trim(read(T .. "/cwd"))
+  assert(cwd ~= work and vim.uv.fs_stat(cwd) == nil, cwd) -- gone with its run
+  clean()
+end)
+
+test("an ACP planner's plan.json makes the plan; without one its reply is the fallback", function()
+  reset()
+  vim.env.SEPAL_ACP_PLAN = '[{"title":"one","goal":"do one","done_when":"true","model":"opus"},{"title":"two","goal":"do two"}]'
+  vim.env.SEPAL_ACP_RESULT = "1"
+  local e = start("Goal: plan it", "orchestrate")
+  eq(e.status, "planned", e.error)
+  eq(vim.tbl_map(function(p) return { p.title, p.model } end, e.plan), { { "one", "opus" }, { "two" } })
+  eq(e.assumptions, { "kept the old API", "no new deps (a.txt:2)" })
+  assert(prompts():find(".sepal/plan.json", 1, true), prompts())
+  vim.env.SEPAL_ACP_PLAN = "{}"
+  local bad = start("Goal: plan it badly", "orchestrate")
+  eq(bad.status, "error")
+  assert(bad.error:find(".sepal/plan.json isn't a list of tasks", 1, true), bad.error)
+  clean()
+end)
+
+test("ACP permissions: inside the worktree they're allowed, \"ask\" waits for a", function()
+  reset()
+  vim.env.SEPAL_ACP_ASK = "a.txt"
+  local e = start("Goal: asked inside")
+  eq({ e.status, vim.trim(read(T .. "/outcomes")) }, { "ready", "ok" })
+  os.remove(T .. "/outcomes")
+  sepal.setup({ permissions = "ask" })
+  local got = notified(function()
+    e = assert(agent.start("Goal: asked", work, "manual", nil, nil, ACP))
+    assert(vim.wait(10000, function() return agent.asking(e) end, 10), "it never asked")
+  end)
+  eq(e.activity, "needs you")
+  assert(msgs(got)[#msgs(got)]:find("a in :Sepal inbox answers", 1, true), vim.inspect(got))
+  assert(inbox.keys(e):find("a answer", 1, true), inbox.keys(e))
+  local select = vim.ui.select
+  vim.ui.select = function(items, _, cb) cb(items[2]) end -- Reject
+  agent.answer(e)
+  vim.ui.select = select
+  idle()
+  sepal.setup({ permissions = "worktree" })
+  eq({ e.status, vim.trim(read(T .. "/outcomes")) }, { "nochange", "no" }) -- rejected: it didn't write
+  clean()
+end)
+
+test("an ACP agent's model is its model config option's: one it offers is set, another warns and runs on its own", function()
+  reset()
+  vim.env.SEPAL_EDIT = "echo m > a.txt"
+  local e = start("Goal: on haiku", nil, vim.tbl_extend("force", ACP, { model = "haiku" }))
+  eq({ e.status, e.model }, { "ready", "haiku" })
+  eq(acp(), "initialize\nsession/new\nsession/set_config_option haiku\nsession/prompt\n")
+  assert(not e.summary:find("banner", 1, true), e.summary) -- text before the prompt is no reply
+  reset()
+  vim.env.SEPAL_EDIT = "echo n > a.txt"
+  local got = msgs(notified(function() e = start("Goal: on gpt", nil, vim.tbl_extend("force", ACP, { model = "gpt-9" })) end))
+  eq({ e.status, e.model }, { "ready", "claude-opus-5-5[1m]" })
+  eq(acp(), "initialize\nsession/new\nsession/prompt\n")
+  assert(vim.tbl_contains(got, "▲ on gpt: the agent has no model gpt-9: it runs on claude-opus-5-5[1m]"), vim.inspect(got))
+  clean()
+end)
+
+test("an ACP agent's mode: mode for a feat, readonly_mode for a btw; one it doesn't have warns", function()
+  reset()
+  local a = vim.tbl_extend("force", ACP, { mode = "acceptEdits", readonly_mode = "plan" })
+  vim.env.SEPAL_EDIT = "echo m > a.txt"
+  local e = start("Goal: in acceptEdits", nil, a)
+  eq(e.status, "ready", e.error)
+  eq(acp(), "initialize\nsession/new\nsession/set_mode acceptEdits\nsession/prompt\n")
+  reset()
+  start("what is a.txt?", "btw", a)
+  eq(acp(), "initialize\nsession/new\nsession/set_config_option sonnet\nsession/set_mode plan\nsession/prompt\n") -- btw's model too
+  reset()
+  vim.env.SEPAL_EDIT = "echo n > a.txt"
+  local got = msgs(notified(function() e = start("Goal: in yolo", nil, vim.tbl_extend("force", ACP, { mode = "yolo" })) end))
+  eq(acp(), "initialize\nsession/new\nsession/prompt\n")
+  assert(vim.tbl_contains(got, "▲ in yolo: the agent has no mode yolo: it runs in its own"), vim.inspect(got))
+  clean()
+end)
+
+test("an ACP agent on another protocol version is an error that says so", function()
+  reset()
+  vim.env.SEPAL_ACP_VERSION = "2"
+  local e = start("Goal: too new")
+  eq(e.status, "error")
+  assert(e.error:find("the agent speaks ACP 2, sepal 1", 1, true), e.error)
+  clean()
+end)
+
+test("a term agent: its prompt typed in, its turn over when it's quiet at its prompt", function()
+  reset()
+  local fake = vim.fs.joinpath(T, "bin", "tui")
+  put(fake, [[#!/bin/sh
+printf 'fake tui\n> '
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$SEPAL_T/prompts"
+  sleep 0.3
+  [ -n "$SEPAL_EDIT" ] && sh -c "$SEPAL_EDIT"
+  mkdir -p .sepal && printf 'Typed it.\n- one\n' > .sepal/result.md
+  printf 'working\ndone\n> '
+done]])
+  vim.uv.fs_chmod(fake, 493)
+  vim.env.SEPAL_EDIT = "echo term > a.txt"
+  local e = start("Goal: in a terminal", nil, { name = "tui", transport = "term", cmd = { fake }, idle_ms = 200 })
+  eq(e.status, "ready", e.error)
+  eq(e.summary, "Typed it.")
+  eq(e.assumptions, { "one" })
+  assert(prompts():find("^Goal: in a terminal"), prompts())
+  clean()
 end)
 
 test("README and doc/sepal.txt list every option with its default", function()

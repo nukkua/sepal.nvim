@@ -139,6 +139,8 @@ local function finish(e, wt, status, extra)
   jobs[e.id] = nil
   if j and j.handle then pcall(j.handle.close) end -- a warm start whose run never came: no process left
   if wt and wt ~= e.root then git.remove_worktree(e.root, wt) end -- never your repo itself
+  local verify_failed = e.verifying and status == "error"
+  if e.verifying then e.verifying, status = nil, "swarmed" end
   e.status, e.activity = status, nil -- usage stays: the card shows what the run used
   for k, v in pairs(extra or {}) do e[k] = v end
   local auto = status == "planned" and #(e.plan or {}) == 1
@@ -151,7 +153,7 @@ local function finish(e, wt, status, extra)
     inbox.changed(e)
   end
   if status == "stopped" then notify("stopped: " .. e.title)
-  elseif status == "error" then notify("✘ " .. e.title .. ": " .. tostring(e.error) .. " · :Sepal inbox", ERROR)
+  elseif status == "error" or verify_failed then notify("✘ " .. e.title .. ": " .. tostring(e.error) .. " · :Sepal inbox", ERROR)
   elseif status == "failed" then
     local tries = (e.attempts or 0) + 1
     notify(("✘ %s: `%s` still fails after %d %s · :Sepal inbox"):format(e.title, e.check, tries, tries == 1 and "try" or "tries"), WARN)

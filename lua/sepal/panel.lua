@@ -385,16 +385,32 @@ function M.render()
         new_rows[#all_rows] = e.id
       end
       local subs = e.status == "swarmed" and vim.tbl_filter(function(id) return byid[id] end, e.swarm or {}) or {}
-      for i, id in ipairs(subs) do -- one row each: tree, state, logo, title, state's label; o watches it
+      for i, id in ipairs(subs) do -- two rows each: tree, state, logo, model, state's label; then its files; o watches it
         local t = byid[id]
         local st = inbox.STATUS[t.status] or { "?", t.status, "Normal" }
         local live = inbox.LIVE[t.status]
         local icon = live and inbox.spin() or require("sepal").icon(t.status, st[1])
-        local l, hl = logo(t.model or "")
-        local lead = (i == #subs and "└ " or "├ ") .. icon .. " " .. l .. " "
-        all_rows[#all_rows + 1] = bake({ { " ", "Normal" }, { "▎ ", "SepalDim" }, { i == #subs and "└ " or "├ ", "SepalDim" },
+        local who = t.model and model(t.model) or vim.fs.basename(tostring(cmd1(t.agent and t.agent.cmd or C.cmd)))
+        local l, hl = logo(t.model or who)
+        local tree, under = i == #subs and "└ " or "├ ", i == #subs and "  " or "│ "
+        local lead = tree .. icon .. " " .. l .. " "
+        all_rows[#all_rows + 1] = bake({ { " ", "Normal" }, { "▎ ", "SepalDim" }, { tree, "SepalDim" },
           { icon, st[3], spin = live }, { " " .. l .. " ", hl },
-          { inbox.fit(t.title or "", width - 4 - dw(lead) - dw(st[2]) - 1), "Normal" }, { " " .. st[2], st[3] } })
+          { inbox.fit(who, width - 4 - dw(lead) - dw(st[2]) - 1), "Normal" }, { " " .. st[2], st[3] } })
+        new_rows[#all_rows] = id
+        -- what it changes, not what it said: its files once it has some, else what it was asked
+        local s, names = t.stat, {}
+        for _, f in ipairs(s and s.paths or {}) do names[#names + 1] = vim.fs.basename(f) end
+        local chunks = { { " ", "Normal" }, { "▎ ", "SepalDim" }, { under .. "  ", "SepalDim" } }
+        if #names > 0 then
+          local nums = (" +%d −%d"):format(s.add, s.del)
+          chunks[#chunks + 1] = { (inbox.fit(table.concat(names, ", "), width - 8 - dw(nums)):gsub("%s+$", "")), "SepalDim" }
+          chunks[#chunks + 1] = { " +" .. s.add, "SepalAdded" }
+          chunks[#chunks + 1] = { " −" .. s.del, "SepalRemoved" }
+        else
+          chunks[#chunks + 1] = { (inbox.fit(t.title or "", width - 8):gsub("%s+$", "")), "SepalDim" }
+        end
+        all_rows[#all_rows + 1] = bake(chunks)
         new_rows[#all_rows] = id
       end
     end

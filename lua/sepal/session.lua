@@ -166,7 +166,13 @@ end
 local run, show -- below
 
 local function done(e, wt)
-  if not e.stat or e.stat.files == 0 then return finish(e, wt, "nochange") end
+  if not e.stat or e.stat.files == 0 then
+    if e.landed and e.base == e.landed.to then
+      finish(e, wt, "landed")
+      return notify("no changes: " .. e.title .. (e.summary and ": " .. e.summary or ""))
+    end
+    return finish(e, wt, "nochange")
+  end
   finish(e, wt, "ready")
   if (e.land or C().land) == "auto" then return M.land(e, true) end
   notify(with_assumptions("● ready to land: " .. e.title .. facts(e) .. " · :Sepal inbox", e))

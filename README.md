@@ -165,6 +165,7 @@ running task shows what its agent is on (`Edit src/pool.cpp`).
   agent's other fields (`env`, `mode`, `readonly_mode`, `options`, the `term` patterns) and extra `cmd` arguments. It is kept in `agents.json` in the `worktrees` directory,
   which wins over the `agents` option from then on; delete that file to go back to it. `q` closes.
 - `L` lands a task, `U` takes a landed one back out, `C` drops the tasks that are over (`:Sepal clean`).
+  A reply that changes nothing leaves a landed task available to undo.
 - `B` makes branch `sepal/<id>` of a task's result instead: one commit titled like the task, on the
   `HEAD` it started from (with what you hadn't committed then), ready to push for a PR.
 - `<CR>` reviews what the task changed in a new tab: each file's `base` and `result` side by side, all of them

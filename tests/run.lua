@@ -2915,6 +2915,24 @@ test("an ACP agent's next turn loads its session when it can, else starts over w
   clean()
 end)
 
+test("a no-change ACP reply leaves the landed edit available to undo", function()
+  clean(); reset()
+  vim.env.SEPAL_EDIT = "echo landed > a.txt"
+  local e = assert(agent.start("Goal: land an edit", work, "auto", nil, nil, ACP))
+  idle()
+  eq(e.status, "landed")
+  reset()
+  agent.continue(e, "explain the edit without changing it")
+  idle()
+  assert(acp():find("session/load", 1, true), acp())
+  local replied = e.status
+  vim.cmd("Sepal undo")
+  settled()
+  local got = { replied, e.status, file("a.txt") }
+  clean()
+  eq(got, { "landed", "undone", "one\ntwo\nthree\n" })
+end)
+
 test("an ACP run whose session fails to load starts a new one with the task again", function()
   reset()
   vim.env.SEPAL_EDIT = "echo one > a.txt"

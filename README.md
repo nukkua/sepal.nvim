@@ -148,6 +148,7 @@ running task shows what its agent is on (`Edit src/pool.cpp`).
   is kept and the agent picks up in the same chat; one whose agent never started starts over. One cut
   short while sepal ran its check only has the check run again, on what the agent had finished (with
   `prepare` and a fresh `retries` budget), and the agent isn't sent anything unless it fails.
+  If an ACP agent crashes mid-turn, the worktree stays on disk until you continue or drop the task.
 - `o` shows the agent's chat, live while it works (when it asks a permission, `o` answers it like `a`, also in the panel). See Watching.
 - `a` answers a task that asks for a permission (`▲ … · a in :Sepal inbox answers`): pick one of
   the agent's options. See Permissions.

@@ -2915,6 +2915,25 @@ test("an ACP agent's next turn loads its session when it can, else starts over w
   clean()
 end)
 
+test("continuing a crashed ACP task retains its worktree edits after restart", function()
+  reset()
+  vim.env.SEPAL_EDIT, vim.env.SEPAL_FAIL = "echo half-done > a.txt", "after-edit"
+  local e = start("Goal: crash after editing\nDone when: grep -qx half-done a.txt")
+  local cwd = vim.trim(assert(read(T .. "/cwd")))
+  local crashed = { e.status, e.error, edited = read(cwd .. "/a.txt") }
+  local id = e.id
+  inbox._t.reset()
+  e = assert(inbox.find(work, id))
+  reset()
+  agent.resume(e)
+  idle()
+  local resumed = { e.status, e.checked, e.stat and e.stat.files }
+  assert(acp():find("session/load", 1, true), acp())
+  clean()
+  eq(crashed, { "error", "the agent quit before it was done (exit 1)", edited = "half-done\n" })
+  eq(resumed, { "ready", true, 1 })
+end)
+
 test("an ACP run whose session fails to load starts a new one with the task again", function()
   reset()
   vim.env.SEPAL_EDIT = "echo one > a.txt"

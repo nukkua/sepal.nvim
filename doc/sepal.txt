@@ -514,6 +514,7 @@ conflicts), manual landing keeps your version. Results are kept as
 refs/sepal/<id>/* until the task is dropped. Running, checking and queued
 tasks show as "interrupted" after Neovim quits; `c` continues from what
 was in the worktree (a task cut short in its check reruns only the check).
+An ACP agent that crashes mid-turn leaves its worktree for `c` to recover.
 If the initial snapshot never finished, send the task again. Dropping
 removes the task's refs, chat and pasted images, not its landed edits.
 

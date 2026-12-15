@@ -125,7 +125,9 @@ local function session_result()
   if not env("SEPAL_ACP_NOMODELS") then -- the model as a config option, like claude-agent-acp and pi-acp
     r.configOptions = { { id = "model", category = "model", type = "select", currentValue = "claude-opus-5-5[1m]",
       options = { { value = "claude-opus-5-5[1m]", name = "Opus" }, { group = "aliases", name = "Aliases",
-        options = { { value = "opus" }, { value = "sonnet" }, { value = "haiku" } } } } } }
+        options = { { value = "opus" }, { value = "sonnet" }, { value = "haiku" } } } } },
+      { id = "effort", category = "thought_level", type = "select", currentValue = "medium",
+        options = { { value = "low" }, { value = "medium" }, { value = "high" } } } }
   end
   return r
 end

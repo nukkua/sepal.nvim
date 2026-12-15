@@ -129,6 +129,20 @@ function M.start(o)
       after[#after + 1] = { "session/set_mode", { sessionId = sid, modeId = mode },
         function(err) if err then no_mode = mode end end } -- refused: on its default, warned of
     end
+    -- its other config options (Claude's effort…): id -> value, set when it offers that value
+    local no_opts = {}
+    local ids = vim.tbl_keys(type(agent.options) == "table" and agent.options or {})
+    table.sort(ids) -- one order every run
+    for _, id in ipairs(ids) do
+      local v, c = agent.options[id], nil
+      for _, x in ipairs(type(r.configOptions) == "table" and r.configOptions or {}) do
+        if type(x) == "table" and x.id == id then c = x break end
+      end
+      if c and vim.tbl_contains(values(c), v) then
+        after[#after + 1] = { "session/set_config_option", { sessionId = sid, configId = id, value = v },
+          function(err) if err then no_opts[#no_opts + 1] = id .. "=" .. tostring(v) end end }
+      else no_opts[#no_opts + 1] = id .. "=" .. tostring(v) end
+    end
     local function flush()
       settle, ready = nil, true
       for _, t in ipairs(queued) do prompt(t) end
@@ -138,7 +152,7 @@ function M.start(o)
       local a = table.remove(after, 1)
       if a then return rpc.request(a[1], a[2], function(_, err) a[3](err); go() end) end
       emit({ type = "started", session_id = sid, resumed = resumed, model = type(model) == "string" and model or nil,
-        wanted = o.model, no_mode = no_mode })
+        wanted = o.model, no_mode = no_mode, no_options = #no_opts > 0 and table.concat(no_opts, ", ") or nil })
       if resumed then return flush() end
       -- pi-acp sends a banner as message text right after session/new: prompt once it's quiet
       -- (200ms without an update, 2s at most), so the banner falls outside the turn

@@ -2578,7 +2578,10 @@ test(":Sepal models edits the agents: render, save, persist; an invalid line sav
 end)
 
 test("setup() migrates old claude/pi agents to their ACP adapters, and leaves a transport's alone", function()
-  eq(sepal._migrate({ cmd = "claude", model = "opus", args = { "--x" }, effort = "high" }), { cmd = { "claude-agent-acp" }, model = "opus" })
+  eq(sepal._migrate({ cmd = "claude", model = "opus", args = { "--x" }, effort = "high" }), { cmd = { "claude-agent-acp" }, model = "opus", options = { effort = "high" } })
+  eq(sepal._migrate({ cmd = "claude", args = { "--permission-mode", "acceptEdits", "--effort", "low" } }),
+    { cmd = { "claude-agent-acp" }, mode = "acceptEdits", options = { effort = "low" } })
+  eq(sepal._migrate({ cmd = "pi", effort = "high" }), { cmd = { "pi-acp" } })
   eq(sepal._migrate({ cmd = { "/usr/bin/pi", "--y" } }), { cmd = { "pi-acp" } })
   local t = { cmd = "claude", transport = "term" }
   eq(sepal._migrate(t), t)
@@ -2913,6 +2916,19 @@ test("an ACP agent's mode: mode for a feat, readonly_mode for a btw; one it does
   local got = msgs(notified(function() e = start("Goal: in yolo", nil, vim.tbl_extend("force", ACP, { mode = "yolo" })) end))
   eq(acp(), "initialize\nsession/new\nsession/prompt\n")
   assert(vim.tbl_contains(got, "▲ in yolo: the agent has no mode yolo: it runs in its own"), vim.inspect(got))
+  clean()
+end)
+
+test("an ACP agent's options: each one it offers is set, the others warn", function()
+  reset()
+  vim.env.SEPAL_EDIT = "echo o > a.txt"
+  local e
+  local got = msgs(notified(function()
+    e = start("Goal: low effort", nil, vim.tbl_extend("force", ACP, { options = { effort = "low", speed = "max" } }))
+  end))
+  eq(e.status, "ready", e.error)
+  eq(acp(), "initialize\nsession/new\nsession/set_config_option low\nsession/prompt\n")
+  assert(vim.tbl_contains(got, "▲ low effort: the agent doesn't take speed=max: it runs on its own"), vim.inspect(got))
   clean()
 end)
 

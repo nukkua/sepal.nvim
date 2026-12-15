@@ -113,7 +113,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              by its `key` (unset: 1, 2… its place in the list), each
              `{ cmd = "pi-acp" | argv, transport = "acp", model = "…",
              name = "…", key = "p", env = {…}, mode = "…",
-             readonly_mode = "…" }`. Its
+             readonly_mode = "…", options = {…} }`. Its
              model wins over the kind's entry in `models`. Unset: `cmd`.
              One: used without asking. |:Sepal-models| edits them in a
              buffer; what it saves (agents.json in `worktrees`) wins over
@@ -139,6 +139,11 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              defaultMode) never asks, `acceptEdits` asks for all but
              edits. `readonly_mode`: its mode for read-only runs. A
              mode it doesn't have warns.
+             `options`: the session's other config options, id -> value
+             (claude-agent-acp: `{ effort = "low" }` answers
+             sooner); one it doesn't offer warns. A `cmd = "claude"`
+             from before transports keeps its `--permission-mode` as
+             `mode` and its `--effort` as the `effort` option.
              `transport = "term"`: any CLI in a hidden terminal (`o` shows
              it): the task is pasted in (bracketed paste, so its lines
              stay one prompt), then `submit` (default "\r"); the
@@ -402,7 +407,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   checks every line — a cmd, a known transport, no
                   provider without a model; on an error nothing is saved —
                   then saves the list, keeping each agent's other fields
-                  (env, mode, readonly_mode, term patterns) and the extra
+                  (env, mode, readonly_mode, options, term patterns) and the extra
                   arguments of a table `cmd`,
                   and writes it to agents.json in the `worktrees`
                   directory, which setup() reads over the `agents` option

@@ -162,7 +162,7 @@ running task shows what its agent is on (`Edit src/pool.cpp`).
   the model before the `/`, as in `devin/fusion`; transport `acp` (`-`) or `term`; a dim header names
   each field). Edit lines, `dd` one to delete the agent, add a line for a new one; `:w` checks every
   line (a cmd, a known transport, no provider without a model) and saves the list, keeping each
-  agent's other fields (`env`, `mode`, `readonly_mode`, the `term` patterns) and extra `cmd` arguments. It is kept in `agents.json` in the `worktrees` directory,
+  agent's other fields (`env`, `mode`, `readonly_mode`, `options`, the `term` patterns) and extra `cmd` arguments. It is kept in `agents.json` in the `worktrees` directory,
   which wins over the `agents` option from then on; delete that file to go back to it. `q` closes.
 - `L` lands a task, `U` takes a landed one back out, `C` drops the tasks that are over (`:Sepal clean`).
 - `B` makes branch `sepal/<id>` of a task's result instead: one commit titled like the task, on the
@@ -304,9 +304,12 @@ agents = {
 
 (Check each adapter's install instructions for its command.) Each entry takes `cmd` (a command
 string or argv), `transport` (`"acp"` when unset), `model`, `name` (picker label), `key`, `env`
-(the agent's environment), `mode` and `readonly_mode`. A config from before transports, with `cmd =
-"claude"` or `"pi"`, runs `claude-agent-acp` or `pi-acp` instead (their old `args` and `effort`
-are dropped).
+(the agent's environment), `mode`, `readonly_mode` and `options` (an ACP session's other config
+options, id -> value, e.g. `{ effort = "low" }` for `claude-agent-acp`: lower effort
+answers sooner; one it doesn't offer warns). A config from before transports, with
+`cmd = "claude"` or `"pi"`, runs `claude-agent-acp` or `pi-acp` instead (claude's
+`--permission-mode` becomes `mode` and its `--effort` the `effort` option; other `args` are
+dropped).
 
 - `transport = "acp"`: any agent with an [Agent Client Protocol](https://agentclientprotocol.com)
   adapter (protocol version 1). sepal offers it no file system or terminal of its own: it works in

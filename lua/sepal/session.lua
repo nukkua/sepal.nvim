@@ -15,7 +15,7 @@ local function C() return require("sepal").config() end
 local function notify(...) return sepal().notify(...) end
 local WARN, ERROR = vim.log.levels.WARN, vim.log.levels.ERROR
 -- what an agents entry carries into a task (r and c use it again)
-M.AGENT_FIELDS = { "cmd", "model", "transport", "env", "mode", "readonly_mode", "idle", "blocked", "submit", "idle_ms" }
+M.AGENT_FIELDS = { "cmd", "model", "transport", "env", "mode", "readonly_mode", "options", "idle", "blocked", "submit", "idle_ms" }
 function M.agent_of(a)
   local out = {}
   for _, k in ipairs(M.AGENT_FIELDS) do out[k] = a[k] end
@@ -313,6 +313,7 @@ run = function(e, prompt, wt)
         notify(("▲ %s: the agent has no model %s: it runs on %s"):format(e.title, ev.wanted, ev.model or "its default"), WARN)
       end
       if ev.no_mode then notify(("▲ %s: the agent has no mode %s: it runs in its own"):format(e.title, ev.no_mode), WARN) end
+      if ev.no_options then notify(("▲ %s: the agent doesn't take %s: it runs on its own"):format(e.title, ev.no_options), WARN) end
       inbox.render()
       send(ev.resumed)
     elseif t == "message" then

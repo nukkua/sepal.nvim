@@ -45,6 +45,13 @@ function M._migrate(a)
   local c = migrate_cmd(a.cmd)
   if c == a.cmd then return a end
   a = vim.tbl_extend("force", a, { cmd = c })
+  -- claude's --permission-mode and --effort carry over as the adapter's mode and effort option
+  local args, effort = type(a.args) == "table" and a.args or {}, a.effort
+  for i, x in ipairs(args) do
+    if x == "--permission-mode" and not a.mode then a.mode = args[i + 1] end
+    if x == "--effort" then effort = args[i + 1] end
+  end
+  if c[1] == "claude-agent-acp" and effort then a.options = vim.tbl_extend("keep", a.options or {}, { effort = effort }) end
   a.args, a.effort = nil, nil
   return a
 end

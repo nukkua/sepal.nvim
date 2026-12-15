@@ -345,7 +345,37 @@ local function buf() return inbox_buf and vim.api.nvim_buf_is_valid(inbox_buf) a
 -- the buffer is edited like oil: a task's line is known by its text past the status icon (which spins)
 local ids = {} -- that text -> the ids of the tasks drawn with it (two tasks can read the same)
 local function tkey(l) return l and l:match("^%S+ (.*)$") end
-local function head(b, row) return ids[tkey(vim.api.nvim_buf_get_lines(b, row - 1, row, false)[1])] end
+local HEADS_NS = vim.api.nvim_create_namespace("sepal.inbox.heads")
+local anchors = {}
+local function index_heads(b, lines, rows, marks)
+  ids, anchors = {}, {}
+  vim.api.nvim_buf_clear_namespace(b, HEADS_NS, 0, -1)
+  for row, l in ipairs(lines) do
+    if marks[row] then
+      local k, id = tkey(l), rows[row]
+      ids[k] = ids[k] or {}
+      ids[k][#ids[k] + 1] = id
+      local mark = vim.api.nvim_buf_set_extmark(b, HEADS_NS, row - 1, 0,
+        { end_row = row, end_col = 0, end_right_gravity = false, invalidate = true })
+      anchors[mark] = { id = id, key = k }
+    end
+  end
+end
+
+local function anchored(mark, k)
+  local a = anchors[mark[1]]
+  return a and not mark[4].invalid and a.key == k and a.id or nil
+end
+
+local function head(b, row)
+  local k = tkey(vim.api.nvim_buf_get_lines(b, row - 1, row, false)[1])
+  if not ids[k] then return end
+  for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(b, HEADS_NS, { row - 1, 0 }, { row - 1, -1 }, { details = true })) do
+    local id = anchored(mark, k)
+    if id then return id end
+  end
+  return ids[k][1]
+end
 -- the inbox's own writes are no change of yours: u never undoes them
 local function quiet(b, f)
   local ul = vim.bo[b].undolevels
@@ -511,10 +541,7 @@ draw = function()
         end
       end
     end)
-    ids = {}
-    for row, id in pairs(rows) do
-      if marks[row] then local k = tkey(lines[row]); ids[k] = ids[k] or {}; table.insert(ids[k], id) end
-    end
+    index_heads(b, lines, rows, marks)
     vim.b[b].sepal_rows = rows
     keys_hint(b, w)
     heads = new_heads
@@ -531,10 +558,7 @@ draw = function()
   local planned = {} -- a plan starts unfolded: its tasks and their models are what you act on
   for _, e in ipairs(list) do planned[e.id] = e.status == "planned" end
   quiet(b, function() vim.api.nvim_buf_set_lines(b, 0, -1, false, lines) end)
-  ids = {}
-  for row, id in pairs(rows) do
-    if marks[row] then local k = tkey(lines[row]); ids[k] = ids[k] or {}; table.insert(ids[k], id) end
-  end
+  index_heads(b, lines, rows, marks)
   vim.api.nvim_buf_clear_namespace(b, NS, 0, -1)
   for row = 1, #lines do set_marks(row) end
   vim.b[b].sepal_rows = rows
@@ -568,7 +592,10 @@ function M.current()
   local id = (vim.b[b].sepal_rows or {})[row]
   if vim.bo[b].modified then -- edited: rows moved, find the task line at or above the cursor
     id = nil
-    for r = row, 1, -1 do if head(b, r) then id = head(b, r)[1] break end end
+    for r = row, 1, -1 do
+      id = head(b, r)
+      if id then break end
+    end
   end
   return id and M.find(vim.b[b].sepal_inbox, id)
 end
@@ -594,14 +621,29 @@ end
 -- plan lines say now: the [model] in each, their order, and a deleted line drops that task. An
 -- edited · decision (as many as before, some text changed) goes to the task's chat to redo
 function M.write(b)
-  local root, seen, copies = vim.b[b].sepal_inbox, {}, {}
+  local root, kept, copies = vim.b[b].sepal_inbox, {}, {}
+  local lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
+  local at, last = {}, {}
+  for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(b, HEADS_NS, 0, -1, { details = true })) do
+    local row = mark[2] + 1
+    local id = anchored(mark, tkey(lines[row]))
+    if id then at[row], kept[id] = id, true end
+  end
   local cur, plans, decs = nil, {}, {} -- the task the lines are under; id -> { { item, model } } read under it; id -> its · texts
-  for _, l in ipairs(vim.api.nvim_buf_get_lines(b, 0, -1, false)) do
+  for row, l in ipairs(lines) do
     local k = tkey(l)
     if ids[k] then
-      seen[k] = (seen[k] or 0) + 1
-      if seen[k] > #ids[k] then copies[#copies + 1], cur = ids[k][1], nil
-      else cur = ids[k][seen[k]]; plans[cur], decs[cur] = plans[cur] or {}, decs[cur] or {} end
+      cur = at[row]
+      if not cur then
+        for _, id in ipairs(ids[k]) do
+          if not kept[id] then cur, kept[id] = id, true break end
+        end
+      end
+      if cur then
+        last[k], plans[cur], decs[cur] = cur, plans[cur] or {}, decs[cur] or {}
+      else
+        copies[#copies + 1] = last[k] or ids[k][1]
+      end
     else
       local i, m = l:match(PLAN)
       local d = l:match("^%s*· (.*)$")
@@ -629,8 +671,8 @@ function M.write(b)
     end
   end
   local gone = {}
-  for k, list in pairs(ids) do
-    for i = (seen[k] or 0) + 1, #list do gone[#gone + 1] = list[i] end
+  for _, list in pairs(ids) do
+    for _, id in ipairs(list) do if not kept[id] then gone[#gone + 1] = id end end
   end
   vim.bo[b].modified = false
   local dropping = {}
@@ -771,7 +813,7 @@ end
 -- reset clears cache in place: sepal.status reads it as M.cache, which a new table leaves stale
 M._t = { sha256 = sha256, reset = function()
   for k in pairs(cache) do cache[k] = nil end
-  drawn, ids, prev_inbox = nil, {}, nil
+  drawn, ids, anchors, prev_inbox = nil, {}, {}, nil
   roots_version = roots_version + 1
 end }
 

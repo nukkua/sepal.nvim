@@ -552,7 +552,8 @@ checking; the rest wait as `queued`. Btw, guide and swarm planning/verification 
 
 ## Panel
 
-`:Sepal panel` toggles a board at the right that only shows; your cursor stays where it is. Its
+`:Sepal panel` toggles a read-only board at the right of the current tab; each tab's panel shows
+the repo it was opened for, and your cursor stays where it is. Its
 header counts the tasks by state (running, queued, need you, ready, answered, planned, landed).
 Each task is a card behind a rail in its state's color: its title and age, the logo and model
 working on it, its state with what to do about it (`r in :Sepal inbox to fix it`), the try

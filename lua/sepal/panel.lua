@@ -88,22 +88,13 @@ local function model(m, effort) -- effort: the reasoning level when m has none (
 end
 M.logo, M.model = logo, model -- :Sepal task's picker and draft show them too
 
-local panel_buf
-local drawn -- true once drawn: the timer may move its spinners
-local prev -- the last draw, for patching only the rows that changed
-local anim_lit = false -- shimmer extmarks are set
-local spun = {} -- { row, col } of each spinner drawn
-local glows = {} -- a list of { row, col, end_col } of the "▎" of each drawn row, per card
-local shines = {} -- { row, col, text } of each live status label drawn
-local rows = {} -- row -> task id
-local function buf() return panel_buf and vim.api.nvim_buf_is_valid(panel_buf) and panel_buf or nil end
-local function win()
-  local b = buf()
-  local w = b and vim.fn.bufwinid(b) or -1
-  return w ~= -1 and w or nil
+local panels = {} -- tab -> panel and its last draw
+local function win(p)
+  local w = p and p.win
+  return w and vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_buf(w) == p.buf and w or nil
 end
 
-function M.shown() return win() ~= nil end -- sepal.fidget checks on every BufEnter/WinClosed
+function M.shown() return win(panels[vim.api.nvim_get_current_tabpage()]) ~= nil end
 
 local memo_n, dw_c, wrap_c, card_c = 0, {}, {}, {} -- card() measures a lot of text per redraw: memoized
 local function dw(s)
@@ -286,12 +277,13 @@ local function card(e, w, now, C, icons_sig)
 end
 
 -- the light on a working card: only highlights, redrawn every tick — never the text, so the rows stay put
-local function animate(b)
+local function animate(p)
+  local b = p.buf
   vim.api.nvim_buf_clear_namespace(b, ANIM, 0, -1)
   local t = inbox.tick()
   local aopts = { hl_group = "SepalShimmer", priority = 4200 }
   local lit = false
-  for _, g in ipairs(glows) do -- a light two rows tall slides down the card's rail, then rests
+  for _, g in ipairs(p.glows) do -- a light two rows tall slides down the card's rail, then rests
     local h = t % (#g + 4) + 1
     local r = g[h - 1]
     if r then
@@ -306,7 +298,7 @@ local function animate(b)
       lit = true
     end
   end
-  for _, s in ipairs(shines) do -- and a glint three chars wide sweeps its status label off both ends
+  for _, s in ipairs(p.shines) do -- and a glint three chars wide sweeps its status label off both ends
     local h = t % (#s[3] + 6) - 1
     for k = math.max(0, h - 1), math.min(#s[3] - 1, h + 1) do
       aopts.end_col = s[2] + k + 1
@@ -314,16 +306,24 @@ local function animate(b)
       lit = true
     end
   end
-  anim_lit = lit
+  p.anim_lit = lit
 end
 
+local function spin(p)
+  local b = p.buf
+  if #p.spun > 0 then
+    local f = inbox.spin()
+    local fs = { f }
+    vim.bo[b].modifiable = true
+    for _, s in ipairs(p.spun) do vim.api.nvim_buf_set_text(b, s[1], s[2], s[1], s[2] + #f, fs) end
+    p.prev.spin = f
+    vim.bo[b].modifiable, vim.bo[b].modified = false, false
+  end
+  if #p.glows > 0 or #p.shines > 0 or p.anim_lit then animate(p) end
+end
 
--- returns whether a task it shows is running, for the inbox's spinner timer
-function M.render()
-  local w = win()
-  if not w then drawn, prev = nil, nil; return false end -- stale once hidden: no tick may touch it
-  local b = buf()
-  local root = vim.b[b].sepal_panel
+local function render(p, w)
+  local b, root, prev = p.buf, p.root, p.prev
   local list = inbox.list(root)
   local width = vim.api.nvim_win_get_width(w) - 1
   local now, C = os.time(), require("sepal").config()
@@ -419,11 +419,11 @@ function M.render()
       end
     end
   end
-  rows = new_rows
+  p.rows = new_rows
   local cur_spin = inbox.spin()
   local lines, spins = {}, {}
   local glow, shine, last = {}, {}, nil -- this draw's rail groups and status labels
-  local same = prev and prev.buf == b and prev.win == w and prev.root == root and prev.width == width
+  local same = prev and prev.width == width
   local unchanged = same and #all_rows == #prev.rows
   for i, r in ipairs(all_rows) do
     if r.spin_col then
@@ -433,16 +433,15 @@ function M.render()
       lines[i] = r.text
     end
     if r.pulse_col then -- the "▎" of a live card's row; the pulse is per card, so group by task
-      if last ~= rows[i] then glow[#glow + 1], last = {}, rows[i] end
+      if last ~= new_rows[i] then glow[#glow + 1], last = {}, new_rows[i] end
       local g = glow[#glow]
       g[#g + 1] = { i - 1, r.pulse_col, r.pulse_col + #"▎" }
     end
     if r.shimmer_col then shine[#shine + 1] = { i - 1, r.shimmer_col, r.shimmer_text } end -- the status label
-    if unchanged and (rows[i] ~= prev.task_rows[i] or not same_row(r, prev.rows[i])) then unchanged = false end
+    if unchanged and (new_rows[i] ~= prev.task_rows[i] or not same_row(r, prev.rows[i])) then unchanged = false end
   end
-  spun, glows, shines = spins, glow, shine
-  if unchanged then M.spin(); return #spins > 0 end
-  drawn = true
+  p.spun, p.glows, p.shines = spins, glow, shine
+  if unchanged then spin(p); return #spins > 0 end
   local mopts = {}
   local function set_row_marks(i, r)
     for _, m in ipairs(r.marks) do
@@ -484,62 +483,66 @@ function M.render()
     vim.api.nvim_buf_clear_namespace(b, NS, 0, -1)
     for i, r in ipairs(all_rows) do set_row_marks(i, r) end
   end
-  prev = { buf = b, win = w, root = root, lines = lines, rows = all_rows, task_rows = rows, width = width, spin = cur_spin }
-  if #glows > 0 or #shines > 0 or anim_lit then animate(b) end -- the lines changed, so its marks may have moved
+  p.prev = { lines = lines, rows = all_rows, task_rows = new_rows, width = width, spin = cur_spin }
+  if #glow > 0 or #shine > 0 or p.anim_lit then animate(p) end
   return #spins > 0
 end
 
--- only the spinners moved (each frame is 3 bytes): rewrite just them, in what render drew last
-function M.spin()
-  local b = buf()
-  if not (drawn and b) then return end
-  local w = vim.fn.bufwinid(b)
-  if w == -1 then return end
-  local f = inbox.spin()
-  if #spun > 0 then
-    local fs = { f }
-    vim.bo[b].modifiable = true
-    for _, s in ipairs(spun) do vim.api.nvim_buf_set_text(b, s[1], s[2], s[1], s[2] + #f, fs) end
-    if prev and prev.buf == b then prev.spin = f end
-    vim.bo[b].modifiable, vim.bo[b].modified = false, false
+-- returns whether a task it shows is running, for the inbox's spinner timer
+function M.render()
+  local live = false
+  for _, p in pairs(panels) do
+    local w = win(p)
+    if w and render(p, w) then live = true end
   end
-  if #glows > 0 or #shines > 0 or anim_lit then animate(b) end
+  return live
 end
+
+function M.spin()
+  for _, p in pairs(panels) do if p.prev and win(p) then spin(p) end end
+end
+
+local g = vim.api.nvim_create_augroup("sepal.panel", {})
+vim.api.nvim_create_autocmd("WinResized", { group = g, callback = function()
+  for _, p in pairs(panels) do
+    local w = win(p)
+    if w and vim.api.nvim_win_get_width(w) - 1 ~= (p.prev and p.prev.width) then M.render(); return end
+  end
+end })
+vim.api.nvim_create_autocmd("VimResized", { group = g, callback = function()
+  for _, p in pairs(panels) do
+    local w = win(p)
+    if w then vim.api.nvim_win_set_width(w, M.width()) end
+  end
+end })
 
 -- :Sepal panel: shows the board of root's tasks at the right, or hides it
 function M.toggle(root)
-  local w = win()
+  local tab = vim.api.nvim_get_current_tabpage()
+  local w = win(panels[tab])
   if w then
     if not pcall(vim.api.nvim_win_close, w, false) then require("sepal").close() end -- the last window
     inbox.render() -- stops the spinner
     return require("sepal").fidget()
   end
-  local b = buf()
-  if not b then
-    b = vim.api.nvim_create_buf(false, true)
-    panel_buf = b
-    vim.bo[b].bufhidden, vim.bo[b].filetype = "hide", "sepal-panel"
-    vim.api.nvim_buf_set_name(b, "sepal://panel")
-    local o = function(desc) return { buffer = b, desc = desc, nowait = true } end
-    vim.keymap.set("n", "q", function() M.toggle() end, o("Close the panel"))
-    vim.keymap.set("n", "o", function()
-      local id = rows[vim.api.nvim_win_get_cursor(0)[1]]
-      local e = id and inbox.find(vim.b[b].sepal_panel, id)
-      if e then require("sepal.agent").open(e) end
-    end, o("Watch the agent, or open the task's chat"))
-    local g = vim.api.nvim_create_augroup("sepal.panel", {})
-    vim.api.nvim_create_autocmd("WinResized", { group = g, callback = function()
-      local pw = win()
-      if pw and vim.api.nvim_win_get_width(pw) - 1 ~= (prev and prev.width) then M.render() end
-    end })
-    vim.api.nvim_create_autocmd("VimResized", { group = g, callback = function() -- "30%" follows the editor's width
-      local pw = win()
-      if pw then vim.api.nvim_win_set_width(pw, M.width()) end
-    end })
-  end
-  vim.b[b].sepal_panel = root
+  local b = vim.api.nvim_create_buf(false, true)
+  local p = { buf = b, root = root, rows = {} }
+  panels[tab] = p
+  vim.bo[b].bufhidden, vim.bo[b].filetype = "wipe", "sepal-panel"
+  vim.api.nvim_buf_set_name(b, vim.fn.bufnr("sepal://panel") == -1 and "sepal://panel" or ("sepal://panel/" .. tab))
+  vim.api.nvim_create_autocmd("BufWipeout", { buffer = b, callback = function()
+    if panels[tab] == p then panels[tab] = nil end
+  end })
+  local o = function(desc) return { buffer = b, desc = desc, nowait = true } end
+  vim.keymap.set("n", "q", function() M.toggle() end, o("Close the panel"))
+  vim.keymap.set("n", "o", function()
+    local id = p.rows[vim.api.nvim_win_get_cursor(0)[1]]
+    local e = id and inbox.find(p.root, id)
+    if e then require("sepal.agent").open(e) end
+  end, o("Watch the agent, or open the task's chat"))
   -- focus stays where you are: it's for looking at
   w = vim.api.nvim_open_win(b, false, { split = "right", win = -1, width = M.width() })
+  p.win = w
   vim.wo[w].wrap, vim.wo[w].cursorline, vim.wo[w].winfixwidth = false, false, true
   vim.wo[w].number, vim.wo[w].relativenumber, vim.wo[w].signcolumn, vim.wo[w].foldcolumn = false, false, "no", "0"
   vim.wo[w].list, vim.wo[w].spell, vim.wo[w].fillchars = false, false, "eob: "

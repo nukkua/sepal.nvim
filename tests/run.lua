@@ -1177,6 +1177,43 @@ test(":Sepal panel shows each task as a card at the right, and redraws with the 
   eq(vim.fn.bufwinid(b), -1)
 end)
 
+test("panels keep their own repos across tabs", function()
+  local panel = require("sepal.panel")
+  local a, b = T .. "/panel-a", T .. "/panel-b"
+  local ea = { root = a, id = "panel-a", title = "task A", status = "ready", task = "Goal: task A" }
+  local eb = { root = b, id = "panel-b", title = "task B", status = "ready", task = "Goal: task B" }
+  inbox.add(ea)
+  inbox.add(eb)
+  local function panel_win()
+    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      local buf = vim.api.nvim_win_get_buf(w)
+      if vim.bo[buf].filetype == "sepal-panel" then return w, buf end
+    end
+  end
+  panel.toggle(a)
+  local aw, ab = panel_win()
+  vim.cmd.tabnew()
+  panel.toggle(b)
+  local bw, bb = panel_win()
+  ea.title = "updated A"
+  inbox.changed(ea)
+  local blines = vim.api.nvim_buf_get_lines(bb, 0, -1, false)
+  vim.cmd.tabclose()
+  local alines = vim.api.nvim_buf_get_lines(ab, 0, -1, false)
+  local opened, open = nil, agent.open
+  agent.open = function(e) opened = e end
+  vim.api.nvim_win_set_cursor(aw, { 6, 0 })
+  vim.api.nvim_win_call(aw, function() vim.cmd("normal o") end)
+  agent.open = open
+  panel.toggle(a)
+  assert(alines[1]:find("panel-a", 1, true), alines[1])
+  assert(blines[1]:find("panel-b", 1, true), blines[1])
+  assert(alines[6]:find("updated A", 1, true), alines[6])
+  assert(blines[6]:find("task B", 1, true), blines[6])
+  assert(aw ~= bw and ab ~= bb)
+  eq(opened, ea)
+end)
+
 test(":Sepal panel nests a swarm's tasks under its swarmer card", function()
   clean(); reset()
   inbox.batch(function()

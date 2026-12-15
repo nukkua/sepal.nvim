@@ -57,15 +57,19 @@ end
 
 local sid, cwd, nid, loaded = nil, nil, 100, false
 local function update(u) send({ method = "session/update", params = { sessionId = sid, update = u } }) end
--- asks permission for a tool call: the outcome
-local function ask(title, kind, path)
+local function request_permission(title, kind, path)
   nid = nid + 1
   send({ id = nid, method = "session/request_permission", params = { sessionId = sid,
     toolCall = { toolCallId = "w" .. nid, title = title, kind = kind, locations = path and { { path = path } } or nil },
     options = { { optionId = "ok", name = "Allow", kind = "allow_once" }, { optionId = "no", name = "Reject", kind = "reject_once" } } } })
+  return nid
+end
+-- asks permission for a tool call: the outcome
+local function ask(title, kind, path)
+  local id = request_permission(title, kind, path)
   while true do
     local m = recv()
-    if m.id == nid and not m.method then return m.result.outcome end
+    if m.id == id and not m.method then return m.result.outcome end
   end
 end
 local function read(p)
@@ -93,6 +97,18 @@ local function turn(m)
   end
   if cancelled then return send({ id = m.id, result = { stopReason = "cancelled" } }) end
   if env("SEPAL_FAIL") == "quit" then os.exit(1) end
+  if env("SEPAL_ACP_TWO_ASKS") then
+    local first = request_permission("First tool", "other")
+    local second = request_permission("Second tool", "other")
+    local answered = {}
+    while not (answered[first] and answered[second]) do
+      local reply = recv()
+      if reply.id == first or reply.id == second then
+        answered[reply.id] = true
+        log("outcomes", reply.id .. ":" .. (reply.result.outcome.optionId or reply.result.outcome.outcome))
+      end
+    end
+  end
   if env("SEPAL_ASK") then
     local o = ask("Bash: curl example.com", "execute")
     if cancelled then return send({ id = m.id, result = { stopReason = "cancelled" } }) end

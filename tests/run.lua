@@ -3003,6 +3003,37 @@ test("ACP permissions: inside the worktree they're allowed, \"ask\" waits for a"
   clean()
 end)
 
+test("overlapping ACP permission requests can both be answered in order", function()
+  reset()
+  vim.env.SEPAL_ACP_TWO_ASKS = "1"
+  sepal.setup({ permissions = "ask" })
+  local e = assert(agent.start("Goal: parallel tools", work, "manual", nil, nil, ACP))
+  local rendered, render = 0, inbox.render
+  inbox.render = function()
+    if agent.asking(e) then rendered = rendered + 1 end
+    render()
+  end
+  local asked = vim.wait(10000, function() return rendered == 2 end, 10)
+  inbox.render = render
+  assert(asked, "the agent's two requests did not arrive")
+  local select, titles = vim.ui.select, {}
+  vim.ui.select = function(items, opts, cb)
+    titles[#titles + 1] = opts.prompt
+    cb(items[#titles])
+  end
+  agent.answer(e)
+  agent.answer(e)
+  vim.ui.select = select
+  local finished = vim.wait(1000, function() return not agent.running(e) end, 10)
+  if not finished then agent.stop(e) end
+  idle()
+  local got = { titles, finished, read(T .. "/outcomes") }
+  vim.env.SEPAL_ACP_TWO_ASKS = nil
+  sepal.setup({ permissions = "worktree" })
+  clean()
+  eq(got, { { "parallel tools: First tool", "parallel tools: Second tool" }, true, "101:ok\n102:no\n" })
+end)
+
 test("an ACP run stopped while it asks answers the ask cancelled (ACP spec)", function()
   reset()
   vim.env.SEPAL_ACP_ASK = "a.txt"

@@ -315,7 +315,13 @@ run = function(e, prompt, wt)
       local id = option(ev.options, verdict)
       if id or verdict == "reject" then return ev.respond(id) end -- no reject option: cancelled
     end
-    j.asking, e.activity = ev, "needs you"
+    if j.asking and ev.respond then
+      j.pending_asks = j.pending_asks or {}
+      j.pending_asks[#j.pending_asks + 1] = ev
+    else
+      j.asking = ev
+    end
+    e.activity = "needs you"
     inbox.render()
     notify("▲ " .. e.title .. ": " .. tostring(ev.title) .. (ev.respond and " · a in :Sepal inbox answers" or " · :Sepal open"), WARN)
   end
@@ -408,7 +414,8 @@ function M.answer(e)
   if not ev.respond then return M.open(e) end -- a terminal: answered there
   vim.ui.select(ev.options, { prompt = e.title .. ": " .. tostring(ev.title), format_item = function(o) return o.name or o.kind end }, function(o)
     if not o or j.asking ~= ev then return end
-    j.asking, e.activity = nil, nil
+    j.asking = j.pending_asks and table.remove(j.pending_asks, 1) or nil
+    e.activity = j.asking and "needs you" or nil
     ev.respond(o.id)
     inbox.render()
   end)

@@ -88,8 +88,7 @@ local function turn(m)
     update(usage)
   end
   if env("SEPAL_HOLD") then
-    vim.wait(3600000, function() return cancelled or vim.uv.fs_stat(T .. "/go") ~= nil end, 5)
-    if not cancelled then os.remove(T .. "/go") end
+    assert(vim.wait(3600000, function() return cancelled or os.remove(T .. "/go") == true end, 5), "timed out waiting for go")
   end
   if cancelled then return send({ id = m.id, result = { stopReason = "cancelled" } }) end
   if env("SEPAL_FAIL") == "quit" then os.exit(1) end

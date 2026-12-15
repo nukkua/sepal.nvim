@@ -59,14 +59,24 @@ function M.check()
   if type(C.models) ~= "table" then h.error("models must be a table: { implement = \"opus\", btw = \"sonnet\" }")
   else h.ok(("models: implement %s, btw %s, orchestrate %s, verify %s"):format(C.models.implement or "the agent's default",
     C.models.btw or "the agent's default", C.models.orchestrate or "the agent's default", C.models.verify or "the planner's")) end
-  local pm = require("sepal").plan_models()
-  if #pm == 0 then h.info("a swarm's tasks run on the default model: give your agents a model to pick from")
-  else h.ok("a swarm picks its tasks' models from your agents': " .. table.concat(pm, ", ")) end
+  local agents_valid = true
   if C.agents then
-    if type(C.agents) ~= "table" then h.error("agents must be a list: { { cmd = { \"pi-acp\" }, model = \"devin/fusion\" } }") end
-    for _, a in ipairs(type(C.agents) == "table" and C.agents or {}) do
-      if type(a) ~= "table" then h.error("agents: each one is a table with a cmd") else agent(a, "agent " .. (a.name or a.key or "?")) end
+    if type(C.agents) ~= "table" then
+      agents_valid = false
+      h.error("agents must be a list: { { cmd = { \"pi-acp\" }, model = \"devin/fusion\" } }")
+    else
+      for _, a in ipairs(C.agents) do
+        if type(a) ~= "table" then
+          agents_valid = false
+          h.error("agents: each one is a table with a cmd")
+        else agent(a, "agent " .. (a.name or a.key or "?")) end
+      end
     end
+  end
+  if agents_valid then
+    local pm = require("sepal").plan_models()
+    if #pm == 0 then h.info("a swarm's tasks run on the default model: give your agents a model to pick from")
+    else h.ok("a swarm picks its tasks' models from your agents': " .. table.concat(pm, ", ")) end
   end
   local pw = C.panel_width
   if (type(pw) == "number" and pw > 0) or (type(pw) == "string" and pw:match("^%s*[%d.]+%s*%%%s*$")) then

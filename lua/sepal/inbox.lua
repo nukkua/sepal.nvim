@@ -4,6 +4,7 @@
 local M = {}
 
 local cache = {} -- root -> list of entries, newest first
+local known = {} -- root -> ids this process loaded or saved, including ones since removed
 local roots_version = 0
 
 local function cfg() return require("sepal").config() end
@@ -55,28 +56,34 @@ function M.key(root)
 end
 local function file(root) return vim.fs.joinpath(cfg().worktrees, M.key(root) .. ".json") end
 
+local function read_list(path)
+  local f = io.open(path)
+  if not f then return nil, false end
+  local content = f:read("a")
+  f:close()
+  local ok, data = pcall(vim.json.decode, content, { luanil = { object = true, array = true } })
+  return ok and type(data) == "table" and vim.islist(data) and data or nil, true
+end
+
 function M.list(root)
   if cache[root] then return cache[root] end
-  local list = {}
-  local f = io.open(file(root))
-  local legacy = not f
+  local list, exists = read_list(file(root))
   -- legacy fallback (path-named inbox shared by every repo), don't copy: new data goes through M.key
-  if legacy then f = io.open(vim.fs.joinpath(cfg().worktrees, (root:gsub("[^%w]", "-")) .. ".json")) end
-  if f then
-    local ok, data = pcall(vim.json.decode, f:read("a"), { luanil = { object = true, array = true } })
-    f:close()
-    if ok and type(data) == "table" then
-      list = legacy and vim.tbl_filter(function(e) return type(e) == "table" and e.root == root end, data) or data
-    end
+  if not exists then
+    local legacy = read_list(vim.fs.joinpath(cfg().worktrees, (root:gsub("[^%w]", "-")) .. ".json"))
+    if legacy then list = vim.tbl_filter(function(e) return type(e) == "table" and e.root == root end, legacy) end
   end
+  list = list or {}
+  local seen = {}
   for _, e in ipairs(list) do
     -- nvim quit while it ran: the agent was stopped with it
     if e.status == "running" or e.status == "checking" or e.status == "queued" then e.status = "interrupted" end
     e.task, e.spec = e.task or e.spec or "", nil -- older inboxes saved the task as spec
     if e.status == "split" then e.status, e.swarm, e.split = "swarmed", e.split, nil end -- older inboxes: split was renamed swarmed
     if type(e.agent) == "table" then e.agent = require("sepal")._migrate(e.agent) end -- saved before transports: claude/pi run as their ACP adapters
+    if e.id then seen[e.id] = true end
   end
-  cache[root] = list
+  cache[root], known[root] = list, seen
   roots_version = roots_version + 1
   return list
 end
@@ -86,22 +93,40 @@ local batching, pending = 0, { roots = {}, render = false } -- >0: saves and ren
 local function save(root)
   if batching > 0 then pending.roots[root] = true return end
   local list = M.list(root)
-  local keep = {}
-  for i = 1, #list do
-    local e = list[i]
-    if e.activity == nil and e.subagents == nil and e.reply == nil then keep[i] = e
-    else
-      local c = {}
+  local path, seen = file(root), known[root]
+  local disk = read_list(path)
+  local keep, local_entries = {}, {}
+  for _, e in ipairs(list) do
+    local c = e
+    if e.activity ~= nil or e.subagents ~= nil or e.reply ~= nil then
+      c = {}
       for k, v in pairs(e) do if k ~= "activity" and k ~= "subagents" and k ~= "reply" then c[k] = v end end -- reply: older inboxes had it
-      keep[i] = c
+    end
+    if e.id then local_entries[e.id] = c end
+    if not disk or not seen[e.id] then keep[#keep + 1] = c end
+  end
+  -- New local entries first, then the existing disk order with local updates and deletions.
+  for _, e in ipairs(disk or {}) do
+    if type(e) == "table" and e.id then
+      local c = local_entries[e.id]
+      if seen[e.id] then keep[#keep + 1] = c
+      elseif not c then keep[#keep + 1] = e end
     end
   end
-  local f = io.open(file(root), "w")
+  local content = vim.json.encode(keep)
+  local tmp = path .. "." .. vim.uv.os_getpid() .. ".tmp"
+  local f = io.open(tmp, "w")
   if not f then
     vim.fn.mkdir(cfg().worktrees, "p")
-    f = io.open(file(root), "w")
+    f = io.open(tmp, "w")
   end
-  if f then f:write(vim.json.encode(keep)); f:close() end
+  if f then
+    local ok = f:write(content)
+    local closed = f:close()
+    if ok and closed and vim.uv.fs_rename(tmp, path) then
+      for id in pairs(local_entries) do seen[id] = true end
+    else os.remove(tmp) end
+  end
 end
 
 M.save = save
@@ -770,7 +795,7 @@ end
 
 -- reset clears cache in place: sepal.status reads it as M.cache, which a new table leaves stale
 M._t = { sha256 = sha256, reset = function()
-  for k in pairs(cache) do cache[k] = nil end
+  for k in pairs(cache) do cache[k], known[k] = nil, nil end
   drawn, ids, prev_inbox = nil, {}, nil
   roots_version = roots_version + 1
 end }

@@ -1029,6 +1029,37 @@ test("inbox keys isolate roots and read only their own legacy entries", function
   eq(inbox.list(fresh), {})
 end)
 
+test("inbox saves retain additions and deletions from two Neovim processes", function()
+  local root = T .. "/shared-inbox"
+  local function entry(id)
+    return { id = id, root = root, title = id, status = "ready", task = "Goal: " .. id }
+  end
+  local removed = entry("remove-local")
+  inbox.add(removed)
+  inbox.add(entry("remove-peer"))
+  local state = sepal.config().worktrees
+  local script = ([[vim.opt.rtp:prepend(%q)
+    require("sepal").setup({ worktrees = %q })
+    local i, root = require("sepal.inbox"), %q
+    i.remove(assert(i.find(root, "remove-peer")))
+    i.add({ id = "peer", root = root, title = "peer", status = "running", task = "Goal: peer" })
+  ]]):format(REPO, state, root)
+  local child = vim.system({ vim.v.progpath, "--headless", "-u", "NONE", "-c", "lua " .. script, "-c", "qa!" }):wait()
+  eq({ child.code, child.stderr or "" }, { 0, "" })
+  inbox.batch(function()
+    inbox.remove(removed)
+    inbox.add(entry("local"))
+  end)
+  inbox.add(entry("later"))
+  local saved, order = {}, {}
+  for _, e in ipairs(vim.json.decode(assert(read(vim.fs.joinpath(state, inbox.key(root) .. ".json"))))) do
+    saved[e.id] = e.status
+    order[#order + 1] = e.id
+  end
+  eq(saved, { ["local"] = "ready", later = "ready", peer = "running" })
+  eq(order, { "later", "local", "peer" })
+end)
+
 test("a task saved by an older inbox (as spec) can still be dropped", function()
   clean(); reset()
   vim.env.SEPAL_EDIT = [[echo x > a.txt]]

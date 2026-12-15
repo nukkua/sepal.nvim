@@ -87,6 +87,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              counted as the agent's work. Unset: your repo's node_modules,
              .venv, venv and .env are linked in, when they're there.
 `worktrees`  where the worktrees and each repo's inbox (JSON) live.
+             Inbox saves merge task additions and deletions already on disk
+             from another Neovim process; open views don't live-sync.
                                                         *sepal-max_running*
 `max_running` tasks running at once; the rest wait in the inbox as
              "queued" and start when one is done. Preparation and checking

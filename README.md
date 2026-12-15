@@ -410,7 +410,9 @@ comes from `check` or the detected test command; landing follows `land`.
    symlinks without merging through them. Manual landing can leave text conflict markers; where
    markers aren't possible (e.g. binary, symlink or delete/modify conflicts), it keeps your version.
 5. The worktree is removed and the result stays as a commit (`refs/sepal/<id>/*`) until you drop
-   the task. The inbox is saved per repo, so it survives a restart. A task that was running when
+   the task. The inbox is saved per repo, so it survives a restart. Saves merge task additions
+   and deletions already on disk from another Neovim process; the open views don't live-sync.
+   A task that was running when
    Neovim quit (including queued or checking tasks) shows as "interrupted", and `c` continues it
    with what it had done so far (one cut short in its check reruns just the check). If its initial
    snapshot never finished, send it again.

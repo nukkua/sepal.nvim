@@ -82,7 +82,7 @@ option (unset by default: no check).
 
 A new feat (or a swarm with the feat template) prefills `Done when:` from `check` when set.
 Otherwise sepal looks for a `Test:` or `Tests:` line with a command in backticks in `AGENTS.md`
-or `CLAUDE.md`, a Makefile `test` target
+or `CLAUDE.md`, a Makefile `test` target (including `test :`)
 (`make test`), a `test` script in `package.json` (`npm test`), `Cargo.toml` (`cargo test`), `go.mod`
 (`go test ./...`), pytest (`pytest`). Its line says so: `✔ green lands  ✘ red goes back to the agent
 · found in AGENTS.md, dd: no check`. Delete the line to skip the detected check (unless you've set

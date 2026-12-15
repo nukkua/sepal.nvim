@@ -283,7 +283,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   Done when: starts as `check` when set. Otherwise sepal
                   looks for a test command: a `Test:` or `Tests:` line with
                   a command in backticks in AGENTS.md or CLAUDE.md, a
-                  Makefile test target, a package.json test script,
+                  Makefile test target (including test :), a package.json test script,
                   Cargo.toml, go.mod or pytest.
                   Pytest needs pytest.ini or a [tool.pytest…] section in
                   pyproject.toml. Its line says where it was found; dd it

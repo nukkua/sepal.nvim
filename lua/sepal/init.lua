@@ -117,7 +117,7 @@ vim.api.nvim_create_autocmd("OptionSet", { group = "sepal.hl", pattern = "backgr
 -- a status's icon in the inbox: the icons option, else def
 function M.icon(status, def) return (C.icons or {})[status] or def end
 
--- for your statusline: "~2 ●1 ▲1" (running, ready to land, needs you) for the repo you're in, "" when
+-- for your statusline: "✻2 ●1 ▲1" (running by their model's logo, ready to land, needs you) for the repo you're in, "" when
 -- none. Cheap, it reads what's loaded; User SepalChanged fires (and the statusline redraws) when it moves
 local loading = {} -- cwd -> true: its inbox is being loaded, once
 local status_cwd, status_ver = {}, nil
@@ -149,10 +149,20 @@ function M.status()
   end
   local n1, n2, n3 = inbox.counts_raw(root)
   if n1 == 0 and n2 == 0 and n3 == 0 then return "" end
-  local out = {}
-  for i, s in ipairs(STATUS_PARTS) do
-    local n = i == 1 and n1 or i == 2 and n2 or n3
-    if n > 0 then out[#out + 1] = M.icon(s[1], s[2]) .. n end
+  local out, by = {}, {}
+  -- running ones by their model's logo ("✻2 ֎1"), "~" until it's known
+  for _, e in ipairs(n1 > 0 and inbox.cache[root] or {}) do
+    if inbox.COUNTS[e.status] == 1 then
+      local l = e.model and require("sepal.panel").logo(e.model) or "◇"
+      if l == "◇" then l = M.icon("running", "~") end
+      if not by[l] then by[l] = 0; out[#out + 1] = l end
+      by[l] = by[l] + 1
+    end
+  end
+  for i, l in ipairs(out) do out[i] = l .. by[l] end
+  for i = 2, 3 do
+    local n = i == 2 and n2 or n3
+    if n > 0 then out[#out + 1] = M.icon(STATUS_PARTS[i][1], STATUS_PARTS[i][2]) .. n end
   end
   return table.concat(out, " ")
 end

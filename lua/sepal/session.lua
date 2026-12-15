@@ -14,6 +14,9 @@ local function sepal() return require("sepal") end
 local function C() return require("sepal").config() end
 local function notify(...) return sepal().notify(...) end
 local WARN, ERROR = vim.log.levels.WARN, vim.log.levels.ERROR
+-- the card's activity for a tool call titled only by its tool's name, by the ACP kind of tool
+local VERB = { read = "reading", edit = "editing", delete = "deleting", move = "moving", search = "searching",
+  execute = "running a command", think = "thinking", fetch = "fetching" }
 -- what an agents entry carries into a task (r and c use it again)
 M.AGENT_FIELDS = { "cmd", "model", "transport", "env", "mode", "readonly_mode", "options", "idle", "blocked", "submit", "idle_ms" }
 function M.agent_of(a)
@@ -309,7 +312,9 @@ run = function(e, prompt, wt)
         inbox.save(e.root) -- now, not when it finishes: a quit mid-run keeps the chat for r
       end
       if ev.model then e.model = ev.model end
-      if ev.wanted and ev.model ~= ev.wanted then
+      -- "claude-opus-5-5" runs as "Opus 5.5" (its default's name): the same model, no warning
+      local panel = require("sepal.panel")
+      if ev.wanted and ev.model ~= ev.wanted and (not ev.model or panel.model(ev.model):lower() ~= panel.model(ev.wanted):lower()) then
         notify(("▲ %s: the agent has no model %s: it runs on %s"):format(e.title, ev.wanted, ev.model or "its default"), WARN)
       end
       if ev.no_mode then notify(("▲ %s: the agent has no mode %s: it runs in its own"):format(e.title, ev.no_mode), WARN) end
@@ -320,12 +325,13 @@ run = function(e, prompt, wt)
       text[#text + 1] = ev.text
       chat.add(e.id, ev.text)
     elseif t == "tool" then
-      local was = e.activity
-      e.activity = (tostring(ev.title):gsub(vim.pesc(wt .. "/"), ""))
+      local was, title = e.activity, (tostring(ev.title):gsub(vim.pesc(wt .. "/"), ""))
+      -- a bare tool name ("Terminal", "bash") says less than what it does
+      e.activity = not title:find("%s") and VERB[ev.kind] or title
       -- in the chat once it's over: its first title is often only the tool's name ("bash")
       if (ev.status == "completed" or ev.status == "failed") and not seen[ev.id] then
         seen[ev.id] = true
-        chat.add(e.id, "\n" .. (ev.status == "failed" and "✘ " or "● ") .. e.activity .. "\n")
+        chat.add(e.id, "\n" .. (ev.status == "failed" and "✘ " or "● ") .. title .. "\n")
       end
       -- pi-acp sends an update per streamed argument and output chunk: redraw only when the line changes
       if e.activity ~= was then inbox.render_soon() end

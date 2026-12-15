@@ -1767,14 +1767,14 @@ test("status: what's running, ready and needs you, for the statusline; User Sepa
   local seen = {}
   notified(function()
     send({ "Goal: count me" }, "<c-c><c-w>")
-    assert(vim.wait(5000, function() seen[sepal.status()] = true; return seen["~1"] end, 5), "never ran")
+    assert(vim.wait(5000, function() seen[sepal.status()] = true; return seen["~1"] or seen["✻1"] end, 5), "never ran")
     go()
     vim.wait(5000, function() seen[sepal.status()] = true; return next(agent._t.jobs) == nil end, 5)
     idle()
   end)
   vim.api.nvim_del_autocmd(au)
   panel.render = prender
-  eq(seen["~1"], true, vim.inspect(seen))
+  eq(seen["~1"] or seen["✻1"], true, vim.inspect(seen)) -- "~" until its model is known, then its logo
   eq(sepal.status(), "●1")
   print(("  measured: %d renders, %d SepalChanged"):format(renders, events))
   assert(events < renders and events <= 4, events .. " events for " .. renders .. " renders")
@@ -2923,12 +2923,19 @@ test("an ACP agent's model is its model config option's: one it offers is set, a
   clean()
 end)
 
-test("an ACP agent on its \"default\" model shows the model it names", function()
+test("an ACP agent on its \"default\" model shows the model it names, the statusline its logo", function()
   reset()
   vim.env.SEPAL_EDIT, vim.env.SEPAL_ACP_DEFAULT = "echo m > a.txt", "1"
-  local e = start("Goal: on default", nil, ACP)
+  local e
+  local got = msgs(notified(function()
+    e = start("Goal: on default", nil, vim.tbl_extend("force", ACP, { model = "claude-opus-5-5" }))
+  end))
   vim.env.SEPAL_ACP_DEFAULT = nil
   eq({ e.status, e.model }, { "ready", "Opus 5.5" })
+  eq(vim.tbl_filter(function(m) return m:find("no model", 1, true) end, got), {}) -- the same model: no warning
+  e.status = "running"
+  inbox.changed(e)
+  eq(sepal.status(), "✻1") -- the statusline shows its model's logo
   clean()
 end)
 

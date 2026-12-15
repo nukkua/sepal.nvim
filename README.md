@@ -354,8 +354,9 @@ group wins over sepal's defaults, and the `highlights` option wins over everythi
 
 ### Statusline
 
-`require("sepal").status()` shows the tasks of the repo you're in: running (`~`), ready to land
-(`●`) and needing you (`▲`), e.g. `~2 ●1 ▲1`, or nothing when there are none. A
+`require("sepal").status()` shows the tasks of the repo you're in: running (by their model's
+provider logo, `~` until it's known), ready to land (`●`) and needing you (`▲`), e.g. `✻2 ●1 ▲1`,
+or nothing when there are none. A
 missed notification still shows there. sepal fires `User SepalChanged` and redraws the statusline
 when the counts move.
 Running includes queued and checking tasks; ready includes planned swarms; needing you

@@ -160,8 +160,8 @@ function M.notes(e, again)
     "- Match the codebase: its structure, conventions and comment density. The smallest change that fully does the task:"
       .. " no option, abstraction or \"for later\" code nobody asked for." }
   n[#n + 1] = M.notes_for()
-  if e.check then n[#n + 1] = ("- Done when `%s` passes. sepal runs it when you end and sends you its failures,"
-    .. " so try your change with the narrowest test of it, not the whole check."):format(e.check) end
+  if e.check then n[#n + 1] = ("- Done when `%s` passes. sepal runs it when you end and sends you its failures:"
+    .. " don't run it yourself; try your change with the narrowest test of it at most."):format(e.check) end
   n[#n + 1] = "- End with only what the user must know, no summary:"
   n[#n + 1] = "Not done:\n- <left undone or unchecked; drop if nothing>"
   n[#n + 1] = "Assumptions:\n- <a decision the task left open, one per line; end it with (path:line) when it is about one line>\n(or \"Assumptions: none\")"

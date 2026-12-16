@@ -60,7 +60,9 @@ function M.open()
   if vim.b.sepal_agent then return M.close() end -- a toggle: from the agent (or a chat) it leaves, like q
   local agent, list = require("sepal.agent"), entries()
   local chat = require("sepal.chat")
-  for _, e in ipairs(list or {}) do if agent.running(e) or chat.get(e.id) then return agent.open(e) end end
+  for _, e in ipairs(list or {}) do
+    if agent.running(e) or chat.get(e.id) or (e.answer and e.kind == "orchestrate") then return agent.open(e) end
+  end
   if list then M.notify("no task has a chat yet") end
 end
 function M.stop()

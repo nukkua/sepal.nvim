@@ -20,7 +20,7 @@ function M.start(o)
   -- started in a hidden window the size of the float :Sepal open shows it in: no redraw on show
   local win = vim.api.nvim_open_win(b, false, { relative = "editor", row = 0, col = 0, hide = true, focusable = false,
     width = vim.o.columns, height = math.max(vim.o.lines - vim.o.cmdheight, 1) })
-  local over, timer = false, vim.uv.new_timer()
+  local over, cancelled, timer = false, false, vim.uv.new_timer()
   local function stop() over = true; if not timer:is_closing() then timer:stop(); timer:close() end end
   local ok, chan = pcall(vim.api.nvim_win_call, win, function()
     return vim.fn.jobstart(require("sepal.transport").argv(a.cmd), { term = true, cwd = o.cwd, env = a.env,
@@ -38,7 +38,7 @@ function M.start(o)
   local function send(text)
     state, tick = "busy", vim.api.nvim_buf_get_changedtick(b)
     vim.api.nvim_chan_send(chan, "\27[200~" .. text .. "\27[201~") -- a bracketed paste: a multi-line prompt stays one turn
-    vim.defer_fn(function() if not over then vim.api.nvim_chan_send(chan, submit) end end, 50) -- a paste, then its submit
+    vim.defer_fn(function() if not over and not cancelled then vim.api.nvim_chan_send(chan, submit) end end, 50) -- a paste, then its submit
   end
   emit({ type = "started" })
   timer:start(100, 100, vim.schedule_wrap(function()
@@ -56,8 +56,15 @@ function M.start(o)
     if state == "ready" and #queued > 0 then send(table.remove(queued, 1)) end
   end))
   return {
-    prompt = function(text) if state == "ready" then send(text) else queued[#queued + 1] = text end end,
-    cancel = function() vim.api.nvim_chan_send(chan, "\3") end,
+    prompt = function(text)
+      if over or cancelled then return end
+      if state == "ready" then send(text) else queued[#queued + 1] = text end
+    end,
+    cancel = function()
+      cancelled, queued = true, {}
+      if state ~= "busy" then return vim.fn.jobstop(chan) end
+      vim.api.nvim_chan_send(chan, "\3")
+    end,
     close = function() stop(); pcall(vim.fn.jobstop, chan); pcall(vim.api.nvim_buf_delete, b, { force = true }) end,
     buf = function() return vim.api.nvim_buf_is_valid(b) and b or nil end,
   }

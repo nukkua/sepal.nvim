@@ -3234,6 +3234,32 @@ done]])
   clean()
 end)
 
+test("stopping a terminal agent while it starts does not submit the queued task", function()
+  reset()
+  local fake = vim.fs.joinpath(T, "bin", "slow-tui")
+  put(fake, [[#!/bin/sh
+stty -isig -echo
+touch "$SEPAL_T/startup"
+while [ ! -e "$SEPAL_T/go" ]; do sleep 0.01; done
+printf '> '
+IFS= read -r line || exit 0
+printf 'ran\n' > "$SEPAL_T/prompts"
+echo should-not-run > a.txt
+printf 'working\ndone\n> '
+while :; do IFS= read -r line || exit 0; done]])
+  vim.uv.fs_chmod(fake, 493)
+  local e = assert(agent.start("Goal: stop before terminal is ready", work, "manual", nil, nil,
+    { name = "slow tui", transport = "term", cmd = { fake }, idle_ms = 100 }))
+  assert(vim.wait(10000, function() return read(T .. "/startup") ~= nil end, 10), "the terminal agent never started")
+  agent.stop(e)
+  put(T .. "/go", "")
+  idle()
+  local got = { e.status, prompts(), e.stat and e.stat.files or 0 }
+  reset()
+  clean()
+  eq(got, { "stopped", "", 0 })
+end)
+
 test("README and doc/sepal.txt list every option with its default", function()
   local function opts(text, from) -- key -> default of each `  key = default,` line in the block after `from`
     local o, keys = {}, {}

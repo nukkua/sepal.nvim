@@ -47,6 +47,9 @@ function M.check()
   elseif type(C.check) ~= "string" then h.error("check must be a shell command, e.g. \"make test\"")
   else h.ok("check: " .. C.check) end
   if type(C.retries) ~= "number" or C.retries < 0 then h.error("retries must be a number, 0 or more") end
+  if C.escalate == nil then h.info("escalate not set: a task whose check still fails after its retries is failed")
+  elseif type(C.escalate) ~= "string" or C.escalate == "" then h.error("escalate must be a model, or an agents entry's key or name")
+  else h.ok("escalate: a failing task runs once more on " .. C.escalate) end
   if C.land ~= "auto" and C.land ~= "manual" then h.error("land must be \"auto\" or \"manual\"")
   else h.ok("land: " .. C.land) end
   if C.prepare ~= nil and type(C.prepare) ~= "string" then h.error("prepare must be a shell command") end

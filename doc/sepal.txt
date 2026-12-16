@@ -51,6 +51,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
     check = nil,
     retries = 1,
     tournament = nil,
+    escalate = nil,
     land = "auto",
     prepare = nil,
     worktrees = vim.fn.stdpath("state") .. "/sepal",
@@ -93,6 +94,17 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              failure, the winner's result becomes the task's. If none
              passes, they all stay in the inbox. nil: <c-c><c-n> runs on
              every model of your |sepal-agents|, a failed check retries.
+                                                         *sepal-escalate*
+`escalate`   a stronger model (or an |sepal-agents| key or name): a feat
+             whose check still fails after its retries (or fails the same
+             way twice) runs once more on it, in a fresh worktree of where
+             it started, with the task and the check's last output (not
+             the first try's chat or changes). Not when you stopped it,
+             when it already runs on that model, or once it escalated; if
+             it fails again the task is "failed" with that try's result.
+             Both tries' metrics and their total are kept. With it set, a
+             failed check never runs a best of n (<c-c><c-n> is
+             unchanged). nil: a task fails after its retries.
 `land`       "auto": a task that passes lands by itself, when it lands
              cleanly. "manual": it waits in the inbox for `L`. This is the
              fallback when no mode was chosen, e.g. |:Sepal-qf|.

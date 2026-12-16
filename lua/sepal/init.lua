@@ -12,6 +12,7 @@ local C = {
   check = nil,         -- the check for tasks without a `Done when:` line, e.g. "make test"; nil: no check
   retries = 1,         -- when the check fails, the agent gets its output and this many more tries
   tournament = nil,    -- models for a best of n, { "opus", "sonnet" }: <c-c><c-n> in a feat runs it on each, and a failed check runs one in place of the retry; of those that pass, the fewest hunks the check passes without win, then the fewest changed lines (nil: <c-c><c-n> runs on your agents' models)
+  escalate = nil,      -- a model (or an agents entry's key or name) a feat whose check still fails after its retries runs on once, from a fresh worktree, instead of failing; with it set a failed check never runs a best of n
   land = "auto",       -- "auto": a task that passes lands by itself; "manual": it waits in the inbox for L
   prepare = nil,       -- shell command run in each new worktree before the agent, $SEPAL_ROOT is your repo
   worktrees = vim.fs.joinpath(vim.fn.stdpath("state"), "sepal"), -- where worktrees and the inbox live

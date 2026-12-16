@@ -3508,6 +3508,39 @@ test("tournament: a failed check runs a best of n instead of the retry; the fewe
   clean()
 end)
 
+test("escalate: a check that still fails reruns once on the stronger model, from scratch, no best of n", function()
+  clean(); reset()
+  sepal.config().escalate, sepal.config().tournament = "sonnet", { "opus", "sonnet" }
+  vim.fn.delete(T .. "/n"); vim.fn.delete(T .. "/dirty")
+  -- tries 1 and 2 break it, the third (escalated) fixes it and must start without their changes
+  vim.env.SEPAL_EDIT = [[n=$(cat "$SEPAL_T/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$SEPAL_T/n"; ]]
+    .. [[if [ $n -ge 3 ]; then grep -q broken a.txt && touch "$SEPAL_T/dirty"; echo fixed > a.txt; else echo broken > a.txt; fi]]
+  local got = msgs(notified(function()
+    send({ "Goal: fix it", "Done when: grep -q fixed a.txt" })
+    assert(vim.wait(10000, function() return newest().status == "landed" end, 10), "it never landed")
+    idle()
+  end))
+  local all = table.concat(got, "\n")
+  assert(all:find("escalated to sonnet", 1, true) and not all:find("best of", 1, true), all)
+  eq(file("a.txt"), "fixed\n")
+  eq(vim.uv.fs_stat(T .. "/dirty"), nil)
+  local x = newest().escalated
+  eq({ x.first.attempts, x.second.attempts, x.total.attempts }, { 2, 1, 3 })
+  assert(prompts():find("after another agent's try (not in your worktree)", 1, true), prompts())
+  -- already on it (the fake runs claude-opus-5-5[1m], "opus" to escalate): it fails, no escalation
+  clean(); reset()
+  sepal.config().escalate = "opus"
+  vim.env.SEPAL_EDIT = [[echo broken > a.txt]]
+  all = table.concat(msgs(notified(function()
+    send({ "Goal: fix it", "Done when: grep -q fixed a.txt" })
+    assert(vim.wait(10000, function() return newest().status == "failed" end, 10), "it never failed")
+    idle()
+  end)), "\n")
+  assert(not all:find("escalated", 1, true) and newest().escalated == nil, all)
+  sepal.config().escalate, sepal.config().tournament = nil, nil
+  clean()
+end)
+
 test("README and doc/sepal.txt list every option with its default", function()
   local function opts(text, from) -- key -> default of each `  key = default,` line in the block after `from`
     local o, keys = {}, {}

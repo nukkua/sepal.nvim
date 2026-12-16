@@ -156,6 +156,12 @@ local function finish(e, wt, status, extra)
   if wt and wt ~= e.root then git.remove_worktree(e.root, wt) end -- never your repo itself
   e.status, e.activity = status, nil -- usage stays: the card shows what the run used
   for k, v in pairs(extra or {}) do e[k] = v end
+  if e.escalated then -- the stronger try's metrics, and both together
+    local a, b = e.escalated.first, M._metrics(e)
+    e.escalated.second = b
+    e.escalated.total = { attempts = a.attempts + b.attempts, used = (a.used or 0) + (b.used or 0),
+      cost = (a.cost or b.cost) and (a.cost or 0) + (b.cost or 0) or nil }
+  end
   if e.bout then -- one of a best of n: the bout decides once all of it is over
     inbox.changed(e)
     vim.schedule(M._next)
@@ -183,7 +189,7 @@ local function finish(e, wt, status, extra)
   vim.schedule(M._next)
 end
 
-local run, show, rematch -- below
+local run, show, rematch, escalate -- below
 
 local function done(e, wt)
   if not e.stat or e.stat.files == 0 then return finish(e, wt, "nochange") end
@@ -215,10 +221,13 @@ local function check(e, wt)
       and e.check_out:gsub("%d+", "#") == output:gsub("%d+", "#")
     local out_of_tries = (e.attempts or 0) >= (C().retries or 0)
     e.check_out, e.same_way = output, same and not out_of_tries or nil -- only when it cut the retries short
-    if same or out_of_tries then return finish(e, wt, "failed") end
+    if same or out_of_tries then
+      if escalate(e, wt, out.code) then return end
+      return finish(e, wt, "failed")
+    end
     e.attempts = (e.attempts or 0) + 1
     local t = C().tournament
-    if type(t) == "table" and #t > 1 and not e.bout then -- instead of the retry: a best of n from its try
+    if type(t) == "table" and #t > 1 and not e.bout and not C().escalate then -- escalate set: no best of n -- instead of the retry: a best of n from its try
       local fail = ("Another agent's try at this task is in your worktree already, but `%s` fails (exit %d):\n```\n%s\n```\nFix it so it passes.")
         :format(e.check, out.code, e.check_out)
       finish(e, wt, "running", { activity = "best of " .. #t .. ": " .. table.concat(t, ", ") })
@@ -393,13 +402,16 @@ run = function(e, prompt, wt)
       -- pi-acp sends an update per streamed argument and output chunk: redraw only when the line changes
       if e.activity ~= was then inbox.render_soon() end
     elseif t == "usage" then
-      e.usage = { used = ev.used, limit = type(ev.size) == "number" and ev.size or nil }
       local cost = type(ev.cost) == "table" and ev.cost.currency == "USD" and tonumber(ev.cost.amount)
+<<<<<<< yours
       if cost then -- ACP's is the session's so far: a resumed session (a retry, r, c) adds only what's new
         -- shortcut: a lower one is taken as the agent counting again from 0; one that restarts and climbs past the old total undercounts
         if cost < (e.session_cost or 0) then e.session_cost = 0 end
         e.cost, e.session_cost = (e.cost or 0) - (e.session_cost or 0) + cost, cost
       end
+=======
+      e.usage = { used = ev.used, limit = type(ev.size) == "number" and ev.size or nil, cost = cost or nil }
+>>>>>>> sepal
       if C().budget and cost and cost > C().budget and not j.stopped then
         notify(("▲ %s: spent $%.2f, over budget ($%.2f): stopped, what it did is kept · c continues"):format(e.title, cost, C().budget), WARN)
         M.stop(e)
@@ -700,13 +712,14 @@ end
 -- or name runs it, else agent with that model), in parallel; once all are over, the best one that
 -- passes its check wins and the others are dropped (see bout_over). The specs, or nil, why
 -- shortcut: a bout cut short by a quit never decides, its tasks stay in the inbox to land or drop by hand
+-- the agent m names: an agents entry with that model, key or name, else agent with model m
+local function pick(m, agent)
+  for _, x in ipairs(C().agents or {}) do if x.model == m or x.key == m or x.name == m then return x end end
+  return vim.tbl_extend("force", agent or (C().agents or {})[1] or {}, { model = m })
+end
 local function bout(text, agent)
   local specs = {}
-  for i, m in ipairs(M.tournament()) do
-    local a
-    for _, x in ipairs(C().agents or {}) do if x.model == m or x.key == m or x.name == m then a = x; break end end
-    specs[i] = { text = text, agent = a or vim.tbl_extend("force", agent or (C().agents or {})[1] or {}, { model = m }) }
-  end
+  for i, m in ipairs(M.tournament()) do specs[i] = { text = text, agent = pick(m, agent) } end
   if #specs < 2 then return nil, "set tournament (or agents) to two or more models for a best of n, see :h sepal-tournament" end
   return specs
 end
@@ -736,6 +749,39 @@ rematch = function(p, fail)
     e.status = "running" -- launch queues it again when it must
     launch(e, e.task .. "\n" .. contract.notes(e) .. "\n\n---\n" .. fail, p.result or p.base)
   end
+end
+
+-- a run's metrics, kept per try of an escalated task
+function M._metrics(e)
+  local u = e.usage or {}
+  return { model = e.model, attempts = (e.attempts or 0) + 1, used = u.used, cost = u.cost }
+end
+
+-- e's check failed for good: once, the escalate agent gets the task again with that failure, in a
+-- fresh worktree of e.base (not the chat nor the changes of the try before). false: it doesn't
+escalate = function(e, wt, code)
+  local m = C().escalate
+  if not m or e.escalated or e.bout or e.verifying then return false end
+  local a = M.agent_of(pick(m, e.agent))
+  -- already on it: the same agent with that model ("opus" is the "claude-opus-5-5" it reports)
+  local want, panel = a.model or (C().models or {}).implement, require("sepal.panel")
+  local function same(x)
+    if not (want and x) then return want == x end
+    local p, q = panel.model(want):lower(), panel.model(x):lower()
+    if #p > #q then p, q = q, p end
+    return q == p or vim.startswith(q, p .. " ")
+  end
+  if vim.deep_equal(a.cmd or C().cmd, agent_of(e).cmd) and (same(model_name(e)) or e.model and same(e.model)) then return false end
+  local first_try = M._metrics(e)
+  local fail = ("`%s` failed (exit %d) after another agent's try (not in your worktree):\n```\n%s\n```\nMake it pass.")
+    :format(e.check, code, e.check_out)
+  finish(e, wt, "running", { activity = "escalated to " .. (a.model or m) })
+  e.escalated = { first = first_try }
+  e.agent, e.session, e.result, e.stat, e.usage, e.model = a, nil, nil, nil, nil, nil
+  e.attempts, e.checked, e.same_way = 0, nil, nil
+  notify(("▲ %s: `%s` still fails: escalated to %s"):format(e.title, e.check, a.model or m), WARN)
+  launch(e, e.task .. "\n" .. contract.notes(e) .. "\n\n---\n" .. fail, e.base)
+  return true
 end
 
 -- what decides a bout, in order: the fewest hunks its check passes without (sepal.weigh), then the

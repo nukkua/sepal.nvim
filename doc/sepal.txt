@@ -421,7 +421,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   from then on. Delete that file to go back to the option.
                   q closes.
                                                               *:Sepal-panel*
-:Sepal panel      A board at the right that only shows: each task as a card
+:Sepal panel      A read-only board at the right of the current tab. Each
+                  tab's panel shows the repo it was opened for: tasks as cards
                   with its status, what the agent is doing right now (a
                   spinner while it runs), its diff, and a short summary of
                   what it said. A swarmed plan says swarmer, its tasks

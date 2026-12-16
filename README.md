@@ -236,6 +236,10 @@ as `planned`, its plan unfolded:
   its part. All of them start from one snapshot of your work
   tree, run in parallel up to `max_running`, and land the way you sent the swarm (`<c-c><c-c>` by
   themselves, `<c-c><c-w>` on `L`). The swarm stays as `swarmed`.
+- A task that needs another's changes waits for it: the planner lists the earlier tasks it needs
+  in `"after"` (plan.json), shown as `(after 1)` on its line. It starts once all of those have
+  landed, from your work tree with their changes in it; the rest start at `s`. Reordering or
+  dropping items with `:w` renumbers them, and a task is never after a later one.
 - `v` once a swarm is swarmed and its tasks are over: the planner verifies them, in its own chat (read-only,
   in your repo). It gets each task's instructions, its status, any check outcome and the `git diff`
   command for any saved result, and says whether the task did what it was asked and what to ask of
@@ -245,6 +249,15 @@ as `planned`, its plan unfolded:
   task's diff against its task, in a chat of its own; the task stays as it is.
 - `r` asks for a different plan, `<CR>` reads the agent's whole reply. A reply without a `Plan:`
   list fails; `r` asks again.
+
+### Best of n
+
+Set `tournament` to two or more models (`{ "opus", "sonnet", "gpt-5" }`; an `agents` entry with that
+model runs it, else the task's agent with it). `<c-c><c-n>` in a feat runs it once per model, in
+parallel. When all are over, the one that passes its check with the fewest changed lines wins: it
+lands by itself, the others are dropped. With `tournament` set, a task whose check fails gets a best
+of n instead of its retry: each model starts from its try with the failure, and the winner's result
+becomes the task's (it shows `best of n: …` meanwhile). If none passes, they all stay in the inbox.
 
 If the plan has only one task, it doesn't wait in the inbox for `s`: the task starts at once,
 still landing the way you sent the swarm (`<c-c><c-c>` by itself, `<c-c><c-w>` on `L`).
@@ -261,6 +274,7 @@ require("sepal").setup({
   cmd = { "claude-agent-acp" }, -- the agent: an ACP adapter's argv (see Agents)
   check = nil,         -- the check for tasks without a `Done when:` line, e.g. "make test"
   retries = 1,         -- when the check fails, the agent gets its output and this many more tries
+  tournament = nil,    -- models for a best of n, { "opus", "sonnet" }: <c-c><c-n> runs a feat on each; a failed check runs one instead of the retry (see Best of n)
   land = "auto",       -- fallback when no mode was chosen (e.g. :Sepal qf); "manual" waits for L
   prepare = nil,       -- shell command run in each new worktree first ($SEPAL_ROOT is your repo)
   worktrees = vim.fs.joinpath(vim.fn.stdpath("state"), "sepal"), -- where worktrees and the inbox live
@@ -428,6 +442,7 @@ it does not rerun the check. Dropping a task removes its refs, chat and pasted i
 | ------------ | ---------------------------------------------------------------------- |
 | `<c-c><c-c>` | send the task and close the buffer; it lands by itself once it passes  |
 | `<c-c><c-w>` | send the task and close the buffer; it waits in the inbox for `L`      |
+| `<c-c><c-n>` | feat: send it as a best of n on the `tournament` models (see Best of n) |
 | `<c-c><c-s>` | feat: have `task_sharpen` sharpen it (clearer, not bigger); swarm: write it (`u` undoes) |
 | `<c-c><c-a>` | pick the model it runs on (your agents' models by each agent's key, as in `:Sepal task`, or its number; the models option's; default `d` or one you type `o`, which move to `-` and `/` when an agent uses those keys; an agents' model runs on that agent) |
 | `<c-c><c-f>` | add a file under `Files:` (fff.nvim if installed, else a prompt)       |

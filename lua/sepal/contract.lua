@@ -50,7 +50,8 @@ function M.read_result(wt)
   return summary, decisions
 end
 
--- plan.json: { { title, model, task } } as sepal.agent.plan makes them, or nil, why
+-- plan.json: { { title, model, task, after } } as sepal.agent.plan makes them, or nil, why. after:
+-- the earlier tasks (their numbers) it starts after, a later or unknown one is dropped: no cycles
 function M.read_plan(wt)
   local s = read(path(wt, "plan.json"))
   if not s then return nil end
@@ -69,7 +70,9 @@ function M.read_plan(wt)
       for _, f in ipairs(files) do task[#task + 1] = "- @" .. f:gsub("^@", "") end
     end
     local title = type(x.title) == "string" and vim.trim(x.title) ~= "" and vim.trim(x.title) or vim.trim(x.goal)
-    out[i] = { title = title, model = M.model_of(type(x.model) == "string" and x.model or nil), task = table.concat(task, "\n") }
+    local after = vim.tbl_filter(function(k) return type(k) == "number" and k >= 1 and k < i and k % 1 == 0 end, type(x.after) == "table" and x.after or {})
+    out[i] = { title = title, model = M.model_of(type(x.model) == "string" and x.model or nil), task = table.concat(task, "\n"),
+      after = #after > 0 and after or nil }
   end
   return out
 end
@@ -107,7 +110,8 @@ end
 function M.notes_for(kind)
   if kind == "orchestrate" then
     return "- Write the plan to .sepal/plan.json (relative to your cwd; it isn't part of the work): a JSON list of"
-      .. ' { "title", "goal", "done_when", "model", "files" } objects, one per task. If you can\'t write files,'
+      .. ' { "title", "goal", "done_when", "model", "files", "after" } objects, one per task ("after": the numbers of'
+      .. ' earlier tasks it needs, omit it when none). If you can\'t write files,'
       .. " end with it in the form below instead. sepal checks it: don't validate it yourself."
   elseif kind == "verify" then
     return '- Write your verdict to .sepal/verdict.json: { "tasks": [ { "id": <its number>, "ok": true|false, "ask": "<what to ask of it>" } ] }.'
@@ -160,7 +164,8 @@ function M.notes(e, again)
     return table.concat({ "", "---", "How to plan this (from sepal, not part of the task):",
       "- Change nothing: read the code and plan the work as tasks for other agents. Each runs alone in its own git worktree, in parallel,"
         .. " blind to the others' changes: each must stand on its own.",
-      "- As few tasks as the work needs: split only into independent parts (other files or areas).",
+      "- As few tasks as the work needs: split only into independent parts (other files or areas). A task that needs"
+        .. " another's changes (an API it adds) lists it in \"after\": it starts once those have landed, with their changes.",
       "- Each task's model: the cheapest that will do it well" .. (#models > 0
         and (", only from these: %s (or default: the agent's own)"):format(table.concat(models, ", ")) or "") .. ".",
       "- Each task: what to change and where (Goal), a shell command proving it (Done when"

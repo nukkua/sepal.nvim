@@ -306,7 +306,8 @@ local function keys(buf, text_only)
   local help = kind == "btw" and { "btw", "<c-c><c-c> ask" }
     or kind == "guide" and { "guide", "<c-c><c-c> guide me" }
     or kind == "orchestrate" and { "swarm", "<c-c><c-c> plan", "<c-c><c-w> plan, its tasks wait", C.task_sharpen and "<c-c><c-s> write" or nil }
-    or { "<c-c><c-c> send", "<c-c><c-w> wait", C.task_sharpen and "<c-c><c-s> sharpen" or nil }
+    or vim.tbl_filter(function(x) return x end, { "<c-c><c-c> send", "<c-c><c-w> wait", -- no holes: list_extend stops at one
+      C.tournament and "<c-c><c-n> best of " .. #C.tournament or false, C.task_sharpen and "<c-c><c-s> sharpen" or false })
   vim.list_extend(help, { "<c-c><c-a> model", "<c-c><c-f> file", "<c-c><c-p> image", "<c-c><c-k> discard" })
   local items = vim.tbl_map(function(s) return { { s, "SepalDim" } } end, help)
   local w = vim.b[buf].sepal_who
@@ -461,7 +462,8 @@ function M.task(range, lines, kind, agent)
   local wk = M._optional("which-key")
   if wk and wk.add then wk.add({ { "<c-c>", group = "sepal", buffer = buf, mode = { "n", "i" } } }) end
   -- land: "auto" lands it by itself once it passes, "manual" has it wait in the inbox for L
-  local function send(land)
+  -- best: a best of n on the tournament models (sepal.session best_of)
+  local function send(land, best)
     local lines, err = M.tidy(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
     if not lines then return M.notify(err, vim.log.levels.WARN) end
     vim.cmd.stopinsert()
@@ -471,7 +473,13 @@ function M.task(range, lines, kind, agent)
       M.notify(why .. "\nthe task is back in its buffer", vim.log.levels.ERROR)
       giveback(text, kind, agent)
     end
-    local e, why = require("sepal.agent").start(M.skills(text), vim.fn.getcwd(), land, back, kind, agent)
+    local a = require("sepal.agent")
+    if best then
+      local es, why = a.best_of(M.skills(text), vim.fn.getcwd(), land, back, agent)
+      if not es then return back(why) end
+      return M.notify(("best of %d: %s · the fewest changed lines%s win"):format(#es, es[1].title, es[1].check and " that pass `" .. es[1].check .. "`" or ""))
+    end
+    local e, why = a.start(M.skills(text), vim.fn.getcwd(), land, back, kind, agent)
     if not e then return back(why) end
     if e.status == "queued" then return M.notify("queued: " .. e.title .. " · it starts when a running task is done") end
     if btw then return M.notify("asking: " .. e.title .. " · :Sepal open watches") end
@@ -512,6 +520,10 @@ function M.task(range, lines, kind, agent)
   if not btw then -- a question doesn't land, nor is it a task to write
     vim.keymap.set({ "n", "i" }, "<c-c><c-w>", function() send("manual") end,
       vim.tbl_extend("force", o, { desc = "Run the task, it waits in the inbox" }))
+  end
+  if kind == "implement" then
+    vim.keymap.set({ "n", "i" }, "<c-c><c-n>", function() send("auto", true) end,
+      vim.tbl_extend("force", o, { desc = "Run the task on each tournament model, the best lands" }))
   end
   vim.keymap.set({ "n", "i" }, "<c-c><c-k>", function()
     vim.cmd.stopinsert()

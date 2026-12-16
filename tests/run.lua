@@ -3232,6 +3232,59 @@ done]])
   clean()
 end)
 
+test("a swarm task after another starts once that one lands, from your work tree with its changes", function()
+  clean(); reset()
+  local wt = vim.fs.joinpath(T, "contract-after")
+  vim.fn.mkdir(wt .. "/.sepal", "p")
+  put(wt .. "/.sepal/plan.json", '[{"goal":"one"},{"goal":"two","after":[1,2,3,"x"]},{"goal":"three","after":[2]}]')
+  eq(vim.tbl_map(function(p) return p.after or false end, require("sepal.contract").read_plan(wt)), { false, { 1 }, { 2 } })
+  local e = agent._entry("Goal: b then c", work, "auto", "orchestrate")
+  e.status, e.check = "planned", nil
+  e.plan = { { title = "add b", task = "Goal: add b" }, { title = "add c", task = "Goal: add c\nDone when: test -f b.txt", after = { 1 } } }
+  vim.env.SEPAL_EDIT = [[if [ -f b.txt ]; then echo c > c.txt; else echo b > b.txt; fi]]
+  local got = msgs(notified(function() agent.swarm(e); idle() end))
+  eq(got[1], "swarm: b then c · 2 tasks: 2 default started, 1 after them")
+  assert(vim.tbl_contains(got, "swarm: b then c · add b landed, 1 task started"), vim.inspect(got))
+  eq({ file("b.txt"), file("c.txt") }, { "b\n", "c\n" })
+  local b, c = inbox.find(work, e.swarm[1]), inbox.find(work, e.swarm[2])
+  eq({ b.status, c.status, c.checked }, { "landed", "landed", true })
+  assert(prompts():find("it starts once tasks 1 have landed", 1, true), prompts())
+  clean()
+end)
+
+test("tournament: a failed check runs a best of n instead of the retry; the fewest changed lines win", function()
+  clean(); reset()
+  sepal.config().tournament = { "opus", "sonnet" }
+  vim.fn.delete(T .. "/won", "d")
+  -- the first to fix it changes one line, the other four
+  vim.env.SEPAL_EDIT = [[if grep -q broken a.txt; then if mkdir "$SEPAL_T/won"; then echo fixed > a.txt; ]]
+    .. [[else printf 'fixed\nand\nmore\nlines\n' > a.txt; fi; else echo broken > a.txt; fi]]
+  local got = msgs(notified(function()
+    send({ "Goal: fix it", "Done when: grep -q fixed a.txt" })
+    assert(vim.wait(10000, function() return newest().status == "landed" end, 10), "it never landed")
+    idle()
+  end))
+  local all = table.concat(got, "\n")
+  assert(all:find("best of 2: .- wins with %+1 −3"), all)
+  assert(all:find("landed: fix it · 1 file +1 −3 · grep -q fixed a.txt ✔", 1, true), all)
+  eq(file("a.txt"), "fixed\n")
+  eq(#inbox.list(work), 1) -- the bout is dropped, the task has the winner's result
+  assert(prompts():find("Another agent's try at this task is in your worktree already", 1, true), prompts())
+  assert(acp():find("set_config_option opus", 1, true) and acp():find("set_config_option sonnet", 1, true), acp())
+  -- <c-c><c-n>: a best of n from the start; the winner lands like it was sent
+  clean(); reset()
+  vim.fn.delete(T .. "/won", "d")
+  vim.env.SEPAL_EDIT = [[if mkdir "$SEPAL_T/won"; then echo x > b.txt; else printf 'x\ny\n' > b.txt; fi]]
+  got = run({ "Goal: add b" }, "<c-c><c-n>")
+  eq(got[1], "best of 2: add b · the fewest changed lines win")
+  eq(got[#got], "landed: add b · 1 file +1 −0\n· kept the old API\n· no new deps")
+  eq(file("b.txt"), "x\n")
+  eq({ #inbox.list(work), newest().bout }, { 1, nil })
+  sepal.config().tournament = nil
+  vim.fn.delete(T .. "/won", "d")
+  clean()
+end)
+
 test("README and doc/sepal.txt list every option with its default", function()
   local function opts(text, from) -- key -> default of each `  key = default,` line in the block after `from`
     local o, keys = {}, {}

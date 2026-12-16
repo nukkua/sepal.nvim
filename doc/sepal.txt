@@ -50,6 +50,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
     cmd = { "claude-agent-acp" },
     check = nil,
     retries = 1,
+    tournament = nil,
     land = "auto",
     prepare = nil,
     worktrees = vim.fn.stdpath("state") .. "/sepal",
@@ -77,6 +78,16 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              "make test". nil: those tasks aren't checked.
 `retries`    when the check fails, the agent gets its output and this many
              more tries.
+                                                         *sepal-tournament*
+`tournament` models for a best of n, e.g. { "opus", "sonnet" }
+             (an |sepal-agents| entry with that model runs it, else the
+             task's agent with it). <c-c><c-n> in a feat runs it once per
+             model in parallel; when all are over, the one that passes its
+             check with the fewest changed lines wins and lands like it
+             was sent, the others are dropped. A failed check runs one in
+             place of the retry: each model starts from the task's try
+             with the failure, the winner's result becomes the task's.
+             If none passes, they all stay in the inbox. nil: none.
 `land`       "auto": a task that passes lands by itself, when it lands
              cleanly. "manual": it waits in the inbox for `L`. This is the
              fallback when no mode was chosen, e.g. |:Sepal-qf|.
@@ -269,7 +280,10 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   (|:Sepal-inbox| `s`, `m`), its plan unfolded;
                   each task gets the swarm's `Done when:` when it has none, and
                   they land like it was sent (<c-c><c-c> by themselves,
-                  <c-c><c-w> on L). A plan with only one task doesn't wait for
+                  <c-c><c-w> on L). A task the planner put "after"
+                  earlier ones (plan.json, `(after 1)` on its line)
+                  starts once those have landed, from your work tree
+                  with their changes. A plan with only one task doesn't wait for
                   `s`: the task starts at once, landing the same way. <CR>
                   picks the kind (and agent) picked last again, marked
                   with ●. Any other key cancels. With a draft open, it goes to the draft.
@@ -294,6 +308,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                                 itself once it passes
                     <c-c><c-w>  send it and close the buffer; it waits in
                                 the inbox for L
+                    <c-c><c-n>  feat: send it as a best of n on the
+                                |sepal-tournament| models
                     <c-c><c-s>  feat: have |sepal-task_sharpen| sharpen
                                 it (its filled-in fields, clearer not bigger);
                                 swarm: write it

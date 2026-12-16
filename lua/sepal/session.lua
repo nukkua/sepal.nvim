@@ -141,6 +141,11 @@ local function finish(e, wt, status, extra)
   if wt and wt ~= e.root then git.remove_worktree(e.root, wt) end -- never your repo itself
   e.status, e.activity = status, nil -- usage stays: the card shows what the run used
   for k, v in pairs(extra or {}) do e[k] = v end
+  if e.bout then -- one of a best of n: the bout decides once all of it is over
+    inbox.changed(e)
+    vim.schedule(M._next)
+    return M._bout_over(e)
+  end
   local auto = status == "planned" and #(e.plan or {}) == 1
   if auto then
     inbox.batch(function()
@@ -163,10 +168,11 @@ local function finish(e, wt, status, extra)
   vim.schedule(M._next)
 end
 
-local run, show -- below
+local run, show, rematch -- below
 
 local function done(e, wt)
   if not e.stat or e.stat.files == 0 then return finish(e, wt, "nochange") end
+  if e.bout then return finish(e, wt, "ready") end -- the bout lands its winner
   finish(e, wt, "ready")
   if (e.land or C().land) == "auto" then return M.land(e, true) end
   notify(with_assumptions("● ready to land: " .. e.title .. facts(e) .. " · :Sepal inbox", e))
@@ -185,6 +191,13 @@ local function check(e, wt)
     e.check_out = tail((out.stdout or "") .. "\n" .. (out.stderr or ""), 40)
     if (e.attempts or 0) >= (C().retries or 0) then return finish(e, wt, "failed") end
     e.attempts = (e.attempts or 0) + 1
+    local t = C().tournament
+    if type(t) == "table" and #t > 1 and not e.bout then -- instead of the retry: a best of n from its try
+      local fail = ("Another agent's try at this task is in your worktree already, but `%s` fails (exit %d):\n```\n%s\n```\nFix it so it passes.")
+        :format(e.check, out.code, e.check_out)
+      finish(e, wt, "running", { activity = "best of " .. #t .. ": " .. table.concat(t, ", ") })
+      return rematch(e, fail)
+    end
     e.status, e.activity = "running", nil -- saved now (a running one with activity isn't): a quit reads in_check = nil
     inbox.changed(e)
     run(e, ("`%s` failed (exit %d):\n```\n%s\n```\nFix it so it passes (fix %d of %d, then it fails); same rules as before, and end the same way.")
@@ -620,6 +633,80 @@ function M.start_many(specs, cwd, land, on_fail)
 end
 
 
+-- best of n: the same task once per model of the tournament option (an agents entry with that model
+-- runs it, else agent with it), in parallel; once all are over, the one whose check passes with the
+-- fewest changed lines wins and the others are dropped (see bout_over). The specs, or nil, why
+-- shortcut: a bout cut short by a quit never decides, its tasks stay in the inbox to land or drop by hand
+local function bout(text, agent)
+  local specs = {}
+  for i, m in ipairs(C().tournament or {}) do
+    local a
+    for _, x in ipairs(C().agents or {}) do if x.model == m then a = x; break end end
+    specs[i] = { text = text, agent = a or vim.tbl_extend("force", agent or (C().agents or {})[1] or {}, { model = m }) }
+  end
+  if #specs < 2 then return nil, "set tournament to two or more models for a best of n, see :h sepal-tournament" end
+  return specs
+end
+
+-- <c-c><c-n>: text as a best of n from cwd (like M.start): the winner lands like it was sent. The entries, or nil, why
+function M.best_of(text, cwd, land, on_fail, agent)
+  local specs, why = bout(text, agent)
+  if not specs then return nil, why end
+  local es
+  es, why = M.start_many(specs, cwd, land, on_fail)
+  for _, e in ipairs(es or {}) do e.bout = "bout-" .. es[1].id end
+  return es, why
+end
+
+-- instead of p's retry (see check): a best of n from p's try, fail in their prompt; the winner's
+-- result becomes p's and lands like p would
+rematch = function(p, fail)
+  local specs = assert(bout(p.task, p.agent))
+  local es = {}
+  inbox.batch(function()
+    for i = #specs, 1, -1 do
+      local e = entry(specs[i].text, p.root, p.land, nil, specs[i].agent)
+      e.bout, e.base, e.base0, es[i] = p.id, p.base, p.base0, e
+    end
+  end)
+  for _, e in ipairs(es) do
+    e.status = "running" -- launch queues it again when it must
+    launch(e, e.task .. "\n" .. contract.notes(e) .. "\n\n---\n" .. fail, p.result or p.base)
+  end
+end
+
+-- a task of a bout is over: once all of them are, the winner (see bout) takes its place
+function M._bout_over(e)
+  local all = vim.tbl_filter(function(x) return x.bout == e.bout end, inbox.list(e.root))
+  for _, x in ipairs(all) do if M.running(x) then return end end
+  local function size(x) return x.stat.add + x.stat.del end
+  local w
+  for _, x in ipairs(all) do if x.status == "ready" and (not w or size(x) < size(w)) then w = x end end
+  local p = inbox.find(e.root, e.bout)
+  if not w then
+    for _, x in ipairs(all) do x.bout = nil end -- left as they are: each one's own failure to read
+    if p then p.status, p.activity = "failed", nil; inbox.changed(p) end
+    return notify(("✘ %s: none of the best of %d is ready to land · :Sepal inbox"):format((p or e).title, #all), WARN)
+  end
+  local won = ("best of %d: %s wins with +%d −%d"):format(#all, require("sepal.panel").model(w.model or "default"), w.stat.add, w.stat.del)
+  local losers = vim.tbl_filter(function(x) return x ~= w end, all)
+  if not p then
+    w.bout = nil
+    M.drop_many(losers)
+    notify("◆ " .. w.title .. ": " .. won)
+    if (w.land or C().land) == "auto" then return M.land(w, true) end
+    return notify(with_assumptions("● ready to land: " .. w.title .. facts(w) .. " · :Sepal inbox", w))
+  end
+  -- p's result ref first: dropping the bout deletes the winner's
+  git.update_refs_bg(p.root, { ref(p, "result") }, w.result, function()
+    for _, k in ipairs({ "result", "stat", "checked", "summary", "assumptions", "model", "session", "agent" }) do p[k] = w[k] end
+    p.check_out, p.activity = nil, nil
+    M.drop_many(all)
+    notify("◆ " .. p.title .. ": " .. won)
+    done(p, nil)
+  end)
+end
+
 -- reply to e: the agent continues its chat, from what it did last, then check and land again
 -- (text nil: no agent, only the check again on its result)
 function M.continue(e, text)
@@ -700,6 +787,7 @@ function M.land(e, auto)
     e.landed, e.base = { from = e.base, to = e.result }, e.result -- a reply lands only what's new
     e.status, e.why, e.conflicts = "landed", nil, #conflicts > 0 and conflicts or nil
     inbox.changed(e)
+    swarm().cascade(e) -- its swarm's tasks after it
     local msg = with_assumptions("landed: " .. e.title .. facts(e), e)
     if #conflicts > 0 then
       return notify(msg .. "\nconflict markers in " .. table.concat(conflicts, ", "), WARN)

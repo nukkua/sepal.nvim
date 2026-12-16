@@ -237,7 +237,9 @@ local function keys_hint(b, w)
 end
 -- an orchestrate's plan item under it: "    2. [sonnet] title"; edit the model in it (or dd it) and :w
 local PLAN = "^%s+(%d+)%.%s*%[([^%]]*)%]"
-local function plan_line(i, p) return ("%d. [%s] %s"):format(i, p.model or "default", p.title) end
+local function plan_line(i, p)
+  return ("%d. [%s] %s%s"):format(i, p.model or "default", p.title, p.after and " (after " .. table.concat(p.after, ", ") .. ")" or "")
+end
 
 local function strwidth(s) return not s:find("[^\32-\126]") and #s or vim.api.nvim_strwidth(s) end
 local function ago(t, now)
@@ -615,15 +617,19 @@ function M.write(b)
   for id, got in pairs(plans) do
     local e = by[id]
     if e and e.status == "planned" and e.plan then
-      local plan, used = {}, {}
+      local plan, used = {}, {} -- used: old number -> new
       for _, g in ipairs(got) do
         local p = e.plan[g[1]]
         if p and not used[g[1]] then
-          used[g[1]] = true
           p = vim.deepcopy(p)
           p.model = agent.model_of(g[2])
           plan[#plan + 1] = p
+          used[g[1]] = #plan
         end
+      end
+      for i, p in ipairs(plan) do -- renumbered; one dropped or moved below it isn't waited for
+        local after = vim.tbl_filter(function(k) return k < i end, vim.tbl_map(function(k) return used[k] or i end, p.after or {}))
+        p.after = #after > 0 and after or nil
       end
       if not vim.deep_equal(plan, e.plan) then e.plan = plan; save(root) end
     end

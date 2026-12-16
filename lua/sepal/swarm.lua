@@ -31,7 +31,9 @@ function M.subtask(e, i)
   local t = plan[i].task
   if e.check and not ("\n" .. t):match("\n%s*Done when:") then t = t .. "\n\nDone when: " .. e.check end
   if #plan > 1 then
-    local o = { "", ("Part of a plan, task %d of %d (the others run in parallel: do only this one):"):format(i, #plan) }
+    local after = plan[i].after
+    local o = { "", ("Part of a plan, task %d of %d (%s: do only this one):"):format(i, #plan, after
+      and "it starts once tasks " .. table.concat(after, ", ") .. " have landed, their changes are in your worktree" or "the others run in parallel") }
     for k, p in ipairs(plan) do o[#o + 1] = ("%d. %s"):format(k, p.title) end
     t = t .. "\n" .. table.concat(o, "\n")
   end
@@ -66,6 +68,15 @@ function M.plan_from_qf(cwd)
   return e
 end
 
+-- item i of e's plan as a start_many spec: its task, run by the agent with the item's model (agents
+-- option), else by the orchestrate's agent with that model
+local function spec(e, i)
+  local p, a = e.plan[i], nil
+  for _, x in ipairs(p.model and C().agents or {}) do if x.model == p.model then a = vim.deepcopy(x); break end end
+  a = a or vim.tbl_extend("force", e.agent or {}, { model = p.model }) -- no model: the agent's, else models.implement
+  return { text = M.subtask(e, i), agent = next(a) and a or nil }
+end
+
 -- s: a planned orchestrate becomes its tasks, one per item of its plan, each run by the agent with
 -- the item's model (agents option), else by the orchestrate's agent with that model; they land like the orchestrate was sent (<c-c><c-c> by themselves, <c-c><c-w> on L)
 function M.swarm(e)
@@ -73,12 +84,9 @@ function M.swarm(e)
   if session().running(e) then return notify("it's still planning") end
   if e.status == "swarmed" then return notify("already swarmed: its tasks are in the inbox") end
   if e.status ~= "planned" or #(e.plan or {}) == 0 then return notify("it has no plan to swarm: r asks for one") end
-  local specs = {}
+  local specs, now = {}, {} -- the items after none start now, the rest once theirs land (see cascade)
   for i, p in ipairs(e.plan) do
-    local a
-    for _, x in ipairs(p.model and C().agents or {}) do if x.model == p.model then a = vim.deepcopy(x); break end end
-    a = a or vim.tbl_extend("force", e.agent or {}, { model = p.model }) -- no model: the agent's, else models.implement
-    specs[i] = { text = M.subtask(e, i), agent = next(a) and a or nil }
+    if not p.after then specs[#specs + 1], now[#now + 1] = spec(e, i), i end
   end
   local es, why = session().start_many(specs, e.root, e.land, function(why)
     e.status, e.swarm = "planned", nil
@@ -86,9 +94,39 @@ function M.swarm(e)
     notify(why, ERROR)
   end)
   if not es then return notify(why, ERROR) end
-  e.status, e.swarm = "swarmed", vim.tbl_map(function(x) return x.id end, es)
+  e.status, e.swarm = "swarmed", {}
+  for i = 1, #e.plan do e.swarm[i] = false end -- false: waiting for the tasks it's after
+  for n, i in ipairs(now) do e.swarm[i] = es[n].id end
   inbox.changed(e)
-  notify(("swarm: %s · %s started"):format(e.title, plan_summary(e.plan)))
+  local waiting = #e.plan - #now
+  notify(("swarm: %s · %s started%s"):format(e.title, plan_summary(e.plan), waiting > 0 and (", %d after them"):format(waiting) or ""))
+end
+
+-- t landed: in the swarm it's part of, each task waiting for it starts once all it's after have
+-- landed, from your work tree (their changes in it), landing like the swarm was sent
+function M.cascade(t)
+  for _, e in ipairs(inbox.list(t.root)) do
+    if e.status == "swarmed" and vim.tbl_contains(e.swarm or {}, t.id) then
+      local idx = {}
+      for i, p in ipairs(e.plan or {}) do
+        local ready = e.swarm[i] == false and vim.iter(p.after or {}):all(function(k)
+          local x = e.swarm[k] and inbox.find(e.root, e.swarm[k])
+          return x ~= nil and x.status == "landed"
+        end)
+        if ready then idx[#idx + 1] = i end
+      end
+      if #idx == 0 then return end
+      local es, why = session().start_many(vim.tbl_map(function(i) return spec(e, i) end, idx), e.root, e.land, function(why)
+        for _, i in ipairs(idx) do e.swarm[i] = false end
+        inbox.changed(e)
+        notify(why, ERROR)
+      end)
+      if not es then return notify(why, ERROR) end
+      for n, i in ipairs(idx) do e.swarm[i] = es[n].id end
+      inbox.changed(e)
+      return notify(("swarm: %s · %s landed, %s started"):format(e.title, t.title, plural(#idx, "task")))
+    end
+  end
 end
 
 -- v: the planner checks what each swarmed task did against what it asked of it, in its own chat
@@ -120,10 +158,10 @@ function M.verify(e)
     "Read each one's changes with the git diff under it; change nothing. For each task, say ok or what's wrong or missing,"
       .. " then what to ask of it to fix that.", "" }
   for i, id in ipairs(e.swarm or {}) do
-    local t, item = inbox.find(e.root, id), (e.plan or {})[i] or {}
+    local t, item = id and inbox.find(e.root, id), (e.plan or {})[i] or {}
     if t and session().running(t) then return notify("its tasks are still running: v once they're over") end
     local ck = t and t.check and t.checked ~= nil and (" · `%s` %s"):format(t.check, t.checked and "passes" or "fails") or ""
-    p[#p + 1] = ("%d. %s · %s%s"):format(i, item.title or t and t.title or "task", t and t.status or "gone from the inbox", ck)
+    p[#p + 1] = ("%d. %s · %s%s"):format(i, item.title or t and t.title or "task", t and t.status or id and "gone from the inbox" or "not started: what it's after hasn't landed", ck)
     if item.task then p[#p + 1] = (item.task:gsub("[^\n]+", "   %0")) end
     if t and t.result then p[#p + 1] = ("   Changes: git diff %s %s"):format(t.base0 or t.base, t.result) end
   end

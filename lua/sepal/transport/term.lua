@@ -59,7 +59,6 @@ function M.start(o)
     prompt = function(text) if state == "ready" then send(text) else queued[#queued + 1] = text end end,
     cancel = function() vim.api.nvim_chan_send(chan, "\3") end,
     close = function() stop(); pcall(vim.fn.jobstop, chan); pcall(vim.api.nvim_buf_delete, b, { force = true }) end,
-    session_id = function() return nil end,
     buf = function() return vim.api.nvim_buf_is_valid(b) and b or nil end,
   }
 end

@@ -230,9 +230,9 @@ local function range(c, file, row)
   local function walk(node)
     for i = 0, node:named_child_count() - 1 do
       local child = node:named_child(i)
-      local sr, _, er = child:range()
+      local sr, sc, er = child:range()
       if sr <= row and row <= er and definition(child:type()) then
-        if not best or er - sr < best[2] - best[1] then best = { sr, er } end
+        if not best or er - sr < best[2] - best[1] then best = { sr, er, sc } end
         walk(child)
         return
       end
@@ -262,7 +262,8 @@ function M.definition(name, args)
       local c = load(file)
       if c then
         local r = range(c, file, u.lnum - 1)
-        if r and r[1] == u.lnum - 1 then found[#found + 1] = u end
+        local col = u.text:find("%f[%w_$]" .. vim.pesc(word) .. "%f[^%w_$-]")
+        if r and r[1] == u.lnum - 1 and col and col <= r[3] + 1 then found[#found + 1] = u end
       end
     end
     defs = found
@@ -359,11 +360,11 @@ function M.handle(msg)
           if not done then text, err = nil, tostring(text) end
           local body = text or err or ""
           local n = select(2, body:gsub("\n", "")) + 1
+          failed = failed + (text and 0 or 1)
           if i > 1 and used + 1 + n > M.TOTAL then -- the first item always shows
             left = vim.list_slice(list, i)
             break
           end
-          failed = failed + (text and 0 or 1)
           texts[#texts + 1] = body
           used = used + (i > 1 and 1 or 0) + n
         end

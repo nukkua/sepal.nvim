@@ -240,6 +240,8 @@ local function check(e, wt)
     if cut then
       vim.fn.mkdir(wt .. "/.sepal", "p")
       pcall(vim.fn.writefile, vim.split(vim.trim(raw:gsub("\27%[[%d;?]*%a", "")), "\n", { plain = true }), wt .. "/.sepal/check.log")
+    else
+      os.remove(wt .. "/.sepal/check.log")
     end
     local note = cut and "That is its end: all of it is in .sepal/check.log, search that instead of running the check again.\n" or ""
     run(e, ("`%s` failed (exit %d):\n```\n%s\n```\n%sFix it so it passes (fix %d of %d, then it fails); same rules as before, and end the same way.")

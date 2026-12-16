@@ -1,3 +1,4 @@
+-- sepal.weigh — runs a task's check against each hunk for review's gW, cached per task revision.
 local M = {}
 local uv = vim.uv
 local jobs, results = {}, {}

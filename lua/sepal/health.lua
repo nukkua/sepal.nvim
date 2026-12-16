@@ -1,3 +1,4 @@
+-- sepal.health — :checkhealth sepal: Neovim, git, the configured agents and optional plugins.
 local M = {}
 
 local function argv(v) return type(v) == "table" and type(v[1]) == "string" end

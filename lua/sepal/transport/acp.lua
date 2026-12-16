@@ -40,7 +40,7 @@ end
 function M.start(o)
   local emit, agent = o.on_event, o.agent
   local sid, ready, queued, loading, resumed, tools, pending = nil, false, {}, false, false, {}, {}
-  local turns = 0 -- prompts in flight: text outside a turn (an adapter's banner) is no reply
+  local turns, cancelled = 0, false -- text outside a turn (an adapter's banner) is no reply
   local settle -- after a new session: called on each update until the adapter's startup ones stop
   local rpc, why
   local cwd, opened, opener = o.cwd -- the session's cwd: open() gives it on a warm start (o.spawn, o.cwd nil)
@@ -56,6 +56,7 @@ function M.start(o)
     if rpc then rpc.kill() end
   end
   local function prompt(text)
+    if cancelled then return end
     turns = turns + 1
     rpc.request("session/prompt", { sessionId = sid, prompt = { { type = "text", text = text } } }, function(r, err)
       turns = turns - 1
@@ -78,7 +79,6 @@ function M.start(o)
       local t = texts(u.content)
       if t then emit({ type = "message", text = t }) end
     elseif k == "tool_call" or k == "tool_call_update" then tool(u)
-    elseif k == "plan" then emit({ type = "plan", entries = u.entries or {} })
     elseif k == "usage_update" and type(u.used) == "number" then
       emit({ type = "usage", used = u.used, size = u.size, cost = u.cost })
     end
@@ -174,6 +174,7 @@ function M.start(o)
     end
     -- every set_* answer is in: what it runs on is known
     local function started_()
+      if cancelled then return end
       -- claude-agent-acp runs "default": its entry's description names the model it is (e.g. "Opus 5.5")
       local d = model == "default" and opt and entry(opt, model)
       if d and type(d.description) == "string" and d.description ~= "" then model = d.description end
@@ -237,15 +238,15 @@ function M.start(o)
     open = open,
     prompt = function(text) if ready then prompt(text) else queued[#queued + 1] = text end end,
     cancel = function()
-      if not sid then return rpc.kill() end
+      cancelled, settle, queued = true, nil, {}
       for reply in pairs(pending) do -- its unanswered asks get a cancelled outcome before the cancel
         pending[reply] = nil
         reply({ outcome = { outcome = "cancelled" } })
       end
+      if turns == 0 then return rpc.kill() end
       rpc.notify("session/cancel", { sessionId = sid })
     end,
     close = rpc.kill,
-    session_id = function() return sid end,
   }
 end
 

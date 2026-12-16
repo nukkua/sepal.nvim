@@ -3393,6 +3393,9 @@ test("every ACP session gets sepal's MCP server: outline and symbols", function(
   run({ "Goal: anything" })
   eq(vim.trim(read(T .. "/mcp") or ""), "sepal")
   eq(vim.trim(read(T .. "/outcomes") or ""), "ok")
+  local notes = require("sepal.contract").notes
+  eq(notes({ kind = "implement", agent = { cmd = { "claude-agent-acp" } } }):find("outline tool") ~= nil, true)
+  eq(notes({ kind = "implement", agent = { cmd = { "pi-acp" } } }):find("outline"), nil) -- it never starts them
   sh("printf 'local M = {}\\nfunction M.greet(name)\\n  return name\\nend\\nlocal x = M.greet(1)\\nreturn M\\n' > g.lua && git add g.lua")
   local s = require("sepal.transport.acp").servers(work)[1]
   local msgs = {

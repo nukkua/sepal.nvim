@@ -30,6 +30,7 @@ function M.agent_of(a)
 end
 -- e's agent: the one picked for it (agents option), else cmd
 local function agent_of(e) return e.agent and e.agent.cmd and e.agent or vim.tbl_extend("force", e.agent or {}, { cmd = C().cmd }) end
+function M.cmd(e) return agent_of(e).cmd end
 -- e's transport: "acp" (the default) or "term"
 local function transport(e) return agent_of(e).transport or "acp" end
 M.transport = transport

@@ -44,6 +44,8 @@ function M.servers(cwd)
   return { { name = "sepal", command = vim.v.progpath, args = { "--clean", "-l", MCP, cwd },
     env = { { name = "SEPAL_RTP", value = vim.o.runtimepath } } } }
 end
+-- whether an agent run as cmd starts them: pi-acp takes mcpServers and never does (pi reads only its mcp.json, 2026-12)
+function M.mcp(cmd) return vim.fs.basename(type(cmd) == "table" and cmd[1] or tostring(cmd)) ~= "pi-acp" end
 -- a call of its tools (titled "sepal: outline" by claude-agent-acp, mcp__sepal__outline by its
 -- name): a search of the worktree, allowed like one
 local function ours(title) return type(title) == "string" and (title:match("^sepal: %w+$") or title:match("^mcp__sepal__%w+$")) end

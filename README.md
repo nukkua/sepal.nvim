@@ -338,7 +338,8 @@ dropped).
   adapter (protocol version 1). sepal offers it no file system or terminal of its own: it works in
   the task's worktree with its own tools, and sepal's MCP server's (allowed like a search, told of in
   sepal's notes): `outline` lists a file's functions with their lines (treesitter), `symbols` where
-  a name is defined and used, so it reads less of a long file. The panel shows its tool calls, its `usage_update`s fill
+  a name is defined and used, so it reads less of a long file (`pi-acp` never starts it, so pi isn't told of
+  them). The panel shows its tool calls, its `usage_update`s fill
   the context bar, and `o` opens a read-only chat of the run (kept while Neovim runs). A model is
   set through the session's model option when the adapter offers that model (`claude-agent-acp`
   takes `opus`, `sonnet`, `haiku` or a full id; `pi-acp` its `provider/model` ids, or the id alone when one provider has it: `fusion`); one it doesn't

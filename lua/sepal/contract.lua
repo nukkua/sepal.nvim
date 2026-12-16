@@ -150,9 +150,11 @@ Answer in exactly this form (markdown):
 ## Open decisions
 - **<decision>:** <options> — *Recommended: X, because <reason>.*]]
 
--- an ACP agent has sepal's MCP tools (sepal.transport.mcp); unasked, it never calls them (haiku, 2026-12)
+-- an ACP agent has sepal's MCP tools (sepal.transport.mcp); unasked, it never calls them (haiku, 2026-12).
+-- One whose adapter never starts them isn't told: words for a tool it lacks
 local function tools(e)
-  return require("sepal.session").transport(e) == "acp"
+  local s = require("sepal.session")
+  return s.transport(e) == "acp" and require("sepal.transport.acp").mcp(s.cmd(e))
     and " A long file: sepal's outline tool first (its functions and their lines), then read only those." or ""
 end
 

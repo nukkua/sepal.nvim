@@ -49,22 +49,22 @@ local HINT = {
 M.HINT, M.COUNTS = HINT, COUNTS -- tests check every status has a hint
 -- the provider's logo, by what its model is called; icons = { claude = "…", … } in setup changes them
 local PROVIDERS = {
-  { "devin", "❖", { "fusion", "swe" } }, -- first: fusion names contain "claude"/"opus"
-  { "claude", "✻", { "claude", "opus", "sonnet", "haiku", "fable" } },
-  { "openai", "֎", { "gpt", "chatgpt", "codex", "openai", "^o%d" } },
+  { "devin", "❖", { "fusion", "swe" }, "SepalDim" }, -- first: fusion names contain "claude"/"opus"
+  { "claude", "✻", { "claude", "opus", "sonnet", "haiku", "fable" }, "SepalClaude" },
+  { "openai", "֎", { "gpt", "chatgpt", "codex", "openai", "^o%d" }, "SepalOpenai" },
   { "gemini", "✦", { "gemini" } },
-  { "deepseek", "🐋", { "deepseek" } },
+  { "deepseek", "🐋", { "deepseek" }, "SepalDeepseek" },
   { "opencode", "⌬", { "opencode" } },
   { "devin", "❖", { "devin" } }, -- devin provider fallback (e.g. devin/kimi-…)
   { "pi", "π", { "^pi$", "^pi[%-%._]" } },
 }
--- the logo and its color: claude's in its orange
+-- the logo and its color (claude orange, openai green, deepseek blue, swe gray), and that color alone: nil for the uncolored
 local function logo(m)
   m = m:lower()
   local id = m:gsub("^.*/", "")
   for _, p in ipairs(PROVIDERS) do
     for _, k in ipairs(p[3]) do
-      if m:find(k) or id:find(k) then return require("sepal").icon(p[1], p[2]), p[1] == "claude" and "SepalClaude" or "SepalDim" end
+      if m:find(k) or id:find(k) then return require("sepal").icon(p[1], p[2]), p[4] or "SepalDim", p[4] end
     end
   end
   return "◇", "SepalDim"
@@ -162,8 +162,8 @@ local function cmd1(c) return type(c) == "table" and c[1] or c end
 -- e's logo, its color and its model's name; a run that hasn't said its model yet shows its agent's logo and "loading model…"
 local function who(e, C)
   local cmd = vim.fs.basename(tostring(cmd1(e.agent and e.agent.cmd or C.cmd)))
-  local l, hl = logo(e.model or cmd)
-  return l, hl, e.model and model(e.model) or e.status == "running" and "loading model…" or cmd
+  local l, hl, mhl = logo(e.model or cmd)
+  return l, hl, e.model and model(e.model) or e.status == "running" and "loading model…" or cmd, mhl
 end
 M.who = who -- the graph's planner box shows it too
 -- everything card reads of e, as a string: the cache key for its rows

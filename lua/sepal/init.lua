@@ -88,10 +88,11 @@ end
 local LINKS = { SepalTitle = "Title", SepalAccent = "Special", SepalInfo = "DiagnosticInfo", SepalOk = false,
   SepalWarn = false, SepalError = false, SepalDim = "Comment", SepalAdded = "Added",
   SepalRemoved = "Removed", SepalInboxFolded = false, SepalReady = false, SepalPanelTitle = "@markup.strong",
-  SepalClaude = false, SepalShimmer = "SepalPanelTitle" }
+  SepalClaude = false, SepalOpenai = false, SepalDeepseek = false, SepalShimmer = "SepalPanelTitle" }
 -- groups with a color of their own instead of a link, whatever the theme or sakura: { on dark, on light }.
 -- The states (✔ landed, ● ready for you, ✘ failed, ▲ needs you) must read as green, blue, red and amber everywhere
-local FG = { SepalClaude = { "#d97757", "#d97757" }, SepalOk = { "#7ed491", "#1e8e3e" },
+local FG = { SepalClaude = { "#d97757", "#d97757" }, SepalOpenai = { "#3fc59a", "#10a37f" }, SepalDeepseek = { "#6d8bff", "#4d6bfe" },
+  SepalOk = { "#7ed491", "#1e8e3e" },
   SepalError = { "#f2777a", "#d32f2f" }, SepalWarn = { "#f0c674", "#b26a00" },
   SepalReady = { "#7aa6da", "#1565c0" } }
 -- sakura: { on a dark background, on a light one }

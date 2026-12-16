@@ -247,7 +247,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              SepalShimmer (SepalPanelTitle: the light over a working task in the panel).
              SepalOk (green: landed), SepalReady (blue: ready, answered,
              planned: waits for you), SepalError (red: failed) and SepalWarn
-             (amber: needs you, stopped, interrupted) are fixed colors by default, as is SepalClaude (terracotta).
+             (amber: needs you, stopped, interrupted) are fixed colors by default, as are a model's provider
+             colors on its logo (and its name in the graph): SepalClaude (terracotta),
+             SepalOpenai (green), SepalDeepseek (blue); swe/devin is SepalDim (gray).
              A colorscheme that defines one wins over the links and sakura.
                                                               *sepal-icons*
 `icons`      inbox status -> icon: `{ landed = "✔", running = "~" }`.

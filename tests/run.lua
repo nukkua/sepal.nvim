@@ -2572,7 +2572,7 @@ test(":Sepal task shows who works on it: each kind's or agent's provider logo an
   eq(shots[2].lines[6]:find("opus  opus", 1, true), nil) -- a custom name equal to the model isn't repeated
   eq(vim.tbl_contains(marked_texts(shots[2], 1, "SepalDim"), "fusion"), true)
   picker_closed(shots[2])
-  eq({ btw, gpt }, { { "✻", "SepalClaude", " sonnet" }, { "֎", "SepalDim", " gpt 5" } })
+  eq({ btw, gpt }, { { "✻", "SepalClaude", " sonnet" }, { "֎", "SepalOpenai", " gpt 5" } })
 end)
 
 test("the picker closes its split and buffer when getcharstr is interrupted", function()
@@ -3301,7 +3301,7 @@ test("gG shows a swarm's plan as a graph: a column per step, separable tasks sid
     local l = vim.api.nvim_buf_get_lines(b, m[2], m[2] + 1, false)[1]
     hl[l:sub(m[3] + 1, m[4].end_col)] = m[4].hl_group
   end
-  eq(hl.opus, "SepalPanelTitle"); eq(hl.sonnet, "SepalPanelTitle"); eq(hl.planned, "SepalReady")
+  eq(hl.opus, "SepalClaude"); eq(hl.sonnet, "SepalClaude"); eq(hl.planned, "SepalReady")
   vim.cmd("normal q")
   eq(#vim.api.nvim_list_tabpages(), tabs)
   clean()

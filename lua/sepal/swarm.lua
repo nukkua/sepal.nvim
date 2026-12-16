@@ -179,12 +179,12 @@ local function draw(b, e)
     body[row] = r
     return r
   end
-  -- the row and its marks from col: the logo, the model in bold, the status in its own color, set apart from the box
-  local function model_row(logo, lhl, m, st)
+  -- the row and its marks from col: the logo, the model in its provider's color (else bold), the status in its own color
+  local function model_row(logo, lhl, mhl, m, st)
     m = cut(m, W - 8 - vim.fn.strdisplaywidth(logo .. st))
     local a = #"│ " + #logo + 1
     return "│ " .. fit(logo .. " " .. m .. " · " .. st) .. " │", function(row, col)
-      return { { row, col + #"│ ", col + a - 1, lhl, 200 }, { row, col + a, col + a + #m, "SepalPanelTitle", 200 },
+      return { { row, col + #"│ ", col + a - 1, lhl, 200 }, { row, col + a, col + a + #m, mhl or "SepalPanelTitle", 200 },
         { row, col + a + #m + #" · ", col + a + #m + #" · " + #st, SHL[st] or GHL[st] or "SepalDim", 200 } }
     end
   end
@@ -199,11 +199,11 @@ local function draw(b, e)
       -- what it will do: its task's text without the labels, under its title
       local does = (p.task or ""):gsub("%f[%w]Goal:%s*", ""):gsub("%f[%w]Done when:", "· done when:"):gsub("%-%-%-", " ")
       if vim.trim(does) == vim.trim(p.title or "") then does = "" end
-      local logo, lhl = panel.logo(p.model or "default")
+      local logo, lhl, mhl = panel.logo(p.model or "default")
       local label = cut(i .. " · " .. (p.title or ""), W - 6)
       local box = { "╭─ " .. label .. " " .. ("─"):rep(W - 5 - vim.fn.strdisplaywidth(label)) .. "╮" }
       for _, l in ipairs(wrap(does, 3)) do box[#box + 1] = "│ " .. l .. " │" end
-      local mrow, mmarks = model_row(logo, lhl, p.model and panel.model(p.model) or "default", st)
+      local mrow, mmarks = model_row(logo, lhl, mhl, p.model and panel.model(p.model) or "default", st)
       box[#box + 1] = mrow
       box[#box + 1] = "│ " .. fit(p.after and "after " .. table.concat(p.after, ", ") or "separable") .. " │"
       box[#box + 1] = "╰" .. ("─"):rep(W - 2) .. "╯"
@@ -221,9 +221,9 @@ local function draw(b, e)
   end
   for k = 1, n do rail(k) end
   -- the planner: its title, logo, model and status, the rail leaving from the middle of its bottom
-  local plogo, plhl, pname = panel.who(e, C())
+  local plogo, plhl, pname, pmhl = panel.who(e, C())
   local label = cut(e.title or "", W - 6)
-  local prow, pmarks = model_row(plogo, plhl, pname, e.status)
+  local prow, pmarks = model_row(plogo, plhl, pmhl, pname, e.status)
   local pbox = { "╭─ " .. label .. " " .. ("─"):rep(W - 5 - vim.fn.strdisplaywidth(label)) .. "╮", prow,
     "╰" .. ("─"):rep(W / 2 - 1) .. "┬" .. ("─"):rep(W / 2 - 2) .. "╯" }
   -- centered in its window: each header line, the boxes as one block, all of it top to bottom

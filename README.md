@@ -373,7 +373,8 @@ Everything sepal draws uses its own groups, linked to your colorscheme's: `Sepal
 lighter set on a dark background and a deeper one on a light background. The states don't follow
 the theme: `SepalOk` (✔ landed) is green, `SepalReady` (● ready, answered, planned: waiting for you) blue,
 `SepalError` (✘ failed) red, `SepalWarn` (▲ needs you, ◌ stopped, interrupted) amber and undone uses `SepalRemoved`,
-lighter on a dark background. `SepalClaude` is terracotta. A colorscheme that defines a `Sepal*`
+lighter on a dark background. A model's logo (and its name in the graph) takes its provider's
+color: `SepalClaude` terracotta, `SepalOpenai` green, `SepalDeepseek` blue, swe/devin gray (`SepalDim`). A colorscheme that defines a `Sepal*`
 group wins over sepal's defaults, and the `highlights` option wins over everything.
 
 ### Statusline

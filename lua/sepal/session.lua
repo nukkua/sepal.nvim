@@ -71,7 +71,7 @@ local function first(s, n)
   return l
 end
 local function plural(n, word) return ("%d %s%s"):format(n, word, n == 1 and "" or "s") end
--- the last n lines of a check's output, without color codes, at most 4000 bytes: it goes in the agent's prompt
+-- the last n lines of a check's output, without color codes, at most 4000 bytes: it goes in the agent's prompt; true if cut
 local function tail(s, n)
   s = vim.trim((s or ""):gsub("\27%[[%d;?]*%a", ""))
   local folded, prev, run_count = {}, nil, 0 -- a run of the same line (noise, a progress bar) is one line: "line (×N)"
@@ -84,15 +84,16 @@ local function tail(s, n)
   end
   if prev then folded[#folded + 1] = run_count > 1 and ("%s (×%d)"):format(prev, run_count) or prev end
   s = table.concat(folded, "\n")
+  local cut = false
   for i = #s, 1, -1 do
     if s:byte(i) == 10 then
       n = n - 1
-      if n == 0 then s = s:sub(i + 1) break end
+      if n == 0 then s = s:sub(i + 1); cut = true; break end
     end
   end
-  if #s <= 4000 then return s end
+  if #s <= 4000 then return s, cut end
   local i = #s - 3999 -- a long line (minified, a progress bar): its end, cut at a character
-  return "…" .. s:sub(i + vim.str_utf_start(s, i))
+  return "…" .. s:sub(i + vim.str_utf_start(s, i)), true
 end
 
 local function ref(e, what) return "refs/sepal/" .. e.id .. "/" .. what end
@@ -215,7 +216,8 @@ local function check(e, wt)
         { why = not e.checked and ("`%s` fails on all its tasks together (exit %d)"):format(e.check, out.code) or nil })
     end
     if e.checked then e.check_out, e.same_way = nil, nil; return done(e, wt) end
-    local output = tail((out.stdout or "") .. "\n" .. (out.stderr or ""), 40)
+    local raw = (out.stdout or "") .. "\n" .. (out.stderr or "")
+    local output, cut = tail(raw, 40)
     -- a retry that fails the same way (digits out: a duration doesn't make it news) isn't fixed by more of it
     local same = (e.attempts or 0) >= 1 and e.check_out ~= nil
       and e.check_out:gsub("%d+", "#") == output:gsub("%d+", "#")
@@ -235,8 +237,13 @@ local function check(e, wt)
     end
     e.status, e.activity = "running", nil -- saved now (a running one with activity isn't): a quit reads in_check = nil
     inbox.changed(e)
-    run(e, ("`%s` failed (exit %d):\n```\n%s\n```\nFix it so it passes (fix %d of %d, then it fails); same rules as before, and end the same way.")
-      :format(e.check, out.code, e.check_out, e.attempts, C().retries), wt)
+    if cut then
+      vim.fn.mkdir(wt .. "/.sepal", "p")
+      pcall(vim.fn.writefile, vim.split(vim.trim(raw:gsub("\27%[[%d;?]*%a", "")), "\n", { plain = true }), wt .. "/.sepal/check.log")
+    end
+    local note = cut and "That is its end: all of it is in .sepal/check.log, search that instead of running the check again.\n" or ""
+    run(e, ("`%s` failed (exit %d):\n```\n%s\n```\n%sFix it so it passes (fix %d of %d, then it fails); same rules as before, and end the same way.")
+      :format(e.check, out.code, e.check_out, note, e.attempts, C().retries), wt)
   end))
   if not ok then return finish(e, wt, "error", { error = "could not run the check: " .. tostring(job):match("[^\n]*") }) end
   jobs[e.id].job = job
@@ -339,7 +346,9 @@ run = function(e, prompt, wt)
     sent = true
     local p = prompt
     if not resumed and not e.verifying and not vim.startswith(prompt, e.task) then
-      p = e.task .. "\n" .. contract.notes(e) .. "\n\n---\nYour earlier session is gone; what you did is in your worktree already. Now:\n" .. prompt
+      local base = e.base0 or e.base
+      local where = not readonly(e.kind) and base and (" (git diff " .. base .. " shows it: start from that)") or ""
+      p = e.task .. "\n" .. contract.notes(e) .. "\n\n---\nYour earlier session is gone; what you did is in your worktree already" .. where .. ". Now:\n" .. prompt
     end
     h.prompt(p)
   end

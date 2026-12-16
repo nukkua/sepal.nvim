@@ -9,6 +9,7 @@
 local M = {}
 M.MAX = 60 -- lines of an answer: past it, a count of the rest
 M.SHORT = 120 -- lines of a file outline answers with its source: about an outline and a read of it, a turn less
+M.OUTLINE = 200 -- entries of an outline: past it, the line to continue from
 
 local script = arg and arg[0] and arg[0]:match("mcp%.lua$")
 M.cwd = script and arg[1] or vim.uv.cwd()
@@ -66,38 +67,81 @@ local function root(c, file)
   return c.root or nil
 end
 
+-- entries from line `from` on, capped: past M.OUTLINE, the path:line of the next one
+local function outline(base, nlines, entries, from)
+  local shown = {}
+  for _, e in ipairs(entries) do
+    local row = tonumber(e:match("^%s*(%d+):"))
+    if row and row >= from then shown[#shown + 1] = e end
+  end
+  local head = ("%s: %d lines"):format(base, nlines)
+  if #shown == 0 then return head end
+  if #shown <= M.OUTLINE then return head .. "\n" .. table.concat(shown, "\n") end
+  local nextrow = shown[M.OUTLINE + 1]:match("^%s*(%d+):")
+  return head .. "\n" .. table.concat(vim.list_slice(shown, 1, M.OUTLINE), "\n")
+    .. ("\n… %d more definitions: outline %s:%s for them"):format(#shown - M.OUTLINE, base, nextrow)
+end
+
 function M.outline(path)
   local file = path:sub(1, 1) == "/" and path or vim.fs.joinpath(M.cwd, path)
+  local from, base = 1, path
   local c = load(file)
-  if not c then return nil, "no such file: " .. path end
+  if not c then -- not a file as given: path:<line> continues an outline
+    local p, n = path:match("^(.-):(%d+)$")
+    local f = p and (p:sub(1, 1) == "/" and p or vim.fs.joinpath(M.cwd, p))
+    c = f and load(f)
+    if not c then return nil, "no such file: " .. path end
+    file, from, base = f, tonumber(n), p
+  end
   local lines = c.lines
   if #lines <= M.SHORT then -- the outline and the read that follows it in one answer
     local out = {}
     for i, l in ipairs(lines) do out[i] = ("%d: %s"):format(i, l) end
-    return ("%s: %d lines, short: all of it\n"):format(path, #lines) .. table.concat(out, "\n")
+    return ("%s: %d lines, short: all of it\n"):format(base, #lines) .. table.concat(out, "\n")
   end
-  if c.outline then return ("%s: %d lines\n"):format(path, #lines) .. c.outline end
-  local top = root(c, file)
-  if not top then return nil, "no treesitter parser for " .. path .. ": read it instead" end
-  local out, seen = {}, {}
-  local function walk(node, depth)
-    for i = 0, node:named_child_count() - 1 do -- named: punctuation and keywords are most nodes, none a definition
-      local child, d = node:named_child(i), depth
-      if definition(child:type()) then
-        local row = child:start()
-        if not seen[row] then
-          seen[row] = true
-          out[#out + 1] = ("%s%d: %s"):format(("  "):rep(depth), row + 1, cut(lines[row + 1] or "", 120))
+  local entries = c.outline
+  if not entries then
+    local top = root(c, file)
+    if top then
+      entries = {}
+      local seen = {}
+      local function walk(node, depth)
+        for i = 0, node:named_child_count() - 1 do -- named: punctuation and keywords are most nodes, none a definition
+          local child, d = node:named_child(i), depth
+          if definition(child:type()) then
+            local row = child:start()
+            if not seen[row] then
+              seen[row] = true
+              entries[#entries + 1] = ("%s%d: %s"):format(("  "):rep(depth), row + 1, cut(lines[row + 1] or "", 120))
+            end
+            d = depth + 1
+          end
+          if d < 2 then walk(child, d) end
         end
-        d = depth + 1
       end
-      if d < 2 then walk(child, d) end
+      walk(top, 0)
+      if #entries == 0 then entries = nil end
     end
+    if not entries then -- docs: markdown headings outside fences, vimdoc tags at a line's ends
+      entries = {}
+      local fence = false
+      for i, l in ipairs(lines) do
+        if l:match("^%s*```") then fence = not fence
+        elseif not fence then
+          local t = vim.trim(l)
+          if l:match("^#+%s") or t:match("^%*[^%s*]+%*") or t:match("%*[^%s*]+%*$") then
+            entries[#entries + 1] = ("%d: %s"):format(i, cut(l, 120))
+          end
+        end
+      end
+      if #entries == 0 then
+        if not top then return nil, "no treesitter parser for " .. base .. ": read it instead" end
+        return ("%s: %d lines, no definitions found: read it"):format(base, #lines)
+      end
+    end
+    c.outline = entries
   end
-  walk(top, 0)
-  if #out == 0 then return ("%s: %d lines, no definitions found: read it"):format(path, #lines) end
-  c.outline = capped(out, "definitions")
-  return ("%s: %d lines\n"):format(path, #lines) .. c.outline
+  return outline(base, #lines, entries, from)
 end
 
 -- a line that defines name: a keyword before it, or name = / name: at its start
@@ -203,29 +247,60 @@ end
 function M.definition(name, args)
   if not name:match("^[%w_.:$-]+$") then return nil, "a name: letters, digits, _ . : $ -" end
   local word = name:match("[%w_$-]+$")
-  local defs, err = grep(word)
-  if not defs then return nil, err end
+  local defs, uses = grep(word)
+  if not defs then return nil, uses end
   local only = type(args) == "table" and type(args.path) == "string" and args.path or nil
   if word ~= name then -- M.greet: the definitions saying M.greet, if any, not every greet
     local exact = vim.tbl_filter(function(d) return d.text:find("%f[%w_$]" .. vim.pesc(name) .. "%f[^%w_$-]") ~= nil end, defs)
     if #exact > 0 then defs = exact end
   end
-  local out, seen = {}, {}
+  if #defs == 0 then -- a definition defines() missed: a line a definition node starts on
+    local found = {}
+    for i = 1, math.min(#uses, 40) do
+      local u = uses[i]
+      local file = vim.fs.joinpath(M.cwd, u.path)
+      local c = load(file)
+      if c then
+        local r = range(c, file, u.lnum - 1)
+        if r and r[1] == u.lnum - 1 then found[#found + 1] = u end
+      end
+    end
+    defs = found
+  end
+  local starts, others, seen, looked = {}, {}, {}, 0
   for _, d in ipairs(defs) do
+    if looked >= 40 then break end
     if not seen[d.path .. d.lnum] and (not only or d.path == only) then
       seen[d.path .. d.lnum] = true
+      looked = looked + 1
       local file = vim.fs.joinpath(M.cwd, d.path)
       local c = load(file)
       if c then
-        local lines = c.lines
-        local r = range(c, file, d.lnum - 1)
-        local first, last = r and r[1] + 1 or d.lnum, r and r[2] + 1 or math.min(d.lnum + 19, #lines)
-        local body = vim.list_slice(lines, first, last)
-        if #body > M.MAX then body = vim.list_slice(body, 1, M.MAX); body[#body + 1] = ("… %d more lines, read %s:%d-"):format(last - first - M.MAX + 1, d.path, first + M.MAX) end
-        out[#out + 1] = ("%s:%d-%d\n%s"):format(d.path, first, last, table.concat(body, "\n"))
-        if #out >= 5 then break end -- a name defined all over: its first ones, like symbols caps them
+        local row = d.lnum - 1
+        local r = range(c, file, row)
+        local item = { d = d, lines = c.lines, r = r, row = row }
+        if r and r[1] == row then starts[#starts + 1] = item else others[#others + 1] = item end
       end
     end
+  end
+  vim.list_extend(starts, others)
+  local out = {}
+  for i = 1, math.min(#starts, 5) do
+    local it = starts[i]
+    local d, lines, r, row = it.d, it.lines, it.r, it.row
+    local first, last, body
+    if r and r[1] == row then -- the node starts on the line
+      first, last = r[1] + 1, r[2] + 1
+      body = vim.list_slice(lines, first, last)
+    elseif r then -- the line is only inside one: just that line
+      first, last = d.lnum, d.lnum
+      body = { lines[d.lnum] or "" }
+    else -- no node around it: the line and the 19 after
+      first, last = d.lnum, math.min(d.lnum + 19, #lines)
+      body = vim.list_slice(lines, first, last)
+    end
+    if #body > M.MAX then body = vim.list_slice(body, 1, M.MAX); body[#body + 1] = ("… %d more lines, read %s:%d-"):format(last - first - M.MAX + 1, d.path, first + M.MAX) end
+    out[#out + 1] = ("%s:%d-%d\n%s"):format(d.path, first, last, table.concat(body, "\n"))
   end
   if #out == 0 then return word .. (only and ": no definition in " .. only or ": not found in tracked files") end
   return table.concat(out, "\n")
@@ -233,9 +308,11 @@ end
 
 local TOOLS = {
   { name = "outline", fn = M.outline, arg = "path",
-    description = "A file's functions, classes and methods with their line numbers, nested, without their bodies."
+    description = "A file's functions, classes and methods with their line numbers, nested, without their bodies;"
+      .. " without a parser or definitions it lists markdown headings or vimdoc tags instead."
       .. " Use it before reading a long file, then read only the lines you need. A short file (" .. M.SHORT .. " lines or fewer) comes"
-      .. " whole, numbered: no read after it. Several paths, space-separated, in one call.",
+      .. " whole, numbered: no read after it. Past " .. M.OUTLINE .. " entries it says which path:<line> to outline for the rest."
+      .. " Several paths, space-separated, in one call.",
     inputSchema = { type = "object", properties = { path = { type = "string", description = "relative to the repo" } }, required = { "path" } } },
   { name = "symbols", fn = M.symbols, arg = "name",
     description = "Where a name (function, variable, type) is defined and used in the repo's tracked files: definitions"
@@ -248,6 +325,8 @@ local TOOLS = {
       .. " to pick M's. Several names, space-separated, in one call: all you'll need at once.",
     inputSchema = { type = "object", properties = { name = { type = "string" }, path = { type = "string", description = "relative to the repo" } }, required = { "name" } } },
 }
+
+M.TOTAL = 300 -- lines of a whole call's answer: past it, the rest of the names or paths are listed
 
 -- an answer to msg, or nil for a notification
 function M.handle(msg)
@@ -268,19 +347,28 @@ function M.handle(msg)
         -- several at once: a model turn costs more than any answer here
         -- shortcut: a path with spaces splits too, quote-aware splitting if one ever needs outlining
         local each = vim.list_slice(vim.split(type(a) == "string" and a or "", "[%s,]+", { trimempty = true }), 1, 8)
-        local texts, failed = {}, 0
+        local texts, failed, used, left = {}, 0, 0, nil
         if t.arg == "name" and #each > 1 then
           local words = {}
           for _, x in ipairs(each) do words[#words + 1] = x:match("^[%w_.:$-]+$") and x:match("[%w_$-]+$") or nil end
           ahead = #words > 0 and git_grep(words) or nil
         end
-        for _, x in ipairs(#each > 0 and each or { "" }) do
+        local list = #each > 0 and each or { "" }
+        for i, x in ipairs(list) do
           local done, text, err = pcall(t.fn, x, p.arguments)
           if not done then text, err = nil, tostring(text) end
+          local body = text or err or ""
+          local n = select(2, body:gsub("\n", "")) + 1
+          if i > 1 and used + 1 + n > M.TOTAL then -- the first item always shows
+            left = vim.list_slice(list, i)
+            break
+          end
           failed = failed + (text and 0 or 1)
-          texts[#texts + 1] = text or err
+          texts[#texts + 1] = body
+          used = used + (i > 1 and 1 or 0) + n
         end
         ahead = nil
+        if left then texts[#texts + 1] = "… the answer is full: ask again for: " .. table.concat(left, " ") end
         return ok({ content = { { type = "text", text = table.concat(texts, "\n\n") } }, isError = failed == math.max(#each, 1) })
       end
     end

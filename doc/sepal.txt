@@ -77,8 +77,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              pi-acp instead.
 `check`      the check for tasks without a "Done when:" line, e.g.
              "make test". nil: those tasks aren't checked.
-`retries`    when the check fails, the agent gets its output and this many
-             more tries; a retry that fails the same way ends them early.
+`retries`    when the check fails, the agent gets its last 40 lines (all
+             of it in .sepal/check.log) and this many more tries; a retry
+             that fails the same way ends them early.
                                                          *sepal-tournament*
 `tournament` models for a best of n, e.g. { "opus", "sonnet" }
              (an |sepal-agents| entry with that model, key or name runs
@@ -158,7 +159,10 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              (protocol version 1). It works in the worktree with its own
              tools and sepal's MCP server's (allowed like a search):
              `outline` lists a file's functions with their lines
-             (treesitter; a file of 120 lines or fewer comes whole),
+             (treesitter; a file of 120 lines or fewer comes whole; a
+             doc without definitions lists its markdown headings or
+             vimdoc tags; past 200 entries it gives the `path:<line>`
+             to continue from),
              `symbols` where a name is defined and used,
              `definition` a name's full source, each several names
              or paths a call. pi never starts a

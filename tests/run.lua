@@ -859,6 +859,25 @@ test("a retry that fails the same way ends the retries early", function()
   eq(select(2, acp():gsub("session/prompt", "")), 2)
 end)
 
+test("a long check output goes to .sepal/check.log", function()
+  clean(); reset()
+  vim.env.SEPAL_EDIT = [[echo broken > a.txt]]
+  vim.env.SEPAL_FIX = "cp .sepal/check.log " .. T .. "/log"
+  send({ "Goal: long check", "Done when: seq 1 100; exit 1" }); idle()
+  assert(prompts():find(".sepal/check.log", 1, true), prompts())
+  local log = vim.trim(read(T .. "/log") or "")
+  eq({ #vim.split(log, "\n"), log:match("[^\n]*$") }, { 100, "100" })
+  clean()
+end)
+
+test("a short check output doesn't name .sepal/check.log", function()
+  clean(); reset()
+  vim.env.SEPAL_EDIT = [[echo broken > a.txt]]
+  send({ "Goal: short check", "Done when: echo nope; exit 1" }); idle()
+  assert(not prompts():find(".sepal/check.log", 1, true), prompts())
+  clean()
+end)
+
 test("check: the default for tasks without Done when:", function()
   clean(); reset()
   sepal.setup({ check = "true" })
@@ -3141,6 +3160,7 @@ test("an ACP agent's next turn loads its session when it can, else starts over w
   agent.continue(e, "again")
   idle()
   assert(prompts():find("^Goal: turn one\n.*session is gone.*\nagain"), prompts())
+  assert(prompts():find("git diff " .. (e.base0 or e.base) .. " shows it: start from that", 1, true), prompts())
   clean()
 end)
 
@@ -3563,6 +3583,42 @@ test("README and doc/sepal.txt list every option with its default", function()
   end
 end)
 
+test("mcp outline: caps long files and maps docs without definitions", function()
+  local mcp = require("sepal.transport.mcp")
+  local lua = work .. "/outline250.lua"
+  local ls = {}
+  for i = 1, 250 do ls[i] = ("local function f%d() return %d end"):format(i, i) end
+  vim.fn.writefile(ls, lua)
+  local out = mcp.outline(lua)
+  eq(out:find(lua .. ": 250 lines\n", 1, true), 1)
+  eq(out:find("\n200: local function f200() return 200 end\n", 1, true) ~= nil, true)
+  eq(out:find("\n201: ", 1, true), nil)
+  eq(out:find("\n… 50 more definitions: outline " .. lua .. ":201 for them", 1, true) ~= nil, true)
+  local rest = mcp.outline(lua .. ":201")
+  eq(rest:find(lua .. ": 250 lines\n201: local function f201() return 201 end\n", 1, true), 1)
+  eq(rest:find("\n250: local function f250() return 250 end", 1, true) ~= nil, true)
+  eq(rest:find("\n1: local function f1()", 1, true), nil)
+  eq(rest:find("more definitions", 1, true), nil)
+  local md = work .. "/outline130.md"
+  local ms = { "# Title", "text", "```", "# x", "```" }
+  for i = 6, 129 do ms[i] = "line " .. i end
+  ms[130] = "## Later"
+  vim.fn.writefile(ms, md)
+  local mo = mcp.outline(md)
+  eq(mo:find(md .. ": 130 lines\n1: # Title\n", 1, true), 1)
+  eq(mo:find("\n130: ## Later", 1, true) ~= nil, true)
+  eq(mo:find("\n4: # x", 1, true), nil)
+  local txt = work .. "/outline125.txt"
+  local ts = {}
+  for i = 1, 125 do ts[i] = "text" end
+  ts[3], ts[100] = "3. SETUP   *sepal-setup*", "*sepal-top* something"
+  vim.fn.writefile(ts, txt)
+  eq(mcp.outline(txt), txt .. ": 125 lines\n3: 3. SETUP   *sepal-setup*\n100: *sepal-top* something")
+  vim.fn.delete(lua)
+  vim.fn.delete(md)
+  vim.fn.delete(txt)
+end)
+
 test("every ACP session gets sepal's MCP server: outline and symbols", function()
   clean(); reset()
   vim.env.SEPAL_ACP_TOOL = "sepal: outline" -- no paths, kind other: still allowed, a search of its worktree
@@ -3607,6 +3663,23 @@ test("every ACP session gets sepal's MCP server: outline and symbols", function(
     "nope: not found in tracked files\n\ndefined:\ng.lua:1: local M = {}\ng.lua:2: function M.greet(name)\nused (2):\ng.lua:\n  5: local x = M.greet(1)\n  6: return M" })
 end)
 
+test("mcp definition: a node that starts on the line, misses, a call's cap", function()
+  clean(); reset()
+  local mcp = require("sepal.transport.mcp")
+  mcp.cwd = work
+  sh("printf 'local function outer()\n  local status = 1\nend\nfunction M.status()\n  return 1\nend\n' > d.lua && git add d.lua")
+  sh("printf 'local M = {}\nreturn { greet = function(name)\n  return name\nend }\n' > j.lua && git add j.lua")
+  eq(mcp.definition("status"), "d.lua:4-6\nfunction M.status()\n  return 1\nend\nd.lua:2-2\n  local status = 1")
+  eq(mcp.definition("greet"), "j.lua:2-4\nreturn { greet = function(name)\n  return name\nend }")
+  local was = mcp.TOTAL
+  mcp.TOTAL = 7
+  local r = mcp.handle({ id = 1, method = "tools/call", params = { name = "definition", arguments = { name = "status greet" } } }).result.content[1].text
+  mcp.TOTAL = was
+  eq(r:match("([^\n]+)$"), "… the answer is full: ask again for: greet")
+  eq(r:find("function M.status()", 1, true) ~= nil, true)
+  sh("git rm -qf d.lua j.lua")
+end)
+
 test("a pi-acp run spawns pi through sepal's wrapper with the MCP's config in its environment", function()
   clean(); reset()
   local bin = T .. "/bin"
@@ -3614,9 +3687,12 @@ test("a pi-acp run spawns pi through sepal's wrapper with the MCP's config in it
   put(bin .. "/pi-acp", "#!/bin/sh\nexec " .. vim.v.progpath .. " --clean -l " .. FIXTURES .. "/fake_acp.lua\n")
   vim.uv.fs_chmod(bin .. "/pi-acp", 493) -- rwxr-xr-x
   local C, was, agents = sepal.config(), sepal.config().cmd, sepal.config().agents
+  local pi_cmd = vim.env.PI_ACP_PI_COMMAND
+  vim.env.PI_ACP_PI_COMMAND = nil
   C.cmd, C.agents = { bin .. "/pi-acp" }, nil
   run({ "Goal: anything" })
   C.cmd, C.agents = was, agents
+  vim.env.PI_ACP_PI_COMMAND = pi_cmd
   local pi = vim.trim(read(T .. "/pi") or "")
   local wrapper, sepia, mcp = pi:match("^(.-)%|(.-)%|(.*)$")
   local json = vim.json.decode(mcp or "")

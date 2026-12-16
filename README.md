@@ -77,9 +77,9 @@ Files:
 ```
 
 `Done when:` is the check: a shell command that has to pass. sepal tells the agent to run only
-narrower tests, then runs the check itself after the agent's turn. On failure it sends the output to
-the agent for up to `retries` more tries; a retry that fails the same way ends the retries
-early. Leave the line empty or delete it to use the `check`
+narrower tests, then runs the check itself after the agent's turn. On failure it sends the output's
+last 40 lines (all of it in `.sepal/check.log`) to the agent for up to `retries` more tries; a retry
+that fails the same way ends the retries early. Leave the line empty or delete it to use the `check`
 option (unset by default: no check).
 
 A new feat (or a swarm with the feat template) prefills `Done when:` from `check` when set.
@@ -350,7 +350,9 @@ dropped).
 - `transport = "acp"`: any agent with an [Agent Client Protocol](https://agentclientprotocol.com)
   adapter (protocol version 1). sepal offers it no file system or terminal of its own: it works in
   the task's worktree with its own tools, and sepal's MCP server's (allowed like a search, told of in
-  sepal's notes): `outline` lists a file's functions with their lines (treesitter; a file of 120 lines or fewer comes whole), `symbols` where
+  sepal's notes): `outline` lists a file's functions with their lines (treesitter; a file of 120 lines or fewer comes whole;
+  a doc without definitions lists its markdown headings or vimdoc tags; past 200 entries it gives the `path:<line>` to
+  continue from), `symbols` where
   a name is defined and used, `definition` a name's full source (`M.name` picks `M`'s), so it reads less of a long file; each
   takes several names or paths in one call.
   pi never starts a session's servers (`pi-acp` passes them on unread), so sepal runs pi through its
@@ -448,8 +450,9 @@ comes from `check` or the detected test command; landing follows `land`.
    should make the smallest complete change that follows the codebase's conventions and cover new
    non-trivial logic with a small test. It shouldn't commit, push, switch branches or run the full
    check itself. It reports anything left undone or unchecked and the decisions it made.
-3. **Check**: sepal runs `Done when:` in the worktree itself. If it fails, the agent gets the output
-   and `retries` more tries (a retry that fails the same way ends them early).
+3. **Check**: sepal runs `Done when:` in the worktree itself. If it fails, the agent gets the output's
+   last 40 lines (all of it in `.sepal/check.log`) and `retries` more tries (a retry that fails the
+   same way ends them early).
 4. **Land**: the change is applied to your work tree as unstaged changes, a three-way merge per file
    (`git merge-file` for overlapping text edits), so cleanly merging edits are kept. In auto mode
    this happens on its own, but only when it's clean. If changes conflict or an affected buffer

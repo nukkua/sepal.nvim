@@ -379,7 +379,7 @@ vim.o.statusline = "%f %= %{v:lua.require'sepal'.status()}"
 | `:[range]Sepal [task]` | write a task (with a range: those lines go in as a `Selection:`)         |
 | `:Sepal inbox`       | every task of this repo and where it stands                              |
 | `:Sepal panel`       | a board at the right: each task, what its agent is doing, a summary (toggle) |
-| `:Sepal land`        | land the newest eligible task with a saved result (see How it works)     |
+| `:Sepal land`        | land the newest eligible task with a saved result, skipping tasks without one |
 | `:Sepal undo`        | take the newest landed task back out                                     |
 | `:Sepal open`        | watch the newest running task or task with a chat, in its agent         |
 | `:Sepal stop`        | stop running and queued tasks, and close their chats                    |

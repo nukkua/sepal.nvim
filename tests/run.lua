@@ -3256,6 +3256,21 @@ test("README and doc/sepal.txt list every option with its default", function()
   end
 end)
 
+test(":Sepal land skips newer errors without a result", function()
+  clean(); reset()
+  vim.env.SEPAL_EDIT = "echo landed > a.txt"
+  local e = start("Goal: ready to land")
+  eq(e.status, "ready")
+  local prepare = sepal.config().prepare
+  sepal.config().prepare = "false"
+  local broken = start("Goal: failed before editing")
+  sepal.config().prepare = prepare
+  eq({ broken.status, broken.result }, { "error" })
+  notified(function() vim.cmd("Sepal land"); settled() end)
+  eq(e.status, "landed")
+  clean()
+end)
+
 print(("%d/%d passed"):format(n - fails, n))
 vim.fn.delete(T, "rf")
 os.exit(fails == 0 and 0 or 1)

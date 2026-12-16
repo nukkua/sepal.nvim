@@ -1530,7 +1530,7 @@ test("a removed worktree's path is free at once; the checkout and git's record o
 end)
 
 test(":Sepal completes subcommands", function()
-  eq(vim.fn.getcompletion("Sepal s", "cmdline"), { "stop" })
+  eq(vim.fn.getcompletion("Sepal s", "cmdline"), { "stop", "status" })
 end)
 
 test("checkhealth runs", function() require("sepal.health").check() end)
@@ -1860,6 +1860,33 @@ test("a new task's Done when: is the project's test command, found and said so; 
   local got = run({ "Goal: no check", "" }) -- the line deleted
   eq(newest().check, nil)
   eq(got[1], "working on it: no check · :Sepal open watches")
+  clean()
+end)
+
+test("status_counts: running, ready and needs for the repo you're in, nil until the inbox is loaded", function()
+  clean(); reset()
+  eq(sepal.status_counts(), { running = 0, ready = 0, needs = 0 })
+  local loaded = package.loaded["sepal.inbox"]
+  package.loaded["sepal.inbox"] = nil
+  eq(sepal.status_counts(), nil)
+  package.loaded["sepal.inbox"] = loaded
+  for _, s in ipairs({ "running", "ready", "needs" }) do inbox.add({ id = "counts-" .. s, root = work, status = s, task = "Goal: " .. s }) end
+  inbox.save(work)
+  eq(sepal.status_counts(), { running = 1, ready = 1, needs = 1 })
+  vim.fn.mkdir(work .. "/sub", "p")
+  vim.fn.chdir(work .. "/sub")
+  eq(sepal.status_counts(), { running = 1, ready = 1, needs = 1 }, "a subdirectory counts its repo's")
+  vim.fn.chdir(work)
+  clean()
+  eq(sepal.status_counts(), { running = 0, ready = 0, needs = 0 })
+end)
+
+test(":Sepal status says the counts, or that there are none", function()
+  clean(); reset()
+  eq(msgs(notified(function() vim.cmd("Sepal status") end)), { "no sepal tasks here" })
+  for _, s in ipairs({ "running", "ready", "needs" }) do inbox.add({ id = "cmd-" .. s, root = work, status = s, task = "Goal: " .. s }) end
+  inbox.save(work)
+  eq(msgs(notified(function() vim.cmd("Sepal status") end)), { "running 1, ready 1, needs 1" })
   clean()
 end)
 
@@ -3257,14 +3284,15 @@ test("G shows a swarm's plan as a graph: a column per step, separable tasks side
   local e = agent._entry("Goal: a graph", work, "manual", "orchestrate")
   e.status = "planned"
   e.plan = { { title = "add b", task = "Goal: add b" }, { title = "add d", model = "opus", task = "Goal: add d" },
-    { title = "add c", task = "Goal: add c", after = { 1, 2 } } }
+    { title = "add c", task = "Goal: add c from a and b", after = { 1, 2 } } }
   local tabs = #vim.api.nvim_list_tabpages()
   local b = agent.graph(e)
   local text = table.concat(vim.api.nvim_buf_get_lines(b, 0, -1, false), "\n")
   assert(text:find("2 separable, 1 after others", 1, true), text)
   local row = vim.iter(vim.api.nvim_buf_get_lines(b, 0, -1, false)):find(function(l) return l:find("default · planned", 1, true) and l:find("──▶", 1, true) end)
-  assert(row and row:find("│ default · planned.-│ ──▶ │ default · planned"), text) -- add c beside add b, after it
-  assert(text:find("opus · planned", 1, true) and text:find("after 1, 2", 1, true), text)
+  assert(row and row:find("│ ◇ default · planned.-│ ──▶ │ ◇ default · planned"), text) -- add c beside add b, after it
+  assert(text:find("✻ opus · planned", 1, true) and text:find("after 1, 2", 1, true), text)
+  assert(text:find("╭─ 3 · add c", 1, true) and not text:find("Goal:", 1, true), text) -- its title on top, what it does inside
   vim.cmd("normal q")
   eq(#vim.api.nvim_list_tabpages(), tabs)
   clean()

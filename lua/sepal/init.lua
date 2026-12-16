@@ -124,9 +124,7 @@ function M.icon(status, def) return (C.icons or {})[status] or def end
 local loading = {} -- cwd -> true: its inbox is being loaded, once
 local status_cwd, status_ver = {}, nil
 local STATUS_PARTS = { { "running", "~" }, { "ready", "●" }, { "needs", "▲" } }
-function M.status()
-  -- the statusline draws before sepal's inbox is loaded: loading it (and git) waits until after the draw
-  local cwd, inbox = vim.fn.getcwd(), package.loaded["sepal.inbox"]
+local function status_root(cwd, inbox) -- the repo cwd is in, from what's loaded
   local ver = inbox and inbox.roots_ver()
   if status_ver ~= ver then status_cwd, status_ver = {}, ver end
   local root = status_cwd[cwd]
@@ -137,6 +135,22 @@ function M.status()
     end
     status_cwd[cwd] = root or false
   elseif root == false then root = nil end
+  return root
+end
+
+-- the same counts for a statline of your own: nil until the inbox is loaded
+function M.status_counts()
+  local inbox = package.loaded["sepal.inbox"]
+  local root = inbox and status_root(vim.fn.getcwd(), inbox)
+  if not root then return nil end
+  local n1, n2, n3 = inbox.counts_raw(root)
+  return { running = n1, ready = n2, needs = n3 }
+end
+
+function M.status()
+  -- the statusline draws before sepal's inbox is loaded: loading it (and git) waits until after the draw
+  local cwd, inbox = vim.fn.getcwd(), package.loaded["sepal.inbox"]
+  local root, c = status_root(cwd, inbox), M.status_counts()
   if not root then
     -- not loaded yet (a restart): find it outside the statusline, which can't run git
     if not loading[cwd] then
@@ -149,7 +163,7 @@ function M.status()
     end
     return ""
   end
-  local n1, n2, n3 = inbox.counts_raw(root)
+  local n1, n2, n3 = c.running, c.ready, c.needs
   if n1 == 0 and n2 == 0 and n3 == 0 then return "" end
   local out, by = {}, {}
   -- running ones by their model's logo ("✻2 ֎1"), "~" until it's known

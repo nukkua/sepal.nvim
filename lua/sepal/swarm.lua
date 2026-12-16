@@ -129,12 +129,37 @@ function M.cascade(t)
   end
 end
 
--- G (:Sepal graph): e's plan as a graph in a tab of its own: a column per step, each task after the
--- ones it needs; side by side in a column they're separable. Redrawn as its tasks move, q closes
+-- G (:Sepal graph): e's plan as a graph in a tab of its own, centered: a column per step, each task
+-- after the ones it needs; side by side in a column they're separable. A box says what its agent
+-- will do, with its logo, model and status. Redrawn as its tasks move and on resize, q closes
 local GHL = { landed = "SepalOk", ready = "SepalOk", running = "SepalAccent", checking = "SepalAccent", queued = "SepalAccent",
   failed = "SepalError", error = "SepalError", needs = "SepalWarn", waiting = "SepalDim", planned = "SepalDim" }
-local W = 30 -- a box's width
+local W, H = 36, 7 -- a box's width and height
+local function cut(s, w) -- s cut to w columns, with … when it was longer
+  if vim.fn.strdisplaywidth(s) <= w then return s end
+  while vim.fn.strdisplaywidth(s) > w - 1 do s = vim.fn.strcharpart(s, 0, vim.fn.strchars(s) - 1) end
+  return s .. "…"
+end
+local function fit(s) -- s cut or padded to the inside of a box
+  s = cut(s, W - 4)
+  return s .. (" "):rep(W - 4 - vim.fn.strdisplaywidth(s))
+end
+local function wrap(s, n) -- s's words in at most n lines of a box's inside
+  local out = { "" }
+  for word in s:gmatch("%S+") do
+    local l = out[#out]
+    if l ~= "" and vim.fn.strdisplaywidth(l .. " " .. word) > W - 4 then
+      if #out == n then out[n] = l .. " " .. word break end
+      out[#out + 1] = word
+    else
+      out[#out] = l == "" and word or l .. " " .. word
+    end
+  end
+  for k = 1, n do out[k] = fit(out[k] or "") end
+  return out
+end
 local function draw(b, e)
+  local panel = require("sepal.panel")
   local plan, depth, cols = e.plan or {}, {}, {}
   for i, p in ipairs(plan) do
     depth[i] = 1
@@ -142,11 +167,7 @@ local function draw(b, e)
     cols[depth[i]] = cols[depth[i]] or {}
     table.insert(cols[depth[i]], i)
   end
-  local function fit(s) -- s cut or padded to the inside of a box
-    s = vim.fn.strcharpart(s, 0, W - 4)
-    return s .. (" "):rep(W - 4 - vim.fn.strdisplaywidth(s))
-  end
-  local lines, hls = {}, {}
+  local body, hls, n = {}, {}, 0
   local chained = #vim.tbl_filter(function(p) return p.after end, plan)
   local head = { ("%s · %s"):format(e.title, plan_summary(plan)),
     ("%d separable, %d after others · %s · q closes"):format(#plan - chained, chained, e.status) }
@@ -155,29 +176,55 @@ local function draw(b, e)
       local p, id = plan[i], e.swarm and e.swarm[i]
       local t = id and inbox.find(e.root, id)
       local st = t and t.status or id == false and "waiting" or id and "gone" or "planned"
-      local box = { "╭─ " .. i .. " " .. ("─"):rep(W - 5 - #tostring(i)) .. "╮", "│ " .. fit(p.title) .. " │",
-        "│ " .. fit((p.model or "default") .. " · " .. st) .. " │",
-        "│ " .. fit(p.after and "after " .. table.concat(p.after, ", ") or "separable") .. " │", "╰" .. ("─"):rep(W - 2) .. "╯" }
+      -- what it will do: its task's text without the labels, under its title
+      local does = (p.task or ""):gsub("%f[%w]Goal:%s*", ""):gsub("%f[%w]Done when:", "· done when:"):gsub("%-%-%-", " ")
+      if vim.trim(does) == vim.trim(p.title or "") then does = "" end
+      local logo, lhl = panel.logo(p.model or "default")
+      local label = cut(i .. " · " .. (p.title or ""), W - 6)
+      local box = { "╭─ " .. label .. " " .. ("─"):rep(W - 5 - vim.fn.strdisplaywidth(label)) .. "╮" }
+      for _, l in ipairs(wrap(does, 3)) do box[#box + 1] = "│ " .. l .. " │" end
+      box[#box + 1] = "│ " .. fit(logo .. " " .. cut(p.model and panel.model(p.model) or "default",
+        W - 8 - vim.fn.strdisplaywidth(logo .. st)) .. " · " .. st) .. " │"
+      box[#box + 1] = "│ " .. fit(p.after and "after " .. table.concat(p.after, ", ") or "separable") .. " │"
+      box[#box + 1] = "╰" .. ("─"):rep(W - 2) .. "╯"
       for k, l in ipairs(box) do
-        local row = #head + 1 + (r - 1) * 6 + k
-        local pre = c == 1 and "" or (k == 3 and p.after and " ──▶ " or "     ")
-        local cur = lines[row] or ""
+        local row = (r - 1) * (H + 1) + k
+        local pre = c == 1 and "" or (k == 5 and p.after and " ──▶ " or "     ")
+        local cur = body[row] or ""
         cur = cur .. (" "):rep((c == 1 and 0 or (c - 1) * (W + 5) - 5) - vim.fn.strdisplaywidth(cur))
-        hls[#hls + 1] = { row - 1, #cur + #pre, #cur + #pre + #l, GHL[st] or "SepalDim" }
-        lines[row] = cur .. pre .. l
+        local s = #cur + #pre
+        hls[#hls + 1] = { row, s, s + #l, GHL[st] or "SepalDim" }
+        if k == 5 then hls[#hls + 1] = { row, s + #"│ ", s + #"│ " + #logo, lhl, 200 } end
+        body[row], n = cur .. pre .. l, math.max(n, row)
       end
     end
   end
-  for k = 1, #head + 1 do lines[k] = head[k] or "" end
-  for k = 1, #lines do lines[k] = lines[k] or "" end
+  for k = 1, n do body[k] = body[k] or "" end
+  -- centered in its window: each header line, the boxes as one block, all of it top to bottom
+  local w = vim.fn.bufwinid(b)
+  local ww, wh = w ~= -1 and vim.api.nvim_win_get_width(w) or 0, w ~= -1 and vim.api.nvim_win_get_height(w) or 0
+  local bw = 0
+  for _, l in ipairs(body) do bw = math.max(bw, vim.fn.strdisplaywidth(l)) end
+  local function pad(width) return (" "):rep(math.max(0, math.floor((ww - width) / 2))) end
+  local top = math.max(0, math.floor((wh - #head - 1 - #body) / 2))
+  local lines = {}
+  for _ = 1, top do lines[#lines + 1] = "" end
+  local marks = {}
+  for k, l in ipairs(head) do
+    local p = pad(vim.fn.strdisplaywidth(l))
+    lines[#lines + 1] = p .. l
+    marks[#marks + 1] = { #lines - 1, #p, #p + #l, k == 1 and "SepalTitle" or "SepalDim" }
+  end
+  lines[#lines + 1] = ""
+  local at, bp = #lines, pad(bw)
+  for _, l in ipairs(body) do lines[#lines + 1] = l == "" and l or bp .. l end
+  for _, h in ipairs(hls) do marks[#marks + 1] = { at + h[1] - 1, #bp + h[2], #bp + h[3], h[4], h[5] } end
   vim.bo[b].modifiable = true
   vim.api.nvim_buf_set_lines(b, 0, -1, false, lines)
   vim.bo[b].modifiable = false
   local ns = vim.api.nvim_create_namespace("sepal.graph")
   vim.api.nvim_buf_clear_namespace(b, ns, 0, -1)
-  vim.api.nvim_buf_set_extmark(b, ns, 0, 0, { end_col = #lines[1], hl_group = "SepalTitle" })
-  vim.api.nvim_buf_set_extmark(b, ns, 1, 0, { end_col = #lines[2], hl_group = "SepalDim" })
-  for _, h in ipairs(hls) do vim.api.nvim_buf_set_extmark(b, ns, h[1], h[2], { end_col = h[3], hl_group = h[4] }) end
+  for _, h in ipairs(marks) do vim.api.nvim_buf_set_extmark(b, ns, h[1], h[2], { end_col = h[3], hl_group = h[4], priority = h[5] }) end
 end
 function M.graph(e)
   if e.kind ~= "orchestrate" or #(e.plan or {}) == 0 then return notify("only a swarm with a plan has a graph") end
@@ -186,9 +233,9 @@ function M.graph(e)
   vim.bo[b].buftype, vim.bo[b].bufhidden, vim.bo[b].swapfile, vim.bo[b].filetype = "nofile", "wipe", false, "sepal-graph"
   vim.wo.wrap, vim.wo.number, vim.wo.relativenumber, vim.wo.list = false, false, false, false
   draw(b, e)
-  local au = vim.api.nvim_create_autocmd("User", { pattern = "SepalChanged", callback = function()
+  local au = vim.api.nvim_create_autocmd({ "User", "VimResized", "WinResized" }, { callback = function(a)
     if not vim.api.nvim_buf_is_valid(b) then return true end
-    draw(b, inbox.find(e.root, e.id) or e)
+    if a.event ~= "User" or a.match == "SepalChanged" then draw(b, inbox.find(e.root, e.id) or e) end
   end })
   vim.api.nvim_create_autocmd("BufWipeout", { buffer = b, once = true, callback = function() pcall(vim.api.nvim_del_autocmd, au) end })
   vim.keymap.set("n", "q", "<cmd>tabclose<cr>", { buffer = b, nowait = true, desc = "Close the graph" })

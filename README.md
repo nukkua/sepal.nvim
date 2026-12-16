@@ -243,7 +243,8 @@ as `planned`, its plan unfolded:
   tasks separable when it can (one task does both halves rather than two chained) and uses `"after"`
   only when a task can't do without another's changes.
 - `G` (or `:Sepal graph`) shows the plan as a graph in a tab of its own: a column per step, the tasks
-  side by side in one are separable, each box with its model and status, redrawn as they move.
+  side by side in one are separable, each box with what its agent will do, its logo, model and status,
+  centered and redrawn as they move.
 - `v` once a swarm is swarmed and its tasks are over: the planner verifies them, in its own chat (read-only,
   in your repo). It gets each task's instructions, its status, any check outcome and the `git diff`
   command for any saved result, and says whether the task did what it was asked and what to ask of
@@ -408,6 +409,7 @@ vim.o.statusline = "%f %= %{v:lua.require'sepal'.status()}"
 | `:Sepal graph`       | the newest swarm's plan as a graph, full screen (`G` in the inbox) |
 | `:Sepal weigh`       | in a task review, weigh the hunks against its check (again to cancel) |
 | `:Sepal clean`       | drop landed, no changes, undone, stopped, interrupted, answered and swarmed tasks |
+| `:Sepal status`      | say how many tasks are running, ready and need you (the statusline's counts) |
 
 `:Sepal qf` opens the inbox with one plan item per file, containing its quickfix entries as
 `lnum: text`. Use `m` to set models and `s` to start it, even if there's only one item. Its check

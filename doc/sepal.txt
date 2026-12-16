@@ -376,7 +376,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                     G     a swarm's plan as a graph in a tab of its
                           own (also |:Sepal-graph|): a column per step,
                           tasks side by side in one are separable, each
-                          with its model and status; q closes
+                          with what its agent will do, its logo, model
+                          and status, centered; q closes
                     v     on a swarm once it is swarmed and its tasks
                           are over: the planner checks each task against
                           its instructions, with its status, check outcome
@@ -494,6 +495,10 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 :Sepal stop       Stop every running or queued task.
 :Sepal clean      Drop the tasks that are over: landed, no changes, undone,
                   stopped, interrupted, answered, swarmed.
+                                                              *:Sepal-status*
+:Sepal status     Say how many task of this repo are running, ready to land
+                  and need you (what the statusline's counts add up to);
+                  "no sepal tasks here" when there are none.
                                                                   *:Sepal-qf*
 :Sepal qf         The quickfix list as a planned swarm, no planner:
                   one plan item per file, each with its entries as

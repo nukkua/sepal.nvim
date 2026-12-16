@@ -179,7 +179,8 @@ running task shows what its agent is on (`Edit src/pool.cpp`).
   and refuse overlapping edits or changes to file line endings.
   With a recent diff-ribbons.nvim and Neovim's internal diff (`diffexpr` unset),
   `gW` (or `:Sepal weigh`) runs the task's check on the full
-  result and then once per eligible text hunk with just that hunk reverted. If the check still
+  result and then once per eligible text hunk with just that hunk reverted, including hunks that
+  fill or empty an existing text file. If the check still
   passes, the ribbon becomes a thin line: **this check** didn't need that hunk, not proof the
   change is unnecessary. This runs in a disposable worktree without the task's prepare step;
   press `gW` again to cancel. Results are reused when reopening that revision in the same

@@ -360,6 +360,41 @@ git add a b; git -c user.name=t -c user.email=t@t commit -qm result; git rev-par
   package.loaded.diff_ribbons, sepal.progress = old_ribbons, old_progress
 end)
 
+test("weigh reverts hunks that fill or empty an existing file", function()
+  local root = T .. "/weigh-empty"
+  vim.fn.mkdir(root, "p")
+  local r = sh([[cd "$SEPAL_T/weigh-empty" && git init -q &&
+    printf 'old\r\n' > emptied && touch filled &&
+    git add emptied filled && git -c user.name=t -c user.email=t@t commit -qm base &&
+    : > emptied && printf 'new\n' > filled &&
+    git add emptied filled && git -c user.name=t -c user.email=t@t commit -qm result &&
+    git rev-parse HEAD^ HEAD]])
+  eq(r.code, 0, r.stderr)
+  local revs = vim.split(vim.trim(r.stdout), "\n")
+  local ribbons, progress = package.loaded.diff_ribbons, sepal.progress
+  local summary
+  sepal.progress = function() return function(msg) summary = msg or "ended" end, function() end end
+  package.loaded.diff_ribbons = {
+    attach = function() end,
+    get_hunks = function(before, after)
+      return { { before = { start = 0, count = #before }, after = { start = 0, count = #after } } }
+    end,
+    refresh = function() end,
+  }
+  require("sepal.review").show({ id = "weigh-empty", root = root, base = revs[1], result = revs[2],
+    check = [[case "$(wc -c < emptied):$(wc -c < filled)" in
+      0:4|0:0) exit 0 ;;
+      5:4) printf 'old\r\n' | cmp -s - emptied ;;
+      *) exit 1 ;;
+    esac]] })
+  vim.cmd("Sepal weigh")
+  local finished = vim.wait(10000, function() return summary ~= nil end, 10)
+  vim.cmd.tabclose()
+  package.loaded.diff_ribbons, sepal.progress = ribbons, progress
+  assert(finished, "weighing did not finish")
+  eq(summary, "2 of 2 hunks not needed by the check")
+end)
+
 test("<CR> shows the file before | after in diff mode, its files in a location list; ]q next, gf the real one", function()
   local e = newest() -- the one above: a.txt changed, b.txt added
   require("sepal.review").show(e)

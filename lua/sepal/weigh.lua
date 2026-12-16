@@ -76,7 +76,8 @@ local function candidates(view, raw, diffopt)
       local before, a_sep, a_eol = split(a)
       local after, z_sep, z_eol = split(z)
       if before and after and #before <= 25000 and #after <= 25000
-        and (not a or not z or ((a == "" or z == "" or a_sep == z_sep) and a_eol == z_eol)) then
+        and (not a or not z or a == "" or z == "" or (a_sep == z_sep and a_eol == z_eol)) then
+        if z == "" then z_sep, z_eol = a_sep, a_eol end
         local hunks = view.ribbons.get_hunks(before, after, diffopt)
         if a and z or #hunks == 1 then
           for _, h in ipairs(hunks) do

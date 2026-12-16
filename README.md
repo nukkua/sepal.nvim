@@ -267,8 +267,8 @@ Set `tournament` to two or more models (`{ "opus", "sonnet", "gpt-5" }`; an `age
 model, key or name runs it, else the task's agent with that model); unset, `<c-c><c-n>` runs on every
 model of your `agents`. `<c-c><c-n>` in a feat runs it once per model, in parallel. When all are over,
 of those that pass the check the one with the fewest hunks the check passes without wins (each is
-weighed like `gW`, one after the other), then the fewest changed lines, files and retries: it lands
-by itself, the others are dropped. With `tournament` set, a task whose check fails gets a best
+weighed like `gW`, one after the other), then the fewest changed lines, files and retries (test files, like `tests/` or `*_test.*`,
+count in neither: adding tests doesn't lose): it lands by itself, the others are dropped. With `tournament` set, a task whose check fails gets a best
 of n instead of its retry: each model starts from its try with the failure, and the winner's result
 becomes the task's (it shows `best of n: …` meanwhile). If none passes, they all stay in the inbox.
 

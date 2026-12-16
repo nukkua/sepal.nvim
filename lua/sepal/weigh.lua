@@ -258,11 +258,20 @@ local function hunks(before, after)
   end, (vim.text and vim.text.diff or vim.diff)(text(before), text(after), { result_type = "indices" }))
 end
 
+-- a test file (tests/, spec/, foo_test.go, foo.spec.ts, test_foo.py…): a best of n doesn't count it against a try
+function M.test_file(path)
+  local p, name = "/" .. path:lower(), vim.fs.basename(path:lower())
+  for _, dir in ipairs({ "test", "tests", "spec", "specs", "__tests__" }) do
+    if p:find("/" .. dir .. "/", 1, true) then return true end
+  end
+  return name:find("^test_") ~= nil or name:find("[_.%-]test%.") ~= nil or name:find("[_.%-]spec%.") ~= nil
+end
+
 -- a best of n's tie-break (sepal.session): how many of e's hunks its check passes without, no review
 -- needed; cb(count), or cb(nil) when it can't tell (no check, the check fails, it's being weighed)
 function M.unneeded(e, cb)
   local view = { root = e.root, id = e.id, base = e.base, result = e.result, check = e.check,
-    paths = e.stat and e.stat.paths or {}, ribbons = { get_hunks = hunks } }
+    paths = vim.tbl_filter(function(p) return not M.test_file(p) end, e.stat and e.stat.paths or {}), ribbons = { get_hunks = hunks } }
   if not (e.check and e.result) or jobs[task(view)] then return vim.schedule(function() cb(nil) end) end
   local specs = {}
   for _, p in ipairs(view.paths) do vim.list_extend(specs, { e.base .. ":" .. p, e.result .. ":" .. p }) end

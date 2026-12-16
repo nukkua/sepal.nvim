@@ -731,10 +731,18 @@ rematch = function(p, fail)
 end
 
 -- what decides a bout, in order: the fewest hunks its check passes without (sepal.weigh), then the
--- fewest changed lines, files, and retries
+-- fewest changed lines, files, and retries. Test files don't count: a try that adds tests isn't worse for it
+local function lines(st)
+  local n = 0
+  for i, p in ipairs(st.paths) do
+    local add, del = st.list[i]:match(" %+(%d+) −(%d+)$") -- binary: none
+    if add and not require("sepal.weigh").test_file(p) then n = n + add + del end
+  end
+  return n
+end
 local function better(x, w)
-  local a = { x.unneeded or math.huge, x.stat.add + x.stat.del, x.stat.files, x.attempts or 0 }
-  local b = { w.unneeded or math.huge, w.stat.add + w.stat.del, w.stat.files, w.attempts or 0 }
+  local a = { x.unneeded or math.huge, lines(x.stat), x.stat.files, x.attempts or 0 }
+  local b = { w.unneeded or math.huge, lines(w.stat), w.stat.files, w.attempts or 0 }
   for i = 1, #a do if a[i] ~= b[i] then return a[i] < b[i] end end
   return false
 end
@@ -1095,7 +1103,7 @@ vim.api.nvim_create_autocmd("VimLeavePre", { group = vim.api.nvim_create_augroup
   end
 end })
 
-M._launch, M._entry, M._readonly = launch, entry, readonly
+M._launch, M._entry, M._readonly, M._better = launch, entry, readonly, better
 M._t = { jobs = jobs, queue = queue, landing = landing }
 
 return M

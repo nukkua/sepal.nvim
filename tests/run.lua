@@ -360,6 +360,31 @@ git add a b; git -c user.name=t -c user.email=t@t commit -qm result; git rev-par
   package.loaded.diff_ribbons, sepal.progress = old_ribbons, old_progress
 end)
 
+test("best of n: a test file's hunks aren't unneeded, nor changed lines that count against it", function()
+  local root = vim.fs.joinpath(T, "weigh-tests")
+  vim.fn.mkdir(root, "p")
+  local function shell(cmd)
+    local r = vim.system({ "sh", "-ec", cmd }, { cwd = root, text = true }):wait()
+    eq(r.code, 0, r.stderr)
+    return vim.trim(r.stdout)
+  end
+  local base = shell([[git init -q; echo old > a
+git add a; git -c user.name=t -c user.email=t@t commit -qm base; git rev-parse HEAD]])
+  -- the check passes without the new test: it was weighed as a hunk not needed
+  local result = shell([[echo new > a; mkdir tests; echo 'grep -qx new a' > tests/a_test.sh
+git add a tests; git -c user.name=t -c user.email=t@t commit -qm result; git rev-parse HEAD]])
+  local n = "pending"
+  require("sepal.weigh").unneeded({ id = "weigh-tests", root = root, base = base, result = result,
+    check = "grep -qx new a", stat = { paths = { "a", "tests/a_test.sh" } } }, function(c) n = c end)
+  assert(vim.wait(10000, function() return n ~= "pending" end, 10), "never weighed")
+  eq(n, 0)
+  eq(#vim.split(shell("git worktree list"), "\n"), 1, "scratch worktree left behind")
+  -- +2 in a.lua and +8 of tests beats +4 in a.lua with none
+  local tested = { stat = { files = 2, add = 10, del = 0, list = { "a.lua +2 −0", "spec/a_spec.lua +8 −0" }, paths = { "a.lua", "spec/a_spec.lua" } } }
+  local untested = { stat = { files = 2, add = 4, del = 0, list = { "a.lua +4 −0", "logo.png binary" }, paths = { "a.lua", "logo.png" } } }
+  eq({ require("sepal.session")._better(tested, untested), require("sepal.session")._better(untested, tested) }, { true, false })
+end)
+
 test("<CR> shows the file before | after in diff mode, its files in a location list; ]q next, gf the real one", function()
   local e = newest() -- the one above: a.txt changed, b.txt added
   require("sepal.review").show(e)

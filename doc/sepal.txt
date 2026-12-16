@@ -86,7 +86,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              of those that pass the check the one with the fewest hunks
              the check passes without wins (each is weighed like
              |:Sepal-weigh|, one after the other), then the fewest changed
-             lines, files and retries; it lands like it was sent, the
+             lines, files and retries (test files, like tests/ or
+             *_test.*, count in neither); it lands like it was sent, the
              others are dropped. A failed check runs one in place of the
              retry: each model starts from the task's try with the
              failure, the winner's result becomes the task's. If none

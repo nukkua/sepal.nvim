@@ -29,7 +29,7 @@ M.plan_summary = plan_summary
 function M.subtask(e, i)
   local plan = e.plan
   local t = plan[i].task
-  if e.check and not ("\n" .. t):match("\n%s*Done when:") then t = t .. "\n\nDone when: " .. e.check end
+  if e.check and not session().parse(t) then t = t .. "\n\nDone when: " .. e.check end
   if #plan > 1 then
     local o = { "", ("Part of a plan, task %d of %d (the others run in parallel: do only this one):"):format(i, #plan) }
     for k, p in ipairs(plan) do o[#o + 1] = ("%d. %s"):format(k, p.title) end

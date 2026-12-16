@@ -3256,6 +3256,18 @@ test("README and doc/sepal.txt list every option with its default", function()
   end
 end)
 
+test("a blank child check inherits the swarm check", function()
+  clean(); reset()
+  local reply = T .. "/blank-child-check"
+  vim.fn.writefile({ "Plan:", "1. [default] first", "   Goal: change one", "   Done when:", "2. [default] second" }, reply)
+  vim.env.SEPAL_REPLY = reply
+  local e = start("Goal: plan\nDone when: true", "orchestrate")
+  eq(e.status, "planned")
+  notified(function() agent.swarm(e); idle() end)
+  eq(vim.tbl_map(function(id) return inbox.find(work, id).check or false end, e.swarm), { "true", "true" })
+  reset(); clean()
+end)
+
 print(("%d/%d passed"):format(n - fails, n))
 vim.fn.delete(T, "rf")
 os.exit(fails == 0 and 0 or 1)

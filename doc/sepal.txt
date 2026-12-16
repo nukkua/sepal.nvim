@@ -267,7 +267,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   the default, said in its assumptions).
                   A multi-task swarm waits in the inbox as `planned`
                   (|:Sepal-inbox| `s`, `m`), its plan unfolded;
-                  each task gets the swarm's `Done when:` when it has none, and
+                  each task inherits the swarm's `Done when:` if its own
+                  check is missing or blank, and
                   they land like it was sent (<c-c><c-c> by themselves,
                   <c-c><c-w> on L). A plan with only one task doesn't wait for
                   `s`: the task starts at once, landing the same way. <CR>

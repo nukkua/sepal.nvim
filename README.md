@@ -184,7 +184,8 @@ running task shows what its agent is on (`Edit src/pool.cpp`).
   change is unnecessary. This runs in a disposable worktree without the task's prepare step;
   press `gW` again to cancel. Results are reused when reopening that revision in the same
   Neovim session. Unsupported changes (such as binaries) are skipped; a failing baseline
-  leaves the ribbons unchanged.
+  leaves the ribbons unchanged. When a hunk spans the whole file on both sides, the trial
+  restores the original file contents, even if the renderer treats a sole blank line as empty.
 - Each task is a fold: `za` collapses or expands the lines under it, `zM`/`zR` all of them.
   `q` closes the inbox.
 

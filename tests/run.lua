@@ -482,6 +482,44 @@ test("review hunk actions normalize tracked CRLF and refuse final newline change
   package.loaded.diff_ribbons = old_ribbons
 end)
 
+test("weigh preserves a single blank line when a ribbon spans the whole file", function()
+  local root = T .. "/weigh-blank"
+  vim.fn.mkdir(root, "p")
+  local r = sh([[cd "$SEPAL_T/weigh-blank" && git init -q &&
+    printf 'old\n' > erased && printf '\n' > filled &&
+    git add erased filled && git -c user.name=t -c user.email=t@t commit -qm base &&
+    printf '\n' > erased && printf 'new\n' > filled &&
+    git add erased filled && git -c user.name=t -c user.email=t@t commit -qm result &&
+    git rev-parse HEAD^ HEAD]])
+  eq(r.code, 0, r.stderr)
+  local revs = vim.split(vim.trim(r.stdout), "\n")
+  local ribbons, progress = package.loaded.diff_ribbons, sepal.progress
+  local summary
+  sepal.progress = function() return function(msg) summary = msg or "ended" end, function() end end
+  local function range(line)
+    return { start = 0, count = line == "" and 0 or 1 }
+  end
+  package.loaded.diff_ribbons = {
+    attach = function() end,
+    get_hunks = function(before, after)
+      return { { before = range(before[1]), after = range(after[1]) } }
+    end,
+    refresh = function() end,
+  }
+  require("sepal.review").show({ id = "weigh-blank", root = root, base = revs[1], result = revs[2],
+    check = [[case "$(wc -c < erased):$(wc -c < filled)" in
+      1:4|1:1) exit 0 ;;
+      4:4) printf 'old\n' | cmp -s - erased ;;
+      *) exit 1 ;;
+    esac]] })
+  vim.cmd("Sepal weigh")
+  local finished = vim.wait(10000, function() return summary ~= nil end, 10)
+  vim.cmd.tabclose()
+  package.loaded.diff_ribbons, sepal.progress = ribbons, progress
+  assert(finished, "weighing did not finish")
+  eq(summary, "2 of 2 hunks not needed by the check")
+end)
+
 test("review preserves non-ASCII and escaped filenames and their first changed lines", function()
   clean(); reset()
   local git = require("sepal.git")

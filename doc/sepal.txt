@@ -463,7 +463,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   passing baseline. Does not run prepare or change
                   your worktree. Unsupported changes are skipped. Press
                   gW again to cancel; results are reused for that revision
-                  in the same Neovim session.
+                  in the same Neovim session. A hunk spanning the whole file
+                  on both sides restores the original contents in the trial,
+                  even if the renderer treats a sole blank line as empty.
 :Sepal stop       Stop every running or queued task.
 :Sepal clean      Drop the tasks that are over: landed, no changes, undone,
                   stopped, interrupted, answered, swarmed.

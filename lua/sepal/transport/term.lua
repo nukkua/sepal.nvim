@@ -36,9 +36,13 @@ function M.start(o)
   -- ready: at its idle line, waiting for a prompt; busy: since a prompt, until quiet at the idle line again
   local state, queued, tick, quiet_since, was_blocked = "starting", {}, -1, vim.uv.now(), false
   local function send(text)
-    state, tick = "busy", vim.api.nvim_buf_get_changedtick(b)
+    state, tick, quiet_since = "busy", vim.api.nvim_buf_get_changedtick(b), vim.uv.now()
     vim.api.nvim_chan_send(chan, "\27[200~" .. text .. "\27[201~") -- a bracketed paste: a multi-line prompt stays one turn
-    vim.defer_fn(function() if not over then vim.api.nvim_chan_send(chan, submit) end end, 50) -- a paste, then its submit
+    vim.defer_fn(function() -- a paste, then its submit
+      if over then return end
+      quiet_since = vim.uv.now()
+      vim.api.nvim_chan_send(chan, submit)
+    end, 50)
   end
   emit({ type = "started" })
   timer:start(100, 100, vim.schedule_wrap(function()

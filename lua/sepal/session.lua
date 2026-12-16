@@ -861,7 +861,8 @@ show = function(b, e)
     end })
   end
   vim.wo[w].winbar = "%{%v:lua.require'sepal.session'.bar(" .. b .. ")%}"
-  vim.wo[w].linebreak = vim.bo[b].buftype ~= "terminal"
+  -- not the inbox's nowrap (a float copies it): a long chat line would scroll sideways
+  vim.wo[w].wrap, vim.wo[w].linebreak = true, vim.bo[b].buftype ~= "terminal"
   vim.wo[w].number, vim.wo[w].relativenumber = false, false -- after the buffer: a window takes a buffer's options from where it was last shown
   -- a terminal window follows the output only with the cursor on its last line; a new one starts at the top
   vim.api.nvim_win_set_cursor(w, { vim.api.nvim_buf_line_count(b), 0 })

@@ -114,7 +114,7 @@ function M.find_check(cwd)
     if c then return c, name end
   end
   local mk = at("Makefile")
-  if mk and (mk:match("^test:") or mk:match("\ntest:")) then return "make test", "Makefile" end
+  if mk and ("\n" .. mk):match("\ntest[ \t]*:") then return "make test", "Makefile" end
   local ok, pkg = pcall(vim.json.decode, at("package.json") or "")
   local t = ok and type(pkg) == "table" and type(pkg.scripts) == "table" and pkg.scripts.test
   if type(t) == "string" and not t:match("no test specified") then return "npm test", "package.json" end

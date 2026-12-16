@@ -3256,6 +3256,13 @@ test("README and doc/sepal.txt list every option with its default", function()
   end
 end)
 
+test("check detection finds a Make test target with a space before its colon", function()
+  put("Makefile", ".PHONY: test\ntest :\n\t@true\n")
+  local check, source = sepal.find_check(work)
+  os.remove(vim.fs.joinpath(work, "Makefile"))
+  eq({ check, source }, { "make test", "Makefile" })
+end)
+
 print(("%d/%d passed"):format(n - fails, n))
 vim.fn.delete(T, "rf")
 os.exit(fails == 0 and 0 or 1)

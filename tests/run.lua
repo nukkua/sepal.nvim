@@ -2933,6 +2933,31 @@ test("ACP warm start: the agent boots while its worktree is made, and one stoppe
   clean()
 end)
 
+test("a failed git result capture reports an error instead of a successful check", function()
+  reset()
+  vim.env.SEPAL_EDIT = [[echo saved-in-worktree > a.txt; touch "$(git rev-parse --git-path index).lock"]]
+  local checked = T .. "/checked-result"
+  local e = start("Goal: an index lock\nDone when: touch " .. vim.fn.shellescape(checked))
+  local cwd = vim.trim(assert(read(T .. "/cwd")))
+  local got = { e.status, e.error, ran_check = vim.uv.fs_stat(checked) ~= nil, worktree = read(cwd .. "/a.txt") }
+  os.remove(checked)
+  reset()
+  agent.resume(e)
+  idle()
+  local blocked = { e.status, e.error, prompts(), read(cwd .. "/a.txt") }
+  local lock = assert(vim.system({ "git", "-C", cwd, "rev-parse", "--git-path", "index" }, { text = true }):wait().stdout)
+  assert(os.remove(vim.trim(lock) .. ".lock"))
+  agent.resume(e)
+  idle()
+  local recovered = { e.status, e.stat and e.stat.files, e.checked }
+  os.remove(checked)
+  clean()
+  eq(got, { "error", "could not save the task's worktree (git add / write-tree failed)",
+    ran_check = false, worktree = "saved-in-worktree\n" })
+  eq(blocked, { "error", got[2], "", "saved-in-worktree\n" })
+  eq(recovered, { "ready", 1, true })
+end)
+
 test("stopping an ACP agent before its first prompt does not run the task", function()
   reset()
   vim.env.SEPAL_EDIT = "echo should-not-run > a.txt"

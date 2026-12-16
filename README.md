@@ -148,6 +148,8 @@ running task shows what its agent is on (`Edit src/pool.cpp`).
   is kept and the agent picks up in the same chat; one whose agent never started starts over. One cut
   short while sepal ran its check only has the check run again, on what the agent had finished (with
   `prepare` and a fresh `retries` budget), and the agent isn't sent anything unless it fails.
+  If Git cannot save the task's result, the worktree stays on disk and the check does not run.
+  For an ACP task with a saved session, fix the Git error and use `c` to recover the work.
 - `o` shows the agent's chat, live while it works (when it asks a permission, `o` answers it like `a`, also in the panel). See Watching.
 - `a` answers a task that asks for a permission (`▲ … · a in :Sepal inbox answers`): pick one of
   the agent's options. See Permissions.

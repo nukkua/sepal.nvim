@@ -337,8 +337,9 @@ dropped).
 - `transport = "acp"`: any agent with an [Agent Client Protocol](https://agentclientprotocol.com)
   adapter (protocol version 1). sepal offers it no file system or terminal of its own: it works in
   the task's worktree with its own tools, and sepal's MCP server's (allowed like a search, told of in
-  sepal's notes): `outline` lists a file's functions with their lines (treesitter), `symbols` where
-  a name is defined and used, `definition` a name's full source, so it reads less of a long file.
+  sepal's notes): `outline` lists a file's functions with their lines (treesitter; a file of 120 lines or fewer comes whole), `symbols` where
+  a name is defined and used, `definition` a name's full source (`M.name` picks `M`'s), so it reads less of a long file; each
+  takes several names or paths in one call.
   pi never starts a session's servers (`pi-acp` passes them on unread), so sepal runs pi through its
   own wrapper (`pi/pi`, a shim around `$PI_ACP_PI_COMMAND` or `pi`) whose extension registers it.
   The panel shows its tool calls, its `usage_update`s fill

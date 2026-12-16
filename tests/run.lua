@@ -3407,6 +3407,7 @@ test("every ACP session gets sepal's MCP server: outline and symbols", function(
     { jsonrpc = "2.0", id = 4, method = "tools/call", params = { name = "outline", arguments = { path = "nope.lua" } } },
     { jsonrpc = "2.0", id = 5, method = "tools/call", params = { name = "definition", arguments = { name = "greet" } } },
     { jsonrpc = "2.0", id = 6, method = "tools/call", params = { name = "definition", arguments = { name = "greet", path = "nope.lua" } } },
+    { jsonrpc = "2.0", id = 7, method = "tools/call", params = { name = "symbols", arguments = { name = "M.nope M" } } }, -- several at once
   }
   local out = vim.system({ s.command, unpack(s.args) }, { stdin = table.concat(vim.tbl_map(vim.json.encode, msgs), "\n") .. "\n", text = true }):wait()
   local got = {}
@@ -3414,10 +3415,20 @@ test("every ACP session gets sepal's MCP server: outline and symbols", function(
     local m = vim.json.decode(l)
     got[m.id] = m.result.content and m.result.content[1].text or m.result.serverInfo.name
   end
+  local mcp = require("sepal.transport.mcp")
+  local short, was = mcp.outline(work .. "/g.lua"), mcp.SHORT
+  mcp.SHORT = 0 -- past it: the outline, of the file as it is now (its cache follows its edits)
+  local long = mcp.outline(work .. "/g.lua")
+  sh("printf 'local M = {}\\nlocal function hi()\\nend\\n' > g.lua")
+  local edited = mcp.outline(work .. "/g.lua")
+  mcp.SHORT = was
   sh("git rm -qf g.lua")
-  eq(got, { "sepal", "g.lua: 6 lines\n2: function M.greet(name)",
+  eq({ short:match("^[^\n]*\n[^\n]*\n[^\n]*"), long, edited }, { work .. "/g.lua: 6 lines, short: all of it\n1: local M = {}\n2: function M.greet(name)",
+    work .. "/g.lua: 6 lines\n2: function M.greet(name)", work .. "/g.lua: 3 lines\n2: local function hi()" })
+  eq(got, { "sepal", "g.lua: 6 lines, short: all of it\n1: local M = {}\n2: function M.greet(name)\n3:   return name\n4: end\n5: local x = M.greet(1)\n6: return M",
     "defined:\ng.lua:2: function M.greet(name)\nused (1):\ng.lua:5: local x = M.greet(1)", "no such file: nope.lua",
-    "g.lua:2-4\nfunction M.greet(name)\n  return name\nend", "greet: no definition in nope.lua" })
+    "g.lua:2-4\nfunction M.greet(name)\n  return name\nend", "greet: no definition in nope.lua",
+    "nope: not found in tracked files\n\ndefined:\ng.lua:1: local M = {}\ng.lua:2: function M.greet(name)\nused (2):\ng.lua:\n  5: local x = M.greet(1)\n  6: return M" })
 end)
 
 test("a pi-acp run spawns pi through sepal's wrapper with the MCP's config in its environment", function()

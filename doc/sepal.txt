@@ -145,8 +145,10 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              (protocol version 1). It works in the worktree with its own
              tools and sepal's MCP server's (allowed like a search):
              `outline` lists a file's functions with their lines
-             (treesitter), `symbols` where a name is defined and used,
-             `definition` a name's full source. pi never starts a
+             (treesitter; a file of 120 lines or fewer comes whole),
+             `symbols` where a name is defined and used,
+             `definition` a name's full source, each several names
+             or paths a call. pi never starts a
              session's servers, so sepal runs pi through its own
              wrapper (pi/pi) whose extension registers it;
              its tool calls reach the panel, its usage the context

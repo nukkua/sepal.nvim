@@ -140,7 +140,6 @@ local function fmt(n)
   return ("%.1f"):format(n / 1e6):gsub("%.0$", "") .. "M"
 end
 local function pct(u) return math.floor(u.used * 100 / u.limit + 0.5) end
-M.pct = pct
 -- p percent as 10 cells (filled, empty) and the highlight for the text after them
 local function cells(p)
   local hl = p >= 90 and "SepalError" or p >= 70 and "SepalWarn" or "SepalAccent"

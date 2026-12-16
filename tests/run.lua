@@ -631,6 +631,28 @@ test("manual landing never writes through a symlinked parent directory", functio
   eq(e.conflicts, { "dir/file" })
 end)
 
+test("a file of yours where the task made a directory is a conflict, not a landing that stops halfway", function()
+  clean(); reset()
+  vim.env.SEPAL_EDIT = [[echo A > a.txt; mkdir x; echo y > x/y; echo Z > z.txt]]
+  run({ "Goal: new dir" }, "<c-c><c-w>")
+  put("x", "mine\n") -- you, meanwhile
+  local e = newest()
+  notified(function() agent.land(e, true); settled() end)
+  eq(e.status, "needs")
+  eq(file("a.txt"), "one\ntwo\nthree\n")
+  notified(function() agent.land(e); settled() end)
+  eq(e.status, "landed")
+  eq(e.conflicts, { "x/y" })
+  eq({ file("a.txt"), file("x"), file("z.txt") }, { "A\n", "mine\n", "Z\n" })
+
+  clean(); reset()
+  put("x", "a file\n")
+  vim.env.SEPAL_EDIT = [[rm x; mkdir x; echo y > x/y]] -- the task's own file becomes a directory
+  run({ "Goal: file to dir" })
+  eq(newest().status, "landed")
+  eq(file("x/y"), "y\n")
+end)
+
 test("landing runs off the main loop: the file is yours until the plan is checked fresh", function()
   clean(); reset()
   vim.env.SEPAL_EDIT = [[echo landed-async > a.txt]]

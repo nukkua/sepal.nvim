@@ -260,7 +260,7 @@ end
 run = function(e, prompt, wt)
   local j = jobs[e.id]
   local ro = readonly(e.kind)
-  local quiet = e.kind == "btw" or e.kind == "guide" -- their answer is read with <CR>; the chat shows only what they ask and call
+  local answers = e.kind == "btw" or e.kind == "guide" -- their chat is the question and its answer, no tool calls
   local chat = require("sepal.chat")
   contract.clear(wt)
   chat.add(e.id, (chat.get(e.id) and "\n\n" or "") .. "› " .. (first(prompt, 200) or "") .. "\n\n")
@@ -340,13 +340,13 @@ run = function(e, prompt, wt)
       send(ev.resumed)
     elseif t == "message" then
       text[#text + 1] = ev.text
-      if not quiet then chat.add(e.id, ev.text) end
+      chat.add(e.id, ev.text)
     elseif t == "tool" then
       local was, title = e.activity, tostring(ev.title):gsub(vim.pesc(wt .. "/"), ""):gsub(vim.pesc(wt), "."):gsub(vim.pesc(vim.env.HOME or "\0"), "~")
       -- a bare tool name ("Terminal", "bash") says less than what it does
       e.activity = not title:find("%s") and ((ev.kind == "execute" or title == "devin_sidekick") and whim(was) or VERB[ev.kind]) or title
       -- in the chat once it's over: its first title is often only the tool's name ("bash")
-      if (ev.status == "completed" or ev.status == "failed") and not seen[ev.id] then
+      if not answers and (ev.status == "completed" or ev.status == "failed") and not seen[ev.id] then
         seen[ev.id] = true
         chat.add(e.id, "\n" .. (ev.status == "failed" and "✘ " or "● ") .. title .. "\n")
       end
@@ -877,13 +877,11 @@ function M.open(e)
   if j and j.buf and vim.api.nvim_buf_is_valid(j.buf) then return show(j.buf, e) end
   if queued(e) then return notify("it's queued, it starts when a running task is done") end
   local chat = require("sepal.chat")
-  local quiet = e.kind == "btw" or e.kind == "guide"
-  if not chat.get(e.id) and not j and e.answer and not quiet then chat.add(e.id, "› " .. (first(e.task, 200) or "") .. "\n\n" .. e.answer) end -- nvim restarted: its answer is kept
+  if not chat.get(e.id) and not j and e.answer then chat.add(e.id, "› " .. (first(e.task, 200) or "") .. "\n\n" .. e.answer) end -- nvim restarted: its answer is kept
   local c = chat.get(e.id)
   if c then return show(c, e) end
   if j then return notify("it's starting: making its worktree") end
   notify(e.session and "no chat kept for it (nvim restarted): r replies to it"
-    or e.answer and "no chat kept for it (nvim restarted): <CR> in :Sepal inbox reads it"
     or "this task has no chat yet")
 end
 

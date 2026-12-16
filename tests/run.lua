@@ -2107,7 +2107,7 @@ test(":Sepal task g: a guide runs read-only in a throwaway worktree and answers 
   assert(prompts():find("an implementation guide, not an", 1, true), prompts())
   require("sepal.agent").open(e)
   local gchat = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
-  assert(gchat:find("› add a new task kind", 1, true) and gchat:find("● Edit a.txt", 1, true) and not gchat:find("Did it.", 1, true), gchat)
+  assert(gchat:find("› add a new task kind", 1, true) and not gchat:find("● Edit a.txt", 1, true) and gchat:find("Did it.", 1, true), gchat)
   sepal.close()
 end)
 
@@ -2137,15 +2137,13 @@ test(":Sepal task picks the kind: b asks a btw read-only, with its model; f impl
   eq(got[1], "asking: how does landing work? · :Sepal open watches")
   require("sepal.agent").open(e)
   local bchat = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
-  assert(bchat:find("› how does landing work?", 1, true) and bchat:find("● Edit a.txt", 1, true) and not bchat:find("Did it.", 1, true), bchat)
+  assert(bchat:find("› how does landing work?", 1, true) and not bchat:find("● Edit a.txt", 1, true) and bchat:find("Did it.", 1, true), bchat)
   sepal.close()
-  require("sepal.chat").forget(e.id) -- after restart: answer stays out of :Sepal open
-  local reopened = msgs(notified(function() require("sepal.agent").open(e) end))
-  eq(reopened, { "no chat kept for it (nvim restarted): r replies to it" })
-  eq(require("sepal.chat").get(e.id), nil)
-  local s = e.session; e.session = nil
-  eq(msgs(notified(function() require("sepal.agent").open(e) end)), { "no chat kept for it (nvim restarted): <CR> in :Sepal inbox reads it" })
-  e.session = s
+  require("sepal.chat").forget(e.id) -- after restart: its chat is its question and its answer
+  require("sepal.agent").open(e)
+  bchat = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+  assert(bchat:find("› how does landing work?", 1, true) and bchat:find("Did it.", 1, true), bchat)
+  sepal.close()
   assert(vim.tbl_contains(got, "● how does landing work?: Did it. · <CR> in :Sepal inbox reads it"), vim.inspect(got))
   assert(acp():find("session/set_config_option sonnet", 1, true), acp())
   eq(file("a.txt"), "one\ntwo\nthree\n")

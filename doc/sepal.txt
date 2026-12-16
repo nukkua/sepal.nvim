@@ -80,14 +80,18 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              more tries.
                                                          *sepal-tournament*
 `tournament` models for a best of n, e.g. { "opus", "sonnet" }
-             (an |sepal-agents| entry with that model runs it, else the
-             task's agent with it). <c-c><c-n> in a feat runs it once per
-             model in parallel; when all are over, the one that passes its
-             check with the fewest changed lines wins and lands like it
-             was sent, the others are dropped. A failed check runs one in
-             place of the retry: each model starts from the task's try
-             with the failure, the winner's result becomes the task's.
-             If none passes, they all stay in the inbox. nil: none.
+             (an |sepal-agents| entry with that model, key or name runs
+             it, else the task's agent with that model). <c-c><c-n> in a
+             feat runs it once per model in parallel; when all are over,
+             of those that pass the check the one with the fewest hunks
+             the check passes without wins (each is weighed like
+             |:Sepal-weigh|, one after the other), then the fewest changed
+             lines, files and retries; it lands like it was sent, the
+             others are dropped. A failed check runs one in place of the
+             retry: each model starts from the task's try with the
+             failure, the winner's result becomes the task's. If none
+             passes, they all stay in the inbox. nil: <c-c><c-n> runs on
+             every model of your |sepal-agents|, a failed check retries.
 `land`       "auto": a task that passes lands by itself, when it lands
              cleanly. "manual": it waits in the inbox for `L`. This is the
              fallback when no mode was chosen, e.g. |:Sepal-qf|.
@@ -369,6 +373,10 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                     s     start a planned swarm: one task per item of
                           its plan, each with its model, all from one
                           snapshot of your work tree
+                    G     a swarm's plan as a graph in a tab of its
+                          own (also |:Sepal-graph|): a column per step,
+                          tasks side by side in one are separable, each
+                          with its model and status; q closes
                     v     on a swarm once it is swarmed and its tasks
                           are over: the planner checks each task against
                           its instructions, with its status, check outcome
@@ -479,6 +487,10 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   your worktree. Unsupported changes are skipped. Press
                   gW again to cancel; results are reused for that revision
                   in the same Neovim session.
+                                                              *:Sepal-graph*
+:Sepal graph      The newest planned or swarmed swarm's plan as a graph,
+                  in a tab of its own (G in the inbox), redrawn as its
+                  tasks move.
 :Sepal stop       Stop every running or queued task.
 :Sepal clean      Drop the tasks that are over: landed, no changes, undone,
                   stopped, interrupted, answered, swarmed.
@@ -492,7 +504,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 Lua: `require("sepal").task(range, lines, kind, agent)` (no picker; kind
 "implement", "btw", "guide" or "orchestrate"; agent: an entry in `agents`).
 `.pick(range)` is :Sepal task; `.inbox()`, `.land()`, `.undo()`, `.open()`,
-`.panel()`, `.stop()`, `.clean()`, `.qf()`, `.weigh()`, `.models()` are the other commands.
+`.panel()`, `.stop()`, `.clean()`, `.qf()`, `.weigh()`, `.models()`, `.graph()` are the other commands.
 `.draft()` returns the open draft buffer or nil.
 
                                                   *sepal-status* *SepalChanged*

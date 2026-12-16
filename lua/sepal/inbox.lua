@@ -201,7 +201,7 @@ function M.spin() return SPIN[frame] end
 function M.tick() return ticks end
 local function cfg_icon(...) return require("sepal").icon(...) end
 local NS = vim.api.nvim_create_namespace("sepal.inbox")
-local HELP = "<CR> diff  L land  U undo  B branch  r reply  c continue  o watch/chat  a answer  x stop  s swarm  v verify  m model  M models  C clean  · a buffer: dd, yyp, :w"
+local HELP = "<CR> diff  L land  U undo  B branch  r reply  c continue  o watch/chat  a answer  x stop  s swarm  G graph  v verify  m model  M models  C clean  · a buffer: dd, yyp, :w"
 local KEYS_NS = vim.api.nvim_create_namespace("sepal.inbox.keys")
 -- the keys that do something on e (the same guards as agent.lua's), then those for the whole inbox;
 -- vim's own (u, za, q) go unsaid: the inbox is a buffer
@@ -220,6 +220,7 @@ function M.keys(e)
   add(agent.asking(e), "a answer")
   add(live, "x stop")
   add(e.kind == "orchestrate" and e.status == "planned", "s swarm")
+  add(e.kind == "orchestrate" and #(e.plan or {}) > 0, "G graph")
   add(not live and ((e.status == "ready" or e.status == "landed") and e.result or e.kind == "orchestrate" and e.status == "swarmed"), "v verify")
   add(true, "m model")
   return table.concat(k, "  ") .. "  M models  C clean  · a buffer: dd, yyp, :w"
@@ -743,6 +744,7 @@ function M.open(root)
     vim.keymap.set("n", "x", on(agent.stop), o("Stop it"))
     vim.keymap.set("n", "a", on(agent.answer), o("Answer what the agent asks permission for"))
     vim.keymap.set("n", "s", on(agent.swarm), o("Swarm a plan into its tasks"))
+    vim.keymap.set("n", "G", on(agent.graph), o("Show a swarm's plan as a graph, in a tab"))
     vim.keymap.set("n", "v", on(agent.verify), o("Verify a ready or landed task, or a swarm's tasks"))
     vim.keymap.set("n", "m", M.pick_model, o("Pick the model of the task's next run"))
     vim.keymap.set("n", "M", function() require("sepal").models() end, o("Edit the agents"))

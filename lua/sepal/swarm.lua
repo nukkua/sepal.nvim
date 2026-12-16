@@ -129,6 +129,72 @@ function M.cascade(t)
   end
 end
 
+-- G (:Sepal graph): e's plan as a graph in a tab of its own: a column per step, each task after the
+-- ones it needs; side by side in a column they're separable. Redrawn as its tasks move, q closes
+local GHL = { landed = "SepalOk", ready = "SepalOk", running = "SepalAccent", checking = "SepalAccent", queued = "SepalAccent",
+  failed = "SepalError", error = "SepalError", needs = "SepalWarn", waiting = "SepalDim", planned = "SepalDim" }
+local W = 30 -- a box's width
+local function draw(b, e)
+  local plan, depth, cols = e.plan or {}, {}, {}
+  for i, p in ipairs(plan) do
+    depth[i] = 1
+    for _, k in ipairs(p.after or {}) do depth[i] = math.max(depth[i], (depth[k] or 0) + 1) end
+    cols[depth[i]] = cols[depth[i]] or {}
+    table.insert(cols[depth[i]], i)
+  end
+  local function fit(s) -- s cut or padded to the inside of a box
+    s = vim.fn.strcharpart(s, 0, W - 4)
+    return s .. (" "):rep(W - 4 - vim.fn.strdisplaywidth(s))
+  end
+  local lines, hls = {}, {}
+  local chained = #vim.tbl_filter(function(p) return p.after end, plan)
+  local head = { ("%s · %s"):format(e.title, plan_summary(plan)),
+    ("%d separable, %d after others · %s · q closes"):format(#plan - chained, chained, e.status) }
+  for c, col in ipairs(cols) do
+    for r, i in ipairs(col) do
+      local p, id = plan[i], e.swarm and e.swarm[i]
+      local t = id and inbox.find(e.root, id)
+      local st = t and t.status or id == false and "waiting" or id and "gone" or "planned"
+      local box = { "╭─ " .. i .. " " .. ("─"):rep(W - 5 - #tostring(i)) .. "╮", "│ " .. fit(p.title) .. " │",
+        "│ " .. fit((p.model or "default") .. " · " .. st) .. " │",
+        "│ " .. fit(p.after and "after " .. table.concat(p.after, ", ") or "separable") .. " │", "╰" .. ("─"):rep(W - 2) .. "╯" }
+      for k, l in ipairs(box) do
+        local row = #head + 1 + (r - 1) * 6 + k
+        local pre = c == 1 and "" or (k == 3 and p.after and " ──▶ " or "     ")
+        local cur = lines[row] or ""
+        cur = cur .. (" "):rep((c == 1 and 0 or (c - 1) * (W + 5) - 5) - vim.fn.strdisplaywidth(cur))
+        hls[#hls + 1] = { row - 1, #cur + #pre, #cur + #pre + #l, GHL[st] or "SepalDim" }
+        lines[row] = cur .. pre .. l
+      end
+    end
+  end
+  for k = 1, #head + 1 do lines[k] = head[k] or "" end
+  for k = 1, #lines do lines[k] = lines[k] or "" end
+  vim.bo[b].modifiable = true
+  vim.api.nvim_buf_set_lines(b, 0, -1, false, lines)
+  vim.bo[b].modifiable = false
+  local ns = vim.api.nvim_create_namespace("sepal.graph")
+  vim.api.nvim_buf_clear_namespace(b, ns, 0, -1)
+  vim.api.nvim_buf_set_extmark(b, ns, 0, 0, { end_col = #lines[1], hl_group = "SepalTitle" })
+  vim.api.nvim_buf_set_extmark(b, ns, 1, 0, { end_col = #lines[2], hl_group = "SepalDim" })
+  for _, h in ipairs(hls) do vim.api.nvim_buf_set_extmark(b, ns, h[1], h[2], { end_col = h[3], hl_group = h[4] }) end
+end
+function M.graph(e)
+  if e.kind ~= "orchestrate" or #(e.plan or {}) == 0 then return notify("only a swarm with a plan has a graph") end
+  vim.cmd.tabnew()
+  local b = vim.api.nvim_get_current_buf()
+  vim.bo[b].buftype, vim.bo[b].bufhidden, vim.bo[b].swapfile, vim.bo[b].filetype = "nofile", "wipe", false, "sepal-graph"
+  vim.wo.wrap, vim.wo.number, vim.wo.relativenumber, vim.wo.list = false, false, false, false
+  draw(b, e)
+  local au = vim.api.nvim_create_autocmd("User", { pattern = "SepalChanged", callback = function()
+    if not vim.api.nvim_buf_is_valid(b) then return true end
+    draw(b, inbox.find(e.root, e.id) or e)
+  end })
+  vim.api.nvim_create_autocmd("BufWipeout", { buffer = b, once = true, callback = function() pcall(vim.api.nvim_del_autocmd, au) end })
+  vim.keymap.set("n", "q", "<cmd>tabclose<cr>", { buffer = b, nowait = true, desc = "Close the graph" })
+  return b
+end
+
 -- v: the planner checks what each swarmed task did against what it asked of it, in its own chat
 -- (read-only, in a throwaway worktree), on the verify model (see model). The plan stays swarmed.
 -- On a ready or landed feat: a btw on the model you pick (an agent's model runs on that agent) reviews

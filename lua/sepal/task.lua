@@ -42,6 +42,11 @@ function M.qf()
   require("sepal.inbox").open(e.root)
 end
 function M.weigh() require("sepal.review").weigh() end
+-- :Sepal graph: the newest swarm's plan as a graph, in a tab of its own
+function M.graph()
+  local e = newest({ "swarmed", "planned" }, "with a plan")
+  if e then require("sepal.agent").graph(e) end
+end
 -- :Sepal panel: a board at the right that shows each task and what its agent is doing (a toggle)
 function M.panel()
   local _, root = entries()
@@ -307,7 +312,7 @@ local function keys(buf, text_only)
     or kind == "guide" and { "guide", "<c-c><c-c> guide me" }
     or kind == "orchestrate" and { "swarm", "<c-c><c-c> plan", "<c-c><c-w> plan, its tasks wait", C.task_sharpen and "<c-c><c-s> write" or nil }
     or vim.tbl_filter(function(x) return x end, { "<c-c><c-c> send", "<c-c><c-w> wait", -- no holes: list_extend stops at one
-      C.tournament and "<c-c><c-n> best of " .. #C.tournament or false, C.task_sharpen and "<c-c><c-s> sharpen" or false })
+      #require("sepal.agent").tournament() > 1 and "<c-c><c-n> best of " .. #require("sepal.agent").tournament() or false, C.task_sharpen and "<c-c><c-s> sharpen" or false })
   vim.list_extend(help, { "<c-c><c-a> model", "<c-c><c-f> file", "<c-c><c-p> image", "<c-c><c-k> discard" })
   local items = vim.tbl_map(function(s) return { { s, "SepalDim" } } end, help)
   local w = vim.b[buf].sepal_who
@@ -477,7 +482,8 @@ function M.task(range, lines, kind, agent)
     if best then
       local es, why = a.best_of(M.skills(text), vim.fn.getcwd(), land, back, agent)
       if not es then return back(why) end
-      return M.notify(("best of %d: %s · the fewest changed lines%s win"):format(#es, es[1].title, es[1].check and " that pass `" .. es[1].check .. "`" or ""))
+      return M.notify(("best of %d: %s · %s"):format(#es, es[1].title, es[1].check
+        and "of those that pass `" .. es[1].check .. "`, the fewest hunks it doesn't need win, then the fewest changed lines" or "the fewest changed lines win"))
     end
     local e, why = a.start(M.skills(text), vim.fn.getcwd(), land, back, kind, agent)
     if not e then return back(why) end

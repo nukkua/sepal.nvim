@@ -2200,12 +2200,12 @@ end)
 
 test("a plan is read from the end of an orchestrate's reply: each task, its model, its text", function()
   local plan = agent.plan(table.concat({ "Let me plan.", "", "**Plan:**", "1. [opus] **Shout two**", "   Goal: upper case line two",
-    "   Done when: `grep -q TWO a.txt`", "", "   Files:", "   - @a.txt", "2. [default] add b", "- [ Haiku ] docs", "   Constraints:",
+    "   Done when: `grep -q TWO a.txt`", "", "   Files:", "   - @a.txt", "2. [default] add b", "- [ Haiku ] docs", "   After: 1, 5", "   Constraints:",
     "   - short", "", "Assumptions:", "- none really" }, "\n"))
   eq(plan, {
     { title = "Shout two", model = "opus", task = "Goal: upper case line two\nDone when: grep -q TWO a.txt\n\nFiles:\n- @a.txt" },
     { title = "add b", task = "Goal: add b" },
-    { title = "docs", model = "Haiku", task = "Goal: docs\nConstraints:\n- short" },
+    { title = "docs", model = "Haiku", task = "Goal: docs\nConstraints:\n- short", after = { 1 } },
   })
   eq(agent.plan("no plan here"), {})
   eq(agent.plan_summary(plan), "3 tasks: 1 opus, 1 default, 1 Haiku")
@@ -3252,6 +3252,24 @@ test("a swarm task after another starts once that one lands, from your work tree
   clean()
 end)
 
+test("G shows a swarm's plan as a graph: a column per step, separable tasks side by side", function()
+  clean(); reset()
+  local e = agent._entry("Goal: a graph", work, "manual", "orchestrate")
+  e.status = "planned"
+  e.plan = { { title = "add b", task = "Goal: add b" }, { title = "add d", model = "opus", task = "Goal: add d" },
+    { title = "add c", task = "Goal: add c", after = { 1, 2 } } }
+  local tabs = #vim.api.nvim_list_tabpages()
+  local b = agent.graph(e)
+  local text = table.concat(vim.api.nvim_buf_get_lines(b, 0, -1, false), "\n")
+  assert(text:find("2 separable, 1 after others", 1, true), text)
+  local row = vim.iter(vim.api.nvim_buf_get_lines(b, 0, -1, false)):find(function(l) return l:find("default · planned", 1, true) and l:find("──▶", 1, true) end)
+  assert(row and row:find("│ default · planned.-│ ──▶ │ default · planned"), text) -- add c beside add b, after it
+  assert(text:find("opus · planned", 1, true) and text:find("after 1, 2", 1, true), text)
+  vim.cmd("normal q")
+  eq(#vim.api.nvim_list_tabpages(), tabs)
+  clean()
+end)
+
 test("tournament: a failed check runs a best of n instead of the retry; the fewest changed lines win", function()
   clean(); reset()
   sepal.config().tournament = { "opus", "sonnet" }
@@ -3280,6 +3298,18 @@ test("tournament: a failed check runs a best of n instead of the retry; the fewe
   eq(got[#got], "landed: add b · 1 file +1 −0\n· kept the old API\n· no new deps")
   eq(file("b.txt"), "x\n")
   eq({ #inbox.list(work), newest().bout }, { 1, nil })
+  -- weighed first: fewer changed lines with a hunk the check passes without lose
+  clean(); reset()
+  vim.fn.delete(T .. "/won", "d")
+  vim.env.SEPAL_EDIT = [[if mkdir "$SEPAL_T/won"; then echo x > b.txt; echo junk > c.txt; else printf 'x\ny\ny\n' > b.txt; fi]]
+  got = msgs(notified(function()
+    send({ "Goal: add b", "Done when: grep -q x b.txt" }, "<c-c><c-n>")
+    assert(vim.wait(10000, function() return newest() and newest().status == "landed" end, 10), "it never landed")
+    idle()
+  end))
+  all = table.concat(got, "\n")
+  assert(all:find("wins with +3 −0, 0 hunks the check doesn't need", 1, true), all)
+  eq({ file("b.txt"), vim.uv.fs_stat(vim.fs.joinpath(work, "c.txt")) ~= nil }, { "x\ny\ny\n", false })
   sepal.config().tournament = nil
   vim.fn.delete(T .. "/won", "d")
   clean()

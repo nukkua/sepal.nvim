@@ -164,14 +164,16 @@ function M.notes(e, again)
     return table.concat({ "", "---", "How to plan this (from sepal, not part of the task):",
       "- Change nothing: read the code and plan the work as tasks for other agents. Each runs alone in its own git worktree, in parallel,"
         .. " blind to the others' changes: each must stand on its own.",
-      "- As few tasks as the work needs: split only into independent parts (other files or areas). A task that needs"
-        .. " another's changes (an API it adds) lists it in \"after\": it starts once those have landed, with their changes.",
+      "- As few tasks as the work needs, separable ones: split only into independent parts (other files or areas) that"
+        .. " run side by side. Try hard to keep them separable: give one task both halves of a change rather than chaining"
+        .. " two. Only a task that can't do without another's changes (an API it adds) lists it in \"after\": it starts"
+        .. " once those have landed, with their changes.",
       "- Each task's model: the cheapest that will do it well" .. (#models > 0
         and (", only from these: %s (or default: the agent's own)"):format(table.concat(models, ", ")) or "") .. ".",
       "- Each task: what to change and where (Goal), a shell command proving it (Done when"
         .. (e.check and (", `%s` if nothing narrower fits"):format(e.check) or "") .. "), its files.",
       M.notes_for("orchestrate") .. "\n" .. "- End with the plan in exactly this form, then the decisions a reviewer should know:",
-      "Plan:", "1. [model] short title", "   Goal: ...", "   Done when: <command>", "   Files:", "   - @path",
+      "Plan:", "1. [model] short title", "   Goal: ...", "   Done when: <command>", "   After: <numbers of earlier tasks it needs; omit when none>", "   Files:", "   - @path",
       "2. [model] short title", "   ...", "", "Assumptions:\n- <one per line>\n(or \"Assumptions: none\")" }, "\n")
   end
   local n = { "", "---", "How to work on this (from sepal, not part of the task):",
@@ -216,8 +218,9 @@ function M.model_of(s)
   return s ~= "" and s:lower() ~= "default" and s or nil
 end
 
--- the "Plan:" list at the end of an orchestrate's reply, in order: { { title, model, task } }.
--- An item is "1. [model] title" (or "- [model] title"), the lines indented under it are its task
+-- the "Plan:" list at the end of an orchestrate's reply, in order: { { title, model, task, after } }.
+-- An item is "1. [model] title" (or "- [model] title"), the lines indented under it are its task;
+-- an "After: 1, 2" line among them is its after (earlier tasks only, like read_plan)
 function M.plan(reply)
   if type(reply) ~= "string" then return {} end
   local lines, at = vim.split(reply, "\n"), nil
@@ -235,7 +238,18 @@ function M.plan(reply)
     elseif cur and (vim.trim(l) == "" or ind > cur.ind) then cur.body[#cur.body + 1] = l
     elseif cur then break end -- past the plan: Assumptions:
   end
+  local n = 0
   return vim.tbl_map(function(it)
+    n = n + 1
+    local after = {}
+    it.body = vim.tbl_filter(function(l)
+      local a = l:match("^%s*After:%s*(.-)%s*$")
+      for k in (a or ""):gmatch("%d+") do
+        k = tonumber(k)
+        if k < n and not vim.tbl_contains(after, k) then after[#after + 1] = k end
+      end
+      return not a
+    end, it.body)
     while #it.body > 0 and vim.trim(it.body[#it.body]) == "" do it.body[#it.body] = nil end
     local cut = math.huge
     for _, l in ipairs(it.body) do if vim.trim(l) ~= "" then cut = math.min(cut, #l:match("^%s*")) end end
@@ -245,7 +259,8 @@ function M.plan(reply)
     end, it.body)
     local task = table.concat(body, "\n")
     if not task:match("^%s*Goal:") and not task:match("\n%s*Goal:") then task = "Goal: " .. it.title .. (task ~= "" and "\n" .. task or "") end
-    return { title = it.title ~= "" and it.title or (first(task:gsub("^%s*Goal:%s*", ""), 40) or "task"), model = it.model, task = task }
+    return { title = it.title ~= "" and it.title or (first(task:gsub("^%s*Goal:%s*", ""), 40) or "task"), model = it.model, task = task,
+      after = #after > 0 and after or nil }
   end, items)
 end
 

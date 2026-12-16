@@ -137,37 +137,25 @@ local function finish_message(result)
   return ("%d of %d hunks not needed by the check%s"):format(result.count, result.tested, skipped)
 end
 
-function M.toggle(view)
-  local sepal = require("sepal")
-  local notify = sepal.notify
+-- the weighing: view's check on its full result, then with each hunk taken back alone, in a worktree
+-- of its own; cb(result) or cb(nil, why) on the main loop (why nil: cancelled). update: progress
+local function weigh(view, opt, update, cb)
   local key = task(view)
-  local job = jobs[key]
-  if job then return cancel(job) end
-  if not view.check then return notify("This task has no check to weigh its hunks", WARN) end
-  if not view.ribbons or not view.ribbons.get_hunks or not view.ribbons.refresh then
-    return notify("Weighing needs an up-to-date diff-ribbons.nvim in the review", WARN)
-  end
-  if vim.o.diffexpr ~= "" then return notify("Weighing requires Neovim's internal diff", WARN) end
-  local opt = vim.o.diffopt
   local cache_key = revision(view, opt)
-  local cached = results[key] and results[key][cache_key]
-  if cached then return notify(finish_message(cached)) end
   local dir = vim.fn.tempname()
   dir = vim.fs.joinpath(uv.fs_realpath(vim.fs.dirname(dir)), vim.fs.basename(dir))
-  job = { root = view.root, dir = dir }
+  local job = { root = view.root, dir = dir }
   jobs[key] = job
-  local done, update = sepal.progress("Weighing hunks: checking the full result")
-  notify("Weighing hunks: checking the full result · gW cancels")
   local result = { faded = {}, count = 0, tested = 0, skipped = 0 }
-  local function run(argv, opts, cb)
-    local ok, process = pcall(vim.system, argv, opts, vim.schedule_wrap(cb))
-    if not ok then vim.schedule(function() cb({ code = -1, stderr = tostring(process) }) end) end
+  local function run(argv, opts, cb_)
+    local ok, process = pcall(vim.system, argv, opts, vim.schedule_wrap(cb_))
+    if not ok then vim.schedule(function() cb_({ code = -1, stderr = tostring(process) }) end) end
     return ok and process or nil
   end
-  local function git(dir_, args, cb)
+  local function git(dir_, args, cb_)
     job.git = run(vim.list_extend({ "git", "-C", dir_ }, args), {}, function(r)
       job.git = nil
-      cb(r)
+      cb_(r)
     end)
   end
   local function finish(err)
@@ -175,23 +163,21 @@ function M.toggle(view)
     git(view.root, { "worktree", "remove", "--force", dir }, function(r)
       jobs[key] = nil
       if r.code ~= 0 and uv.fs_lstat(dir) then
-        done()
-        return notify("Could not remove weighing worktree: " .. dir .. "\n" .. vim.trim(r.stderr or ""), WARN)
+        return cb(nil, "Could not remove weighing worktree: " .. dir .. "\n" .. vim.trim(r.stderr or ""))
       end
-      if job.cancelled or job.discard then return done("Hunk weighing cancelled") end
-      if err then done(); return notify(err, WARN) end
+      if job.cancelled or job.discard then return cb(nil) end
+      if err then return cb(nil, err) end
       results[key] = results[key] or {}
       results[key][cache_key] = result
-      view.ribbons.refresh()
-      done(finish_message(result))
+      cb(result)
     end)
   end
-  local function check(cb)
+  local function check(cb_)
     job.check = run({ "sh", "-c", view.check }, { cwd = dir, detach = true, stdout = false, stderr = false }, function(r)
       job.check = nil
       if job.cancelled then return finish() end
       if r.code < 0 or (r.signal or 0) ~= 0 then return finish("The check could not finish while weighing hunks") end
-      cb(r.code == 0)
+      cb_(r.code == 0)
     end)
   end
   local function try(trials, i)
@@ -236,6 +222,54 @@ function M.toggle(view)
         try(trials, 1)
       end)
     end)
+  end)
+end
+
+function M.toggle(view)
+  local sepal = require("sepal")
+  local notify = sepal.notify
+  local job = jobs[task(view)]
+  if job then return cancel(job) end
+  if not view.check then return notify("This task has no check to weigh its hunks", WARN) end
+  if not view.ribbons or not view.ribbons.get_hunks or not view.ribbons.refresh then
+    return notify("Weighing needs an up-to-date diff-ribbons.nvim in the review", WARN)
+  end
+  if vim.o.diffexpr ~= "" then return notify("Weighing requires Neovim's internal diff", WARN) end
+  local opt = vim.o.diffopt
+  local cached = results[task(view)] and results[task(view)][revision(view, opt)]
+  if cached then return notify(finish_message(cached)) end
+  local done, update = sepal.progress("Weighing hunks: checking the full result")
+  notify("Weighing hunks: checking the full result · gW cancels")
+  weigh(view, opt, update, function(result, err)
+    if result then view.ribbons.refresh(); return done(finish_message(result)) end
+    if not err then return done("Hunk weighing cancelled") end
+    done()
+    notify(err, WARN)
+  end)
+end
+
+-- nvim's own diff of two line lists as ribbons' hunks: start is the number of lines before the hunk
+local function hunks(before, after)
+  local function text(l) return #l > 0 and table.concat(l, "\n") .. "\n" or "" end
+  return vim.tbl_map(function(h)
+    return { before = { start = h[2] > 0 and h[1] - 1 or h[1], count = h[2] },
+      after = { start = h[4] > 0 and h[3] - 1 or h[3], count = h[4] } }
+  end, (vim.text and vim.text.diff or vim.diff)(text(before), text(after), { result_type = "indices" }))
+end
+
+-- a best of n's tie-break (sepal.session): how many of e's hunks its check passes without, no review
+-- needed; cb(count), or cb(nil) when it can't tell (no check, the check fails, it's being weighed)
+function M.unneeded(e, cb)
+  local view = { root = e.root, id = e.id, base = e.base, result = e.result, check = e.check,
+    paths = e.stat and e.stat.paths or {}, ribbons = { get_hunks = hunks } }
+  if not (e.check and e.result) or jobs[task(view)] then return vim.schedule(function() cb(nil) end) end
+  local specs = {}
+  for _, p in ipairs(view.paths) do vim.list_extend(specs, { e.base .. ":" .. p, e.result .. ":" .. p }) end
+  require("sepal.git").files_bg(e.root, specs, function(all)
+    local at = {}
+    for i, p in ipairs(view.paths) do at[p] = i end
+    view.blobs = function(path) return all[2 * at[path] - 1], all[2 * at[path]] end
+    weigh(view, "", function() end, function(result) cb(result and result.count) end)
   end)
 end
 

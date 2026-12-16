@@ -324,6 +324,13 @@ function M.files(root, specs)
   return M.files_wait(M.files_start(root, specs))
 end
 
+-- M.files off the main loop, to cb(list) on it
+function M.files_bg(root, specs, cb)
+  bg(root, { "cat-file", "--batch", "-Z" }, { binary = true, stdin = table.concat(specs, "\0") .. "\0" }, function(r)
+    cb(batch_of(r.code == 0 and r.stdout or "", #specs))
+  end)
+end
+
 -- what a file is right now, as plan and its freshness check see it: a git-ish mode
 -- ("000000"/"120000"/"100755"/"100644"/"other") and its content (readlink or readb)
 local function observe(path)

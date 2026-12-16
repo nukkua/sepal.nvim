@@ -633,18 +633,25 @@ function M.start_many(specs, cwd, land, on_fail)
 end
 
 
--- best of n: the same task once per model of the tournament option (an agents entry with that model
--- runs it, else agent with it), in parallel; once all are over, the one whose check passes with the
--- fewest changed lines wins and the others are dropped (see bout_over). The specs, or nil, why
+-- the best of n's contenders: the tournament option, else every model of your agents; an entry
+-- names a model or an agent (its key or name)
+function M.tournament()
+  local t = C().tournament
+  return type(t) == "table" and #t > 0 and t or require("sepal").plan_models()
+end
+
+-- best of n: the same task once per contender of M.tournament (an agents entry with that model, key
+-- or name runs it, else agent with that model), in parallel; once all are over, the best one that
+-- passes its check wins and the others are dropped (see bout_over). The specs, or nil, why
 -- shortcut: a bout cut short by a quit never decides, its tasks stay in the inbox to land or drop by hand
 local function bout(text, agent)
   local specs = {}
-  for i, m in ipairs(C().tournament or {}) do
+  for i, m in ipairs(M.tournament()) do
     local a
-    for _, x in ipairs(C().agents or {}) do if x.model == m then a = x; break end end
+    for _, x in ipairs(C().agents or {}) do if x.model == m or x.key == m or x.name == m then a = x; break end end
     specs[i] = { text = text, agent = a or vim.tbl_extend("force", agent or (C().agents or {})[1] or {}, { model = m }) }
   end
-  if #specs < 2 then return nil, "set tournament to two or more models for a best of n, see :h sepal-tournament" end
+  if #specs < 2 then return nil, "set tournament (or agents) to two or more models for a best of n, see :h sepal-tournament" end
   return specs
 end
 
@@ -675,36 +682,62 @@ rematch = function(p, fail)
   end
 end
 
--- a task of a bout is over: once all of them are, the winner (see bout) takes its place
+-- what decides a bout, in order: the fewest hunks its check passes without (sepal.weigh), then the
+-- fewest changed lines, files, and retries
+local function better(x, w)
+  local a = { x.unneeded or math.huge, x.stat.add + x.stat.del, x.stat.files, x.attempts or 0 }
+  local b = { w.unneeded or math.huge, w.stat.add + w.stat.del, w.stat.files, w.attempts or 0 }
+  for i = 1, #a do if a[i] ~= b[i] then return a[i] < b[i] end end
+  return false
+end
+
+-- a task of a bout is over: once all of them are, the ready ones are weighed (two or more) and the
+-- winner (see better) takes its place
+local deciding = {}
 function M._bout_over(e)
   local all = vim.tbl_filter(function(x) return x.bout == e.bout end, inbox.list(e.root))
   for _, x in ipairs(all) do if M.running(x) then return end end
-  local function size(x) return x.stat.add + x.stat.del end
-  local w
-  for _, x in ipairs(all) do if x.status == "ready" and (not w or size(x) < size(w)) then w = x end end
+  if deciding[e.bout] then return end
+  local ready = vim.tbl_filter(function(x) return x.status == "ready" end, all)
   local p = inbox.find(e.root, e.bout)
-  if not w then
+  if not ready[1] then
     for _, x in ipairs(all) do x.bout = nil end -- left as they are: each one's own failure to read
     if p then p.status, p.activity = "failed", nil; inbox.changed(p) end
     return notify(("✘ %s: none of the best of %d is ready to land · :Sepal inbox"):format((p or e).title, #all), WARN)
   end
-  local won = ("best of %d: %s wins with +%d −%d"):format(#all, require("sepal.panel").model(w.model or "default"), w.stat.add, w.stat.del)
-  local losers = vim.tbl_filter(function(x) return x ~= w end, all)
-  if not p then
-    w.bout = nil
-    M.drop_many(losers)
-    notify("◆ " .. w.title .. ": " .. won)
-    if (w.land or C().land) == "auto" then return M.land(w, true) end
-    return notify(with_assumptions("● ready to land: " .. w.title .. facts(w) .. " · :Sepal inbox", w))
+  deciding[e.bout] = true
+  local function decide()
+    deciding[e.bout] = nil
+    local w = ready[1]
+    for _, x in ipairs(ready) do if better(x, w) then w = x end end
+    local n = w.unneeded
+    for _, x in ipairs(ready) do x.unneeded = nil end
+    local won = ("best of %d: %s wins with +%d −%d%s"):format(#all, require("sepal.panel").model(w.model or "default"), w.stat.add, w.stat.del,
+      n and (", %d hunk%s the check doesn't need"):format(n, n == 1 and "" or "s") or "")
+    local losers = vim.tbl_filter(function(x) return x ~= w end, all)
+    if not p then
+      w.bout = nil
+      M.drop_many(losers)
+      notify("◆ " .. w.title .. ": " .. won)
+      if (w.land or C().land) == "auto" then return M.land(w, true) end
+      return notify(with_assumptions("● ready to land: " .. w.title .. facts(w) .. " · :Sepal inbox", w))
+    end
+    -- p's result ref first: dropping the bout deletes the winner's
+    git.update_refs_bg(p.root, { ref(p, "result") }, w.result, function()
+      for _, k in ipairs({ "result", "stat", "checked", "summary", "assumptions", "model", "session", "agent" }) do p[k] = w[k] end
+      p.check_out, p.activity = nil, nil
+      M.drop_many(all)
+      notify("◆ " .. p.title .. ": " .. won)
+      done(p, nil)
+    end)
   end
-  -- p's result ref first: dropping the bout deletes the winner's
-  git.update_refs_bg(p.root, { ref(p, "result") }, w.result, function()
-    for _, k in ipairs({ "result", "stat", "checked", "summary", "assumptions", "model", "session", "agent" }) do p[k] = w[k] end
-    p.check_out, p.activity = nil, nil
-    M.drop_many(all)
-    notify("◆ " .. p.title .. ": " .. won)
-    done(p, nil)
-  end)
+  if #ready < 2 or not ready[1].check then return decide() end
+  if p then p.activity = "weighing the best of " .. #all; inbox.changed(p) end
+  local function weigh(i) -- one at a time: checks run side by side could trip over each other
+    if i > #ready then return decide() end
+    require("sepal.weigh").unneeded(ready[i], function(n) ready[i].unneeded = n; weigh(i + 1) end)
+  end
+  weigh(1)
 end
 
 -- reply to e: the agent continues its chat, from what it did last, then check and land again

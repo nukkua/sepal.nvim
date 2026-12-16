@@ -117,7 +117,7 @@ buffers for affected files before landing or undoing.
 **6. When something needs you,** you get a warning instead. Open `<leader>ai`:
 
 ```
-<CR> diff  L land  U undo  r reply  c continue  o watch/chat  a answer  x stop  s swarm  v verify  m model  M models  C clean  · a buffer: dd, yyp, :w
+<CR> diff  L land  U undo  r reply  c continue  o watch/chat  a answer  x stop  s swarm  G graph  v verify  m model  M models  C clean  · a buffer: dd, yyp, :w
 
 ✔ landed       2m   Finish queued tasks…   2 files +31 −4  make test ✔
     · shutdown() blocks until the queue is empty
@@ -239,7 +239,11 @@ as `planned`, its plan unfolded:
 - A task that needs another's changes waits for it: the planner lists the earlier tasks it needs
   in `"after"` (plan.json), shown as `(after 1)` on its line. It starts once all of those have
   landed, from your work tree with their changes in it; the rest start at `s`. Reordering or
-  dropping items with `:w` renumbers them, and a task is never after a later one.
+  dropping items with `:w` renumbers them, and a task is never after a later one. The planner keeps
+  tasks separable when it can (one task does both halves rather than two chained) and uses `"after"`
+  only when a task can't do without another's changes.
+- `G` (or `:Sepal graph`) shows the plan as a graph in a tab of its own: a column per step, the tasks
+  side by side in one are separable, each box with its model and status, redrawn as they move.
 - `v` once a swarm is swarmed and its tasks are over: the planner verifies them, in its own chat (read-only,
   in your repo). It gets each task's instructions, its status, any check outcome and the `git diff`
   command for any saved result, and says whether the task did what it was asked and what to ask of
@@ -253,9 +257,11 @@ as `planned`, its plan unfolded:
 ### Best of n
 
 Set `tournament` to two or more models (`{ "opus", "sonnet", "gpt-5" }`; an `agents` entry with that
-model runs it, else the task's agent with it). `<c-c><c-n>` in a feat runs it once per model, in
-parallel. When all are over, the one that passes its check with the fewest changed lines wins: it
-lands by itself, the others are dropped. With `tournament` set, a task whose check fails gets a best
+model, key or name runs it, else the task's agent with that model); unset, `<c-c><c-n>` runs on every
+model of your `agents`. `<c-c><c-n>` in a feat runs it once per model, in parallel. When all are over,
+of those that pass the check the one with the fewest hunks the check passes without wins (each is
+weighed like `gW`, one after the other), then the fewest changed lines, files and retries: it lands
+by itself, the others are dropped. With `tournament` set, a task whose check fails gets a best
 of n instead of its retry: each model starts from its try with the failure, and the winner's result
 becomes the task's (it shows `best of n: …` meanwhile). If none passes, they all stay in the inbox.
 
@@ -399,6 +405,7 @@ vim.o.statusline = "%f %= %{v:lua.require'sepal'.status()}"
 | `:Sepal stop`        | stop running and queued tasks, and close their chats                    |
 | `:Sepal models`      | edit the `agents` as a buffer: one line per agent, `:w` saves and keeps them (agents.json) |
 | `:Sepal qf`          | the quickfix list as a planned swarm: one task per file, with its lines (`s` swarms it) |
+| `:Sepal graph`       | the newest swarm's plan as a graph, full screen (`G` in the inbox) |
 | `:Sepal weigh`       | in a task review, weigh the hunks against its check (again to cancel) |
 | `:Sepal clean`       | drop landed, no changes, undone, stopped, interrupted, answered and swarmed tasks |
 

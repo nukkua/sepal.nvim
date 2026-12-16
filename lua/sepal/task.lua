@@ -608,6 +608,7 @@ end
 -- a pick in a bottom split like the inbox (here and the inbox's m): one item a row, the key you press (nil: <Esc>, <c-c>)
 local CHOOSE_NS = vim.api.nvim_create_namespace("sepal.choose")
 local function pad(s, w) return s .. (" "):rep(math.max(0, w - vim.api.nvim_strwidth(s))) end
+local function numbered_key(i) return i < 10 and tostring(i) or "#" .. i end
 function M.choose(items, opts)
   local kw, iw, lw, diw, has_detail = 0, 0, 0, 0, false
   for _, item in ipairs(items) do
@@ -690,7 +691,21 @@ function M.choose(items, opts)
     end
   end
   vim.cmd.redraw()
-  local ok, c = pcall(vim.fn.getcharstr)
+  local ok, c = pcall(function()
+    local prefix = vim.fn.getcharstr()
+    while true do
+      local exact, longer = false, false
+      for _, item in ipairs(items) do
+        if item.key == prefix then exact = true
+        elseif item.key and vim.startswith(item.key, prefix) then longer = true end
+      end
+      if not longer then return prefix end
+      local next_key = vim.fn.getcharstr()
+      if next_key == "\r" then return exact and prefix or nil end
+      if next_key == "\027" or next_key == "\003" then return nil end
+      prefix = prefix .. next_key
+    end
+  end)
   for _, w in ipairs(hidden) do
     if vim.api.nvim_win_is_valid(w) then vim.api.nvim_win_set_config(w, { hide = false }) end
   end
@@ -718,19 +733,19 @@ function M.pick_model(title, cur, set)
   add(cur)
   local panel, by, items = require("sepal.panel"), {}, {}
   local agents, used, n = C.agents or {}, {}, #(C.agents or {})
-  for i, a in ipairs(agents) do used[a.key or tostring(i)] = true end
+  for i, a in ipairs(agents) do used[a.key or numbered_key(i)] = true end
   for _, m in ipairs(choices) do
     local k, ai
     for i, a in ipairs(agents) do
-      if a.model == m then k, ai = a.key or tostring(i), a break end
+      if a.model == m then k, ai = a.key or numbered_key(i), a break end
     end
     local item = { current = m == cur }
     if ai then
       local l, short, name = who(nil, ai)
       item.icon, item.label, item.detail = l, name, short ~= name and short or nil
     else
-      repeat n = n + 1 until not used[tostring(n)]
-      k = tostring(n)
+      repeat n = n + 1 until not used[numbered_key(n)]
+      k = numbered_key(n)
       local l, hl = panel.logo(m)
       item.icon, item.label = { l, hl }, panel.model(m)
     end
@@ -775,7 +790,7 @@ function M.pick(range)
   items = {}
   local by = {}
   for i, a in ipairs(agents) do
-    local k = a.key or tostring(i)
+    local k = a.key or numbered_key(i)
     by[k] = by[k] or a
     local l, m, name = who(KINDS[c], a)
     items[#items + 1] = { key = k, icon = l, label = name, detail = m ~= name and m or nil, current = k == last.agent }

@@ -110,7 +110,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              asks which model, set it to skip the question).
                                                              *sepal-agents*
 `agents`     the agents :Sepal task asks you to pick from after the kind
-             by its `key` (unset: 1, 2… its place in the list), each
+             by its `key` (unset: 1, 2… 9, #10, #11… its place in the list).
+             If a key also starts a longer key, press Enter after it. Each
+             agent is
              `{ cmd = "pi-acp" | argv, transport = "acp", model = "…",
              name = "…", key = "p", env = {…}, mode = "…",
              readonly_mode = "…", options = {…} }`. Its

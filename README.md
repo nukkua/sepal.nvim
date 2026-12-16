@@ -77,7 +77,8 @@ Files:
 
 `Done when:` is the check: a shell command that has to pass. sepal tells the agent to run only
 narrower tests, then runs the check itself after the agent's turn. On failure it sends the output to
-the agent for up to `retries` more tries. Leave the line empty or delete it to use the `check`
+the agent for up to `retries` more tries; a retry that fails the same way ends the retries
+early. Leave the line empty or delete it to use the `check`
 option (unset by default: no check).
 
 A new feat (or a swarm with the feat template) prefills `Done when:` from `check` when set.
@@ -281,7 +282,7 @@ tasks. `SEPAL_DEMO_REAL=1 nvim -u tests/demo.lua` uses Claude's ACP adapter inst
 require("sepal").setup({
   cmd = { "claude-agent-acp" }, -- the agent: an ACP adapter's argv (see Agents)
   check = nil,         -- the check for tasks without a `Done when:` line, e.g. "make test"
-  retries = 1,         -- when the check fails, the agent gets its output and this many more tries
+  retries = 1,         -- when the check fails, the agent gets its output and this many more tries (a retry that fails the same way ends them early)
   tournament = nil,    -- models for a best of n, { "opus", "sonnet" }: <c-c><c-n> runs a feat on each; a failed check runs one instead of the retry (see Best of n)
   land = "auto",       -- fallback when no mode was chosen (e.g. :Sepal qf); "manual" waits for L
   prepare = nil,       -- shell command run in each new worktree first ($SEPAL_ROOT is your repo)
@@ -427,7 +428,7 @@ comes from `check` or the detected test command; landing follows `land`.
    non-trivial logic with a small test. It shouldn't commit, push, switch branches or run the full
    check itself. It reports anything left undone or unchecked and the decisions it made.
 3. **Check**: sepal runs `Done when:` in the worktree itself. If it fails, the agent gets the output
-   and `retries` more tries.
+   and `retries` more tries (a retry that fails the same way ends them early).
 4. **Land**: the change is applied to your work tree as unstaged changes, a three-way merge per file
    (`git merge-file` for overlapping text edits), so cleanly merging edits are kept. In auto mode
    this happens on its own, but only when it's clean. If changes conflict or an affected buffer

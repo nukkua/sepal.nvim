@@ -77,7 +77,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 `check`      the check for tasks without a "Done when:" line, e.g.
              "make test". nil: those tasks aren't checked.
 `retries`    when the check fails, the agent gets its output and this many
-             more tries.
+             more tries; a retry that fails the same way ends them early.
                                                          *sepal-tournament*
 `tournament` models for a best of n, e.g. { "opus", "sonnet" }
              (an |sepal-agents| entry with that model, key or name runs

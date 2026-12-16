@@ -111,8 +111,7 @@ function M.notes_for(kind)
   if kind == "orchestrate" then
     return "- Write the plan to .sepal/plan.json (relative to your cwd; it isn't part of the work): a JSON list of"
       .. ' { "title", "goal", "done_when", "model", "files", "after" } objects, one per task ("after": the numbers of'
-      .. ' earlier tasks it needs, omit it when none). If you can\'t write files,'
-      .. " end with it in the form below instead. sepal checks it: don't validate it yourself."
+      .. ' earlier tasks it needs, omit it when none). sepal checks it: don\'t validate it yourself.'
   elseif kind == "verify" then
     return '- Write your verdict to .sepal/verdict.json: { "tasks": [ { "id": <its number>, "ok": true|false, "ask": "<what to ask of it>" } ] }.'
   end
@@ -162,7 +161,8 @@ function M.notes(e, again)
   if e.kind == "orchestrate" then
     local models = sepal().plan_models()
     return table.concat({ "", "---", "How to plan this (from sepal, not part of the task):",
-      "- Change nothing: read the code and plan the work as tasks for other agents. Each runs alone in its own git worktree, in parallel,"
+      "- Change nothing: read only what you need to plan (search before you open files: each task's agent reads its own"
+        .. " details) and plan the work as tasks for other agents. Each runs alone in its own git worktree, in parallel,"
         .. " blind to the others' changes: each must stand on its own.",
       "- As few tasks as the work needs, separable ones: split only into independent parts (other files or areas) that"
         .. " run side by side. Try hard to keep them separable: give one task both halves of a change rather than chaining"
@@ -172,19 +172,21 @@ function M.notes(e, again)
         and (", only from these: %s (or default: the agent's own)"):format(table.concat(models, ", ")) or "") .. ".",
       "- Each task: what to change and where (Goal), a shell command proving it (Done when"
         .. (e.check and (", `%s` if nothing narrower fits"):format(e.check) or "") .. "), its files.",
-      M.notes_for("orchestrate") .. "\n" .. "- End with the plan in exactly this form, then the decisions a reviewer should know:",
+      M.notes_for("orchestrate"),
+      "- Only if you couldn't write it, end with the plan in exactly this form instead (it would repeat the file):",
       "Plan:", "1. [model] short title", "   Goal: ...", "   Done when: <command>", "   After: <numbers of earlier tasks it needs; omit when none>", "   Files:", "   - @path",
-      "2. [model] short title", "   ...", "", "Assumptions:\n- <one per line>\n(or \"Assumptions: none\")" }, "\n")
+      "2. [model] short title", "   ...", "- Either way, end with the decisions a reviewer should know:", "Assumptions:\n- <one per line>\n(or \"Assumptions: none\")" }, "\n")
   end
   local n = { "", "---", "How to work on this (from sepal, not part of the task):",
     "- You're in a git worktree: edit here, decide instead of asking. Don't commit, push or switch branches.",
     "- Your shell starts in the worktree: never `cd` to its path.",
+    "- Read only what the task needs: search before you open files, open the parts you need, don't reread what you've seen.",
     "- Match the codebase: its structure, conventions and comment density. The smallest change that fully does the task:"
       .. " no option, abstraction or \"for later\" code nobody asked for." }
   n[#n + 1] = M.notes_for()
   if e.check then n[#n + 1] = ("- Done when `%s` passes. sepal runs it when you end and sends you its failures:"
     .. " don't run it yourself; try your change with the narrowest test of it at most."):format(e.check) end
-  n[#n + 1] = "- End with only what the user must know, no summary:"
+  n[#n + 1] = "- End with only what the user must know, no summary; Assumptions only if you couldn't write .sepal/result.md (they'd repeat it):"
   n[#n + 1] = "Not done:\n- <left undone or unchecked; drop if nothing>"
   n[#n + 1] = "Assumptions:\n- <a decision the task left open, one per line; end it with (path:line) when it is about one line>\n(or \"Assumptions: none\")"
   return table.concat(n, "\n")

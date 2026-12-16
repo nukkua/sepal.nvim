@@ -70,15 +70,28 @@ local function first(s, n)
   return l
 end
 local function plural(n, word) return ("%d %s%s"):format(n, word, n == 1 and "" or "s") end
+-- the last n lines of a check's output, without color codes, at most 4000 bytes: it goes in the agent's prompt
 local function tail(s, n)
-  s = vim.trim(s or "")
+  s = vim.trim((s or ""):gsub("\27%[[%d;?]*%a", ""))
+  local folded, prev, run_count = {}, nil, 0 -- a run of the same line (noise, a progress bar) is one line: "line (×N)"
+  for l in (s .. "\n"):gmatch("([^\n]*)\n") do
+    if l == prev then run_count = run_count + 1
+    else
+      if prev then folded[#folded + 1] = run_count > 1 and ("%s (×%d)"):format(prev, run_count) or prev end
+      prev, run_count = l, 1
+    end
+  end
+  if prev then folded[#folded + 1] = run_count > 1 and ("%s (×%d)"):format(prev, run_count) or prev end
+  s = table.concat(folded, "\n")
   for i = #s, 1, -1 do
     if s:byte(i) == 10 then
       n = n - 1
-      if n == 0 then return s:sub(i + 1) end
+      if n == 0 then s = s:sub(i + 1) break end
     end
   end
-  return s
+  if #s <= 4000 then return s end
+  local i = #s - 3999 -- a long line (minified, a progress bar): its end, cut at a character
+  return "…" .. s:sub(i + vim.str_utf_start(s, i))
 end
 
 local function ref(e, what) return "refs/sepal/" .. e.id .. "/" .. what end
@@ -159,7 +172,7 @@ local function finish(e, wt, status, extra)
   elseif status == "error" then notify("✘ " .. e.title .. ": " .. tostring(e.error) .. " · :Sepal inbox", ERROR)
   elseif status == "failed" then
     local tries = (e.attempts or 0) + 1
-    notify(("✘ %s: `%s` still fails after %d %s · :Sepal inbox"):format(e.title, e.check, tries, tries == 1 and "try" or "tries"), WARN)
+    notify(("✘ %s: `%s` %s after %d %s · :Sepal inbox"):format(e.title, e.check, e.same_way and "fails the same way" or "still fails", tries, tries == 1 and "try" or "tries"), WARN)
   elseif status == "nochange" then notify("no changes: " .. e.title .. (e.summary and ": " .. e.summary or ""))
   elseif status == "answered" then notify("● " .. e.title .. ": " .. tostring(e.summary) .. " · <CR> in :Sepal inbox reads it")
   elseif status == "planned" and not auto then
@@ -187,9 +200,14 @@ local function check(e, wt)
     if not jobs[e.id] or jobs[e.id].stopped then return finish(e, wt, "stopped") end
     e.in_check = nil
     e.checked = out.code == 0
-    if e.checked then e.check_out = nil; return done(e, wt) end
-    e.check_out = tail((out.stdout or "") .. "\n" .. (out.stderr or ""), 40)
-    if (e.attempts or 0) >= (C().retries or 0) then return finish(e, wt, "failed") end
+    if e.checked then e.check_out, e.same_way = nil, nil; return done(e, wt) end
+    local output = tail((out.stdout or "") .. "\n" .. (out.stderr or ""), 40)
+    -- a retry that fails the same way (digits out: a duration doesn't make it news) isn't fixed by more of it
+    local same = (e.attempts or 0) >= 1 and e.check_out ~= nil
+      and e.check_out:gsub("%d+", "#") == output:gsub("%d+", "#")
+    local out_of_tries = (e.attempts or 0) >= (C().retries or 0)
+    e.check_out, e.same_way = output, same and not out_of_tries or nil -- only when it cut the retries short
+    if same or out_of_tries then return finish(e, wt, "failed") end
     e.attempts = (e.attempts or 0) + 1
     local t = C().tournament
     if type(t) == "table" and #t > 1 and not e.bout then -- instead of the retry: a best of n from its try

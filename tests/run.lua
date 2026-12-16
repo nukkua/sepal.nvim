@@ -782,6 +782,19 @@ test("a task whose check keeps failing doesn't land", function()
   eq(select(2, acp():gsub("session/prompt", "")), 2)
 end)
 
+test("a retry that fails the same way ends the retries early", function()
+  clean(); reset()
+  sepal.config().retries = 2
+  vim.env.SEPAL_EDIT = [[echo broken > a.txt]]
+  local got = notified(function() send({ "Goal: same noise", "Done when: printf 'noise\\nnoise\\nnoise\\n'; exit 1" }); idle() end)
+  sepal.config().retries = 1
+  local e = newest()
+  eq({ e.status, e.attempts }, { "failed", 1 }) -- one retry, not two
+  eq(vim.trim(e.check_out), "noise (×3)") -- the run of the same line folded
+  eq(got[#got], { "✘ same noise: `printf 'noise\\nnoise\\nnoise\\n'; exit 1` fails the same way after 2 tries · :Sepal inbox", vim.log.levels.WARN })
+  eq(select(2, acp():gsub("session/prompt", "")), 2)
+end)
+
 test("check: the default for tasks without Done when:", function()
   clean(); reset()
   sepal.setup({ check = "true" })

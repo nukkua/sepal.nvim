@@ -50,10 +50,10 @@ end
 local function acp() return read(T .. "/acp") or "" end
 local function prompts() return read(T .. "/prompts") or "" end
 local function reset()
-  for _, f in ipairs({ "acp", "prompts", "cwd", "outcomes", "startup", "pid" }) do os.remove(T .. "/" .. f) end
+  for _, f in ipairs({ "acp", "prompts", "cwd", "outcomes", "startup", "pid", "mcp" }) do os.remove(T .. "/" .. f) end
   for _, f in ipairs(vim.fn.glob(T .. "/go-*", false, true)) do os.remove(f) end
   for _, k in ipairs({ "SEPAL_EDIT", "SEPAL_FIX", "SEPAL_HOLD", "SEPAL_FAIL", "SEPAL_ASK", "SEPAL_REPLY", "SEPAL_USAGE",
-    "SEPAL_ACP_ASK", "SEPAL_ACP_ROGUE", "SEPAL_ACP_RESULT", "SEPAL_ACP_PLAN", "SEPAL_ACP_VERDICT", "SEPAL_ACP_NOLOAD",
+    "SEPAL_ACP_ASK", "SEPAL_ACP_TOOL", "SEPAL_ACP_ROGUE", "SEPAL_ACP_RESULT", "SEPAL_ACP_PLAN", "SEPAL_ACP_VERDICT", "SEPAL_ACP_NOLOAD",
     "SEPAL_ACP_VERSION", "SEPAL_ACP_NOMODELS", "SEPAL_ACP_LOADFAIL", "SEPAL_ACP_REFUSE" }) do vim.env[k] = nil end
   local last = require("sepal")._last
   last.kind, last.agent = nil, nil
@@ -3385,6 +3385,32 @@ test("README and doc/sepal.txt list every option with its default", function()
       if v:match('^[%w"%.%-]+$') then eq(o[k], v, f .. ": " .. k) end
     end
   end
+end)
+
+test("every ACP session gets sepal's MCP server: outline and symbols", function()
+  clean(); reset()
+  vim.env.SEPAL_ACP_TOOL = "sepal: outline" -- no paths, kind other: still allowed, a search of its worktree
+  run({ "Goal: anything" })
+  eq(vim.trim(read(T .. "/mcp") or ""), "sepal")
+  eq(vim.trim(read(T .. "/outcomes") or ""), "ok")
+  sh("printf 'local M = {}\\nfunction M.greet(name)\\n  return name\\nend\\nlocal x = M.greet(1)\\nreturn M\\n' > g.lua && git add g.lua")
+  local s = require("sepal.transport.acp").servers(work)[1]
+  local msgs = {
+    { jsonrpc = "2.0", id = 1, method = "initialize", params = { protocolVersion = "2025-06-18" } },
+    { jsonrpc = "2.0", method = "notifications/initialized" },
+    { jsonrpc = "2.0", id = 2, method = "tools/call", params = { name = "outline", arguments = { path = "g.lua" } } },
+    { jsonrpc = "2.0", id = 3, method = "tools/call", params = { name = "symbols", arguments = { name = "greet" } } },
+    { jsonrpc = "2.0", id = 4, method = "tools/call", params = { name = "outline", arguments = { path = "nope.lua" } } },
+  }
+  local out = vim.system({ s.command, unpack(s.args) }, { stdin = table.concat(vim.tbl_map(vim.json.encode, msgs), "\n") .. "\n", text = true }):wait()
+  local got = {}
+  for l in out.stdout:gmatch("[^\n]+") do
+    local m = vim.json.decode(l)
+    got[m.id] = m.result.content and m.result.content[1].text or m.result.serverInfo.name
+  end
+  sh("git rm -qf g.lua")
+  eq(got, { "sepal", "g.lua: 6 lines\n2: function M.greet(name)",
+    "defined:\ng.lua:2: function M.greet(name)\nused (1):\ng.lua:5: local x = M.greet(1)", "no such file: nope.lua" })
 end)
 
 print(("%d/%d passed"):format(n - fails, n))

@@ -8,7 +8,7 @@
 -- $SEPAL_REPLY: a file whose text is its reply instead. $SEPAL_USAGE: a usage_update's JSON (none without it).
 -- $SEPAL_ACP_ASK=path: asks to edit path (relative: in its cwd) and writes it if allowed (the
 -- outcome to $SEPAL_T/outcomes); read:path asks to read it. $SEPAL_ACP_ROGUE=path: writes path whatever it's allowed.
--- $SEPAL_ACP_RESULT: writes .sepal/result.md. $SEPAL_ACP_PLAN, $SEPAL_ACP_VERDICT: plan.json's,
+-- $SEPAL_ACP_TOOL=title: asks to run that tool (no paths, kind other). $SEPAL_ACP_RESULT: writes .sepal/result.md. $SEPAL_ACP_PLAN, $SEPAL_ACP_VERDICT: plan.json's,
 -- verdict.json's text. $SEPAL_ACP_NOLOAD: no loadSession. $SEPAL_ACP_LOADFAIL: session/load
 -- answers an error. $SEPAL_ACP_REFUSE=method: that method (a set_* request) answers an error.
 -- $SEPAL_ACP_VERSION: the protocol version it answers. $SEPAL_ACP_NOMODELS: offers no model option
@@ -107,6 +107,10 @@ local function turn(m)
     log("outcomes", o.optionId or o.outcome)
     if o.optionId == "ok" and not kind then put(p, "asked\n") end
   end
+  if env("SEPAL_ACP_TOOL") then
+    local o = ask(env("SEPAL_ACP_TOOL"), "other")
+    log("outcomes", o.optionId or o.outcome)
+  end
   if env("SEPAL_ACP_ROGUE") then put(cwd .. "/" .. env("SEPAL_ACP_ROGUE"), "rogue\n") end
   local edit = loaded and env("SEPAL_FIX") or env("SEPAL_EDIT")
   if edit then os.execute("cd '" .. cwd .. "' && " .. edit) end
@@ -151,6 +155,7 @@ while true do
   elseif m.method == "session/new" then
     sid, cwd = "s1", m.params.cwd
     log("cwd", cwd)
+    for _, s in ipairs(m.params.mcpServers or {}) do log("mcp", s.name) end
     send({ id = m.id, result = session_result() })
     update({ sessionUpdate = "agent_message_chunk", content = { type = "text", text = "fake v1 banner" } }) -- before any prompt
   elseif m.method == "session/load" then

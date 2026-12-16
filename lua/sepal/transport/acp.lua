@@ -1,6 +1,7 @@
 -- sepal.transport.acp — any agent with an Agent Client Protocol adapter (agentclientprotocol.com,
--- protocol version 1, checked 2026-12). sepal advertises no fs or terminal capability: the agent
--- works in the worktree with its own tools. A session per run; resume loads the old one when the
+-- protocol version 1, checked 2026-12). sepal advertises no fs or terminal capability (neither
+-- claude-agent-acp nor pi-acp would use them): the agent works in the worktree with its own tools,
+-- and sepal's MCP server's (M.servers). A session per run; resume loads the old one when the
 -- agent can (agentCapabilities.loadSession), else a new one starts. A model is set through the
 -- session's "model" config option (session/set_config_option), else the unstable session/set_model.
 -- Started warm (no o.cwd), the process and initialize run while its worktree is made, and its
@@ -37,6 +38,16 @@ local function paths(locs)
   return out
 end
 
+-- sepal's own MCP server (sepal.transport.mcp) for a session in cwd: its tools save the agent reads
+local MCP = vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "mcp.lua")
+function M.servers(cwd)
+  return { { name = "sepal", command = vim.v.progpath, args = { "--clean", "-l", MCP, cwd },
+    env = { { name = "SEPAL_RTP", value = vim.o.runtimepath } } } }
+end
+-- a call of its tools (titled "sepal: outline" by claude-agent-acp, mcp__sepal__outline by its
+-- name): a search of the worktree, allowed like one
+local function ours(title) return type(title) == "string" and (title:match("^sepal: %w+$") or title:match("^mcp__sepal__%w+$")) end
+
 function M.start(o)
   local emit, agent = o.on_event, o.agent
   local sid, ready, queued, loading, resumed, tools, pending = nil, false, {}, false, false, {}, {}
@@ -69,6 +80,7 @@ function M.start(o)
     tools[u.toolCallId] = t
     for _, k in ipairs({ "title", "kind", "status" }) do if type(u[k]) == "string" then t[k] = u[k] end end
     if u.locations then t.paths = paths(u.locations) end
+    if ours(t.title) then t.kind, t.paths = "search", { cwd } end
     emit({ type = "tool", id = t.id, title = t.title or "tool", kind = t.kind or "other", status = t.status, paths = t.paths or {} })
   end
   local function update(u)
@@ -98,8 +110,9 @@ function M.start(o)
         opts[#opts + 1] = { id = x.optionId, name = x.name, kind = x.kind }
       end
       pending[reply] = true -- kept till answered: a cancel answers the asks it leaves (ACP spec)
-      emit({ type = "permission", title = tc.title or known.title or "a tool", kind = tc.kind or known.kind or "other",
-        paths = tc.locations and paths(tc.locations) or known.paths or {}, options = opts,
+      local title = tc.title or known.title
+      emit({ type = "permission", title = title or "a tool", kind = ours(title) and "search" or tc.kind or known.kind or "other",
+        paths = ours(title) and { cwd } or tc.locations and paths(tc.locations) or known.paths or {}, options = opts,
         respond = function(id) -- nil: cancelled
           pending[reply] = nil
           reply({ outcome = id and { outcome = "selected", optionId = id } or { outcome = "cancelled" } })
@@ -214,7 +227,7 @@ function M.start(o)
     end
     local caps = type(init.agentCapabilities) == "table" and init.agentCapabilities or {}
     local function fresh()
-      rpc.request("session/new", { cwd = cwd, mcpServers = {} }, function(r, e)
+      rpc.request("session/new", { cwd = cwd, mcpServers = M.servers(cwd) }, function(r, e)
         if e or type(r) ~= "table" or not r.sessionId then return fail("no session: " .. tostring(e and e.message)) end
         session(r)
       end)
@@ -222,7 +235,7 @@ function M.start(o)
     opener = function()
       if o.resume and caps.loadSession then
         sid, loading = o.resume, true
-        return rpc.request("session/load", { sessionId = o.resume, cwd = cwd, mcpServers = {} }, function(r, e)
+        return rpc.request("session/load", { sessionId = o.resume, cwd = cwd, mcpServers = M.servers(cwd) }, function(r, e)
           loading = false
           -- a session it can't load is gone on its side: start over (the task is sent again)
           if e then sid = nil; return fresh() end

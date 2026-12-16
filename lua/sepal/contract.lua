@@ -150,12 +150,18 @@ Answer in exactly this form (markdown):
 ## Open decisions
 - **<decision>:** <options> — *Recommended: X, because <reason>.*]]
 
+-- an ACP agent has sepal's MCP tools (sepal.transport.mcp); unasked, it never calls them (haiku, 2026-12)
+local function tools(e)
+  return require("sepal.session").transport(e) == "acp"
+    and " A long file: sepal's outline tool first (its functions and their lines), then read only those." or ""
+end
+
 -- what sepal tells the agent besides the task; again: its chat already has them (a reply, a resume)
 function M.notes(e, again)
   if again then return "\n---\n(from sepal: same rules as before, and end the same way)" end
   if e.kind == "btw" then
     return table.concat({ "", "---", "How to answer this (from sepal, not part of the question):",
-      "- A question, not a change: answer from the code as it is now. Read what you need; don't edit files or ask to." }, "\n")
+      "- A question, not a change: answer from the code as it is now. Read what you need; don't edit files or ask to." .. tools(e) }, "\n")
   end
   if e.kind == "guide" then return GUIDE end
   if e.kind == "orchestrate" then
@@ -163,7 +169,7 @@ function M.notes(e, again)
     return table.concat({ "", "---", "How to plan this (from sepal, not part of the task):",
       "- Change nothing: read only what you need to plan (search before you open files: each task's agent reads its own"
         .. " details) and plan the work as tasks for other agents. Each runs alone in its own git worktree, in parallel,"
-        .. " blind to the others' changes: each must stand on its own.",
+        .. " blind to the others' changes: each must stand on its own." .. tools(e),
       "- As few tasks as the work needs, separable ones: split only into independent parts (other files or areas) that"
         .. " run side by side. Try hard to keep them separable: give one task both halves of a change rather than chaining"
         .. " two. Only a task that can't do without another's changes (an API it adds) lists it in \"after\": it starts"
@@ -180,7 +186,8 @@ function M.notes(e, again)
   local n = { "", "---", "How to work on this (from sepal, not part of the task):",
     "- You're in a git worktree: edit here, decide instead of asking. Don't commit, push or switch branches.",
     "- Your shell starts in the worktree: never `cd` to its path.",
-    "- Read only what the task needs: search before you open files, open the parts you need, don't reread what you've seen.",
+    "- Read only what the task needs: search before you open files, open the parts you need, don't reread what you've seen."
+      .. tools(e),
     "- Match the codebase: its structure, conventions and comment density. The smallest change that fully does the task:"
       .. " no option, abstraction or \"for later\" code nobody asked for." }
   n[#n + 1] = M.notes_for()

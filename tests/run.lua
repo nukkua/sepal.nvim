@@ -3256,6 +3256,32 @@ test("README and doc/sepal.txt list every option with its default", function()
   end
 end)
 
+test("selection keeps literal Files headers and Markdown fences intact", function()
+  vim.cmd.enew()
+  vim.api.nvim_buf_set_name(0, work .. "/example.md")
+  vim.bo.filetype = "markdown"
+  local src = vim.api.nvim_get_current_buf()
+  vim.api.nvim_buf_set_lines(src, 0, -1, false, { "Files:", "```lua", "-", "```" })
+  sepal.task({ 1, 4 }, { "Goal: keep the selection", "", "Files:" })
+  local lines = vim.api.nvim_buf_get_lines(task_buf(), 0, -1, false)
+  eq(sepal.tidy(lines), { "Goal: keep the selection", "", "Selection: example.md:1-4",
+    "````markdown", "Files:", "```lua", "-", "```", "````", "", "Files:", "- @example.md" })
+  vim.api.nvim_buf_delete(task_buf(), { force = true })
+  vim.api.nvim_buf_delete(src, { force = true })
+end)
+
+test("sharpen keeps the closing fence of an unwrapped selection", function()
+  local save = sepal.config().task_sharpen
+  sepal.config().task_sharpen = { "sh", "-c", [=[cat >/dev/null; printf 'Goal: sharpened\nSelection: lines 1\n```lua\nprint(1)\n```\n']=] }
+  sepal.task(nil, { "Goal: original" })
+  local b = task_buf()
+  vim.api.nvim_feedkeys(vim.keycode("<c-c><c-s>"), "tx", false)
+  assert(vim.wait(5000, function() return vim.api.nvim_buf_line_count(b) > 1 end, 10), "not sharpened")
+  eq(vim.api.nvim_buf_get_lines(b, -2, -1, false), { "```" })
+  vim.api.nvim_buf_delete(b, { force = true })
+  sepal.config().task_sharpen = save
+end)
+
 print(("%d/%d passed"):format(n - fails, n))
 vim.fn.delete(T, "rf")
 os.exit(fails == 0 and 0 or 1)

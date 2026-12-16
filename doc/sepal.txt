@@ -311,7 +311,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   A btw or guide only sends with <c-c><c-c>; it doesn't
                   use <c-c><c-w> or task_sharpen. With a [range], those
                   lines go in as a "Selection:
-                  path:10-20" code block. Closing the window drops the
+                  path:10-20" code block, preserving nested code fences.
+                  Closing the window drops the
                   draft: :Sepal task always starts a new one. Outside a
                   git repo the task stays in its buffer.
                                                                *:Sepal-inbox*

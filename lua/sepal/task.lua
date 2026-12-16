@@ -78,12 +78,19 @@ function M.clean()
   M.notify("dropped " .. #list .. " task" .. (#list == 1 and "" or "s"))
 end
 
+local function fence(line, open)
+  local ticks, rest = line:match("^%s*(```+)(.*)$")
+  if not open then return ticks end
+  if ticks and #ticks >= #open and vim.trim(rest) == "" then return nil end
+  return open
+end
+
 -- the task as it's sent: no empty bullets, no field without text (Goal:, Constraints:, Files:…), no
 -- doubled blank lines; code in a ``` block is sent as it is. nil and why when there's nothing to send
 function M.tidy(buf)
-  local kept, fenced = {}, false
+  local kept, fenced = {}, nil
   for _, l in ipairs(buf) do
-    if l:match("^%s*```") then fenced = not fenced end
+    fenced = fence(l, fenced)
     if fenced or not l:match("^%s*%-%s*$") then kept[#kept + 1] = { l, fenced } end
   end
   local function field(l) return l and not l[2] and l[1]:match("^%s*%u[%w ]*:") end
@@ -210,16 +217,25 @@ local WRITE = [[Write this idea as one task for a coding agent that splits it in
 code it touches first. Cover all of it, cutting or deferring no part, and add to Files: what it needs.
 ]] .. OUTPUT .. "The idea:\n"
 
+local function files_row(lines)
+  local fenced
+  for i, l in ipairs(lines) do
+    fenced = fence(l, fenced)
+    if not fenced and l:match("^Files:") then return i end
+  end
+end
+
 -- add "- @path" at the end of the Files: list (once)
 local function add_file(buf, path)
   if not path or path == "" or not vim.api.nvim_buf_is_valid(buf) then return end
   local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-  if vim.tbl_contains(lines, "- @" .. path) then return end
-  for i, l in ipairs(lines) do
-    if l:match("^Files:") then
-      while lines[i + 1] and lines[i + 1]:match("^%- ") do i = i + 1 end
-      return vim.api.nvim_buf_set_lines(buf, i, i, false, { "- @" .. path })
+  local i = files_row(lines)
+  if i then
+    while lines[i + 1] and lines[i + 1]:match("^%- ") do
+      i = i + 1
+      if lines[i] == "- @" .. path then return end
     end
+    return vim.api.nvim_buf_set_lines(buf, i, i, false, { "- @" .. path })
   end
   vim.api.nvim_buf_set_lines(buf, -1, -1, false, { "", "Files:", "- @" .. path })
 end
@@ -228,18 +244,24 @@ end
 local function selection(first, last)
   local name = vim.api.nvim_buf_get_name(0)
   local path = name ~= "" and vim.fn.fnamemodify(name, ":.") or nil
+  local selected = vim.api.nvim_buf_get_lines(0, first - 1, last, false)
+  local width = 3
+  for _, l in ipairs(selected) do
+    local ticks = l:match("^%s*(`+)")
+    if ticks then width = math.max(width, #ticks + 1) end
+  end
+  local delimiter = ("`"):rep(width)
   local block = { "Selection: " .. (path and path .. ":" or "lines ") .. first .. (last > first and "-" .. last or ""),
-    "```" .. vim.bo.filetype }
-  vim.list_extend(block, vim.api.nvim_buf_get_lines(0, first - 1, last, false))
-  vim.list_extend(block, { "```", "" })
+    delimiter .. vim.bo.filetype }
+  vim.list_extend(block, selected)
+  vim.list_extend(block, { delimiter, "" })
   return block, path
 end
 
 -- put a selection block above Files: (at the end if there's none) and list its file
 local function add_selection(buf, block, path)
   local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-  local at = #lines
-  for i, l in ipairs(lines) do if l:match("^Files:") then at = i - 1 break end end
+  local at = (files_row(lines) or #lines + 1) - 1
   vim.api.nvim_buf_set_lines(buf, at, at, false, block)
   add_file(buf, path)
 end
@@ -541,7 +563,9 @@ function M.task(range, lines, kind, agent)
     local ok, j = pcall(vim.system, C.task_sharpen, { stdin = text, text = true }, vim.schedule_wrap(function(r)
       job = nil
       if not vim.api.nvim_buf_is_valid(buf) then return done() end
-      local out = vim.trim(((r.stdout or ""):gsub("^%s*```%w*\n", "")):gsub("\n?```%s*$", ""))
+      local out = vim.trim(r.stdout or "")
+      local opening, body, closing = out:match("^(```+)[%w_%-]*\n(.-)(```+)$")
+      if opening and #closing >= #opening then out = vim.trim(body) end
       if r.code ~= 0 or out == "" then
         done()
         return M.notify("task_sharpen failed" .. (r.code ~= 0 and " (exit " .. r.code .. ")" or ": empty answer")

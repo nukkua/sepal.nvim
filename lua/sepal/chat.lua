@@ -4,6 +4,7 @@
 local M = {}
 local bufs = {} -- task id -> its chat buffer
 local pend = {} -- task id -> the text its chunks added, written once on the next tick
+local str = vim.fn.has("nvim-0.13") == 1 -- the buffer API takes a string itself, no split table
 
 local function live(id)
   local b = bufs[id]
@@ -33,7 +34,8 @@ local function flush(id)
     if vim.api.nvim_win_get_cursor(w)[1] == n then follow[#follow + 1] = w end
   end
   vim.bo[b].modifiable = true
-  vim.api.nvim_buf_set_text(b, n - 1, -1, n - 1, -1, vim.split(table.concat(p), "\n", { plain = true }))
+  local t = table.concat(p)
+  vim.api.nvim_buf_set_text(b, n - 1, -1, n - 1, -1, str and t or vim.split(t, "\n", { plain = true }))
   vim.bo[b].modifiable = false
   for _, w in ipairs(follow) do vim.api.nvim_win_set_cursor(w, { vim.api.nvim_buf_line_count(b), 0 }) end
 end

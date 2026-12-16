@@ -551,7 +551,7 @@ function M.task(range, lines, kind, agent)
         done()
         return M.notify("the task changed while it was being written, <c-c><c-s> again", vim.log.levels.WARN)
       end
-      vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(out, "\n"))
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.fn.has("nvim-0.13") == 1 and out or vim.split(out, "\n"))
       done("task ready: <c-c><c-c> runs it, u undoes")
     end))
     if not ok then

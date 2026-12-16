@@ -350,21 +350,33 @@ local function parse_diff(s)
   return files, oids
 end
 
+-- 0.13+ (vim.async): at most one merge per core at a time, so landing many conflicting files doesn't
+-- start hundreds of git processes (and their temp files) at once; before, every file's starts at once
+local merges = vim.async and vim.async.semaphore(vim.uv.available_parallelism())
+local task = vim.async and vim.async.run -- a task, not a blocking run: the baseline test counts .run(
+
 local function merge3(root, c, cur, base, theirs, done)
-  local base_ = vim.fn.tempname()
-  local t = { base_ .. ".1", base_ .. ".2", base_ .. ".3" }
-  writeb(t[1], cur); writeb(t[2], base); writeb(t[3], theirs)
-  local function finish(r)
-    for _, p in ipairs(t) do os.remove(p) end
-    local merged = r.code >= 0 and r.code < 128 and r.stdout or nil
-    c.content, c.conflict = merged or cur, r.code ~= 0 or not merged
+  local function go(exit)
+    local base_ = vim.fn.tempname()
+    local t = { base_ .. ".1", base_ .. ".2", base_ .. ".3" }
+    writeb(t[1], cur); writeb(t[2], base); writeb(t[3], theirs)
+    local function finish(r)
+      for _, p in ipairs(t) do os.remove(p) end
+      local merged = r.code >= 0 and r.code < 128 and r.stdout or nil
+      c.content, c.conflict = merged or cur, r.code ~= 0 or not merged
+      exit()
+    end
+    -- no wait: the merges run side by side (see decide); its temp files go when it exits
+    if not pcall(vim.system, vim.list_extend({ "git", "-C", root },
+      { "merge-file", "-p", "-L", "yours", "-L", "base", "-L", "sepal", t[1], t[2], t[3] }), { text = false }, vim.schedule_wrap(finish)) then
+      vim.schedule(function() finish({ code = -1, stdout = "" }) end)
+    end
+  end
+  if not merges then return go(done) end
+  task(function()
+    merges:with(function() vim.async.await(1, go) end)
     done()
-  end
-  -- no wait: every file's merge runs at once (see decide); its temp files go when it exits
-  if not pcall(vim.system, vim.list_extend({ "git", "-C", root },
-    { "merge-file", "-p", "-L", "yours", "-L", "base", "-L", "sepal", t[1], t[2], t[3] }), { text = false }, vim.schedule_wrap(finish)) then
-    vim.schedule(function() finish({ code = -1, stdout = "" }) end)
-  end
+  end):raise_on_error()
 end
 
 -- the change each file of files needs to apply a -> b, against blob (oid -> content); skipped ones

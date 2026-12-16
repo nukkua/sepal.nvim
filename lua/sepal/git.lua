@@ -233,7 +233,7 @@ local FIRSTS = function(a, b) return { "diff", "-U0", "--no-renames", "--no-colo
 
 -- files and lines changed from a to b, to cb(st): the diff runs off the main loop
 function M.stat_bg(root, a, b, cb)
-  bg(root, NUMSTAT(a, b), nil, function(r) cb(stat_of(r.code == 0 and r.stdout or "")) end)
+  bg(root, NUMSTAT(a, b), { binary = true }, function(r) cb(stat_of(r.code == 0 and r.stdout or "")) end)
 end
 
 -- a git process started, not waited: { p } or nil when it couldn't start
@@ -250,7 +250,7 @@ end
 -- once the numstat is in, while the -U0 diff may still run — for work that only needs the paths;
 -- its return value is this call's third
 function M.review(root, a, b, on_stat)
-  local num, uni = start(root, NUMSTAT(a, b)), start(root, FIRSTS(a, b))
+  local num, uni = start(root, NUMSTAT(a, b), { text = false }), start(root, FIRSTS(a, b))
   local st = stat_of(text(num))
   local extra = on_stat(st)
   local first, regular = firsts_of(text(uni))

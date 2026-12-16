@@ -2979,6 +2979,17 @@ test("an ACP agent runs a feat in its worktree: result.md over its reply, .sepal
   clean()
 end)
 
+test("staged .sepal contract files are not in the task result", function()
+  reset()
+  vim.env.SEPAL_EDIT = "mkdir -p .sepal && echo 'Did it, from the file.' > .sepal/result.md && echo acp > a.txt && git add -A"
+  local e = start("Goal: edit and stage the changes")
+  local paths = sh("git diff --name-only " .. e.base .. " " .. e.result).stdout
+  clean()
+  eq(e.status, "ready", e.error)
+  eq(e.summary, "Did it, from the file.")
+  eq(paths, "a.txt\n")
+end)
+
 test("an ACP agent's next turn loads its session when it can, else starts over with the task", function()
   reset()
   vim.env.SEPAL_EDIT, vim.env.SEPAL_ACP_RESULT = "echo one > a.txt", "1"

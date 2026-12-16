@@ -150,9 +150,12 @@ function M.result(root, wt, base, ref, exclude, on_done)
   bg(wt, { "add", "-A", "--", ".", ":!.sepal" }, { env = ENV }, function(r)
     if r.code ~= 0 then return on_done(nil) end
     local function tree()
-      bg(wt, { "write-tree" }, nil, function(w)
-        if w.code ~= 0 then return on_done(nil) end
-        M.commit_bg(root, vim.trim(w.stdout), base, ref, on_done)
+      bg(wt, { "reset", "-q", base, "--", ".sepal" }, nil, function(reset)
+        if reset.code ~= 0 then return on_done(nil) end
+        bg(wt, { "write-tree" }, nil, function(w)
+          if w.code ~= 0 then return on_done(nil) end
+          M.commit_bg(root, vim.trim(w.stdout), base, ref, on_done)
+        end)
       end)
     end
     if exclude and #exclude > 0 then bg(wt, vim.list_extend({ "reset", "-q", "--" }, exclude), nil, tree)

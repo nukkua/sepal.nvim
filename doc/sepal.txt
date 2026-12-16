@@ -156,7 +156,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              a "- " line per decision), a planner `.sepal/plan.json`
              (`[{ "title", "goal", "done_when", "model", "files" }]`, an
              invalid one is an error) and a verify `.sepal/verdict.json`;
-             missing, its reply is read instead. `.sepal/` never lands.
+             missing, its reply is read instead. `.sepal/` never lands,
+             even if the agent staged it.
              Btw, guide, swarm and verify runs are in a throwaway worktree
              of your work tree, so your repo stays as it is; on ACP their
              writes are denied (except to `.sepal/`); their other

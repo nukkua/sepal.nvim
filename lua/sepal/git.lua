@@ -342,8 +342,9 @@ local function parse_diff(s)
     local oldmode, newmode, old, new, status = raw[i]:match("^:(%d+) (%d+) (%x+) (%x+) (%a)")
     if old then
       files[#files + 1] = { status = status, rel = raw[i + 1], old = old, new = new, oldmode = oldmode, newmode = newmode }
-      if status ~= "A" and not seen[old] then seen[old] = true; oids[#oids + 1] = old end
-      if status ~= "D" and not seen[new] then seen[new] = true; oids[#oids + 1] = new end
+      -- a submodule's commits aren't in this repo: decide leaves gitlinks alone
+      if status ~= "A" and oldmode ~= "160000" and not seen[old] then seen[old] = true; oids[#oids + 1] = old end
+      if status ~= "D" and newmode ~= "160000" and not seen[new] then seen[new] = true; oids[#oids + 1] = new end
     end
   end
   return files, oids
@@ -416,13 +417,15 @@ local function decide(root, files, blob, on_done)
 end
 
 -- what applying a -> b to the work tree would do, to cb({ { rel, path, content (nil: delete),
--- conflict } } — nil when a file kept changing under it after 3 tries). The diff, the objects and
+-- conflict } } — nil when a file kept changing under it after 3 tries, or nil and why when git
+-- couldn't read a -> b: an empty plan would land nothing yet count as landed). The diff, the objects and
 -- every merge run off the main loop; before cb each file is observed once more and cb runs in that
 -- same tick, so what it checked and what the caller applies can't drift apart
 function M.plan_bg(root, a, b, cb, tries)
   tries = tries or 0
   bg(root, { "diff", "--raw", "-z", "--no-renames", "--no-abbrev", a, b }, { binary = true }, function(r)
-    local files, oids = parse_diff(r.code == 0 and r.stdout or "")
+    if r.code ~= 0 then return cb(nil, vim.trim(r.stderr or ""):match("[^\n]*")) end
+    local files, oids = parse_diff(r.stdout)
     local function check(changes, had_async)
       if not had_async then
         for _, c in ipairs(changes) do c.seen = nil end
@@ -442,7 +445,10 @@ function M.plan_bg(root, a, b, cb, tries)
     if #oids == 0 then return with_blobs({}) end
     bg(root, { "cat-file", "--batch", "-Z" }, { stdin = table.concat(oids, "\0") .. "\0", binary = true }, function(r)
       local list, blob = batch_of(r.code == 0 and r.stdout or "", #oids), {}
-      for i, oid in ipairs(oids) do if list[i] then blob[oid] = list[i] end end
+      for i, oid in ipairs(oids) do
+        if not list[i] then return cb(nil, "git could not read " .. oid) end
+        blob[oid] = list[i]
+      end
       with_blobs(blob)
     end)
   end)

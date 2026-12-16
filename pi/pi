@@ -1,0 +1,4 @@
+#!/bin/sh
+# sepal's pi wrapper: pi-acp spawns $PI_ACP_PI_COMMAND as pi. Pointed at this script, pi loads
+# sepal's extension (sepal.ts), which registers sepal's MCP server when $SEPAL_MCP is set.
+exec "${SEPAL_PI:-pi}" -e "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/sepal.ts" "$@"

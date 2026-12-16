@@ -39,13 +39,25 @@ local function paths(locs)
 end
 
 -- sepal's own MCP server (sepal.transport.mcp) for a session in cwd: its tools save the agent reads
-local MCP = vim.fs.joinpath(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)), "mcp.lua")
+local DIR = vim.fs.dirname(debug.getinfo(1, "S").source:sub(2))
+local MCP = vim.fs.joinpath(DIR, "mcp.lua")
 function M.servers(cwd)
   return { { name = "sepal", command = vim.v.progpath, args = { "--clean", "-l", MCP, cwd },
     env = { { name = "SEPAL_RTP", value = vim.o.runtimepath } } } }
 end
--- whether an agent run as cmd starts them: pi-acp takes mcpServers and never does (pi reads only its mcp.json, 2026-12)
-function M.mcp(cmd) return vim.fs.basename(type(cmd) == "table" and cmd[1] or tostring(cmd)) ~= "pi-acp" end
+-- pi-acp passes mcpServers on to pi untouched (it reads only its mcp.json, 2026-12): run pi through
+-- pi/pi, a wrapper loading sepal's extension, which registers the server from $SEPAL_MCP. The
+-- process starts before its session's cwd is known, so the cwd goes last (pi/sepal.ts appends it)
+local WRAPPER = vim.fs.joinpath(DIR, "../../../pi/pi")
+local function env(agent)
+  local cmd = vim.fs.basename(type(agent.cmd) == "table" and agent.cmd[1] or tostring(agent.cmd))
+  if cmd ~= "pi-acp" then return agent.env end
+  return vim.tbl_extend("force", {
+    PI_ACP_PI_COMMAND = WRAPPER,
+    SEPAL_PI = vim.env.PI_ACP_PI_COMMAND or "pi", -- a pi the user already wraps stays wrapped
+    SEPAL_MCP = vim.json.encode({ command = vim.v.progpath, args = { "--clean", "-l", MCP }, env = { SEPAL_RTP = vim.o.runtimepath } }),
+  }, agent.env or {})
+end
 -- a call of its tools (titled "sepal: outline" by claude-agent-acp, mcp__sepal__outline by its
 -- name): a search of the worktree, allowed like one
 local function ours(title) return type(title) == "string" and (title:match("^sepal: %w+$") or title:match("^mcp__sepal__%w+$")) end
@@ -121,7 +133,7 @@ function M.start(o)
         end })
     end,
     on_exit = function(code, stderr) emit({ type = "exit", code = code, stderr = stderr }) end,
-  }, agent.env)
+  }, env(agent))
   if not rpc then return nil, "could not run " .. tostring((agent.cmd or {})[1] or agent.cmd) .. ": " .. tostring(why) end
   local function session(r)
     if type(r) == "table" and r.sessionId then sid = r.sessionId end

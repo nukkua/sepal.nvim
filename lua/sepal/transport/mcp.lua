@@ -1,8 +1,9 @@
 -- sepal.transport.mcp — an MCP server (stdio, a JSON object per line) sepal gives every ACP session
 -- (session/new's mcpServers): tools whose answers are a fraction of what the agent would read
 -- otherwise. outline: a file's definitions (treesitter), to read only the part it needs. symbols:
--- where a name is defined and used, definitions first. Run as `nvim --clean -l mcp.lua <cwd>`, its
--- process the agent's: it blocks on purpose. $SEPAL_RTP: your 'runtimepath', for its parsers.
+-- where a name is defined and used, definitions first. definition: a name's full source. Run as
+-- `nvim --clean -l mcp.lua <cwd>`, its process the agent's: it blocks on purpose. $SEPAL_RTP: your
+-- 'runtimepath', for its parsers.
 
 local M = {}
 M.MAX = 60 -- lines of an answer: past it, a count of the rest
@@ -76,24 +77,88 @@ local function defines(text, name)
   return text:find("^%s*[%w_.:]-%f[%w_]" .. e .. "%f[^%w_]%s*[=:]") ~= nil
 end
 
-function M.symbols(name)
-  if not name:match("^[%w_.:$-]+$") then return nil, "a name: letters, digits, _ . : $ -" end
-  local word = name:match("[%w_$-]+$") -- M.foo: foo
+-- where word is defined and used, as git grep sees it: two lists of path:lnum:text
+local function grep(word)
   local r = vim.system({ "git", "grep", "-n", "-I", "-w", "--full-name", "-e", word }, { cwd = M.cwd, text = true }):wait()
   if r.code > 1 then return nil, vim.trim(r.stderr or "git grep failed") end
   local defs, uses = {}, {}
   for l in (r.stdout or ""):gmatch("[^\n]+") do
     local p, n, text = l:match("^(.-):(%d+):(.*)$")
     if p then
-      local row = ("%s:%s: %s"):format(p, n, cut(text, 160))
-      if defines(text, word) then defs[#defs + 1] = row else uses[#uses + 1] = row end
+      local row = { path = p, lnum = tonumber(n), text = text }
+      table.insert(defines(text, word) and defs or uses, row)
     end
   end
+  return defs, uses
+end
+
+function M.symbols(name)
+  if not name:match("^[%w_.:$-]+$") then return nil, "a name: letters, digits, _ . : $ -" end
+  local word = name:match("[%w_$-]+$") -- M.foo: foo
+  local defs, uses = grep(word)
+  if not defs then return nil, uses end
   if #defs + #uses == 0 then return word .. ": not found in tracked files" end
   local out = {}
-  if #defs > 0 then out[#out + 1] = "defined:"; vim.list_extend(out, defs) end
-  if #uses > 0 then out[#out + 1] = ("used (%d):"):format(#uses); vim.list_extend(out, uses) end
+  local function rows(l) return vim.tbl_map(function(x) return ("%s:%d: %s"):format(x.path, x.lnum, cut(x.text, 160)) end, l) end
+  if #defs > 0 then out[#out + 1] = "defined:"; vim.list_extend(out, rows(defs)) end
+  if #uses > 0 then out[#out + 1] = ("used (%d):"):format(#uses); vim.list_extend(out, rows(uses)) end
   return capped(out, "lines (narrow it with your grep)")
+end
+
+-- the line range of the smallest definition node covering row (0-based), or nil
+local function range(lines, file, row)
+  local src = table.concat(lines, "\n")
+  local lang = vim.treesitter.language.get_lang(vim.filetype.match({ filename = file, contents = lines }) or "")
+  local ok, parser = pcall(vim.treesitter.get_string_parser, src, lang or "")
+  if not lang or not ok or not parser then return nil end
+  local best
+  local function walk(node)
+    for child in node:iter_children() do
+      local sr, _, er = child:range()
+      if child:named() and sr <= row and row <= er and definition(child:type()) then
+        if not best or er - sr < best[2] - best[1] then best = { sr, er } end
+        walk(child)
+        return
+      end
+      if sr <= row and row <= er then walk(child) end
+    end
+  end
+  walk(parser:parse()[1]:root())
+  return best
+end
+
+-- the full source of name's definitions: each as path:start-end, then its lines
+function M.definition(name, args)
+  if not name:match("^[%w_.:$-]+$") then return nil, "a name: letters, digits, _ . : $ -" end
+  local word = name:match("[%w_$-]+$")
+  local defs, err = grep(word)
+  if not defs then return nil, err end
+  local only = type(args) == "table" and type(args.path) == "string" and args.path or nil
+  local out, seen, files = {}, {}, {}
+  for _, d in ipairs(defs) do
+    if not seen[d.path .. d.lnum] and (not only or d.path == only) then
+      seen[d.path .. d.lnum] = true
+      files[d.path] = files[d.path] or (function()
+        local f = io.open(vim.fs.joinpath(M.cwd, d.path))
+        if not f then return false end
+        local lines = vim.split(f:read("a") or "", "\n", { plain = true })
+        f:close()
+        if lines[#lines] == "" then lines[#lines] = nil end
+        return lines
+      end)()
+      local lines = files[d.path]
+      if lines then
+        local r = range(lines, d.path, d.lnum - 1)
+        local first, last = r and r[1] + 1 or d.lnum, r and r[2] + 1 or math.min(d.lnum + 19, #lines)
+        local body = vim.list_slice(lines, first, last)
+        if #body > M.MAX then body = vim.list_slice(body, 1, M.MAX); body[#body + 1] = ("… %d more lines, read %s:%d-"):format(last - first - M.MAX + 1, d.path, first + M.MAX) end
+        out[#out + 1] = ("%s:%d-%d\n%s"):format(d.path, first, last, table.concat(body, "\n"))
+        if #out >= 5 then break end -- a name defined all over: its first ones, like symbols caps them
+      end
+    end
+  end
+  if #out == 0 then return word .. (only and ": no definition in " .. only or ": not found in tracked files") end
+  return table.concat(out, "\n")
 end
 
 local TOOLS = {
@@ -105,6 +170,10 @@ local TOOLS = {
     description = "Where a name (function, variable, type) is defined and used in the repo's tracked files: definitions"
       .. " first, then each use as path:line: text. One call instead of a grep and opening files to find the definition.",
     inputSchema = { type = "object", properties = { name = { type = "string" } }, required = { "name" } } },
+  { name = "definition", fn = M.definition, arg = "name",
+    description = "The full source of a name's definitions in the repo (functions, types), each as path:start-end then"
+      .. " its lines. One call instead of finding it and reading the file around it; pass path to pick one file.",
+    inputSchema = { type = "object", properties = { name = { type = "string" }, path = { type = "string", description = "relative to the repo" } }, required = { "name" } } },
 }
 
 -- an answer to msg, or nil for a notification
@@ -115,14 +184,15 @@ function M.handle(msg)
   if msg.method == "initialize" then
     return ok({ protocolVersion = p.protocolVersion or "2025-06-18", capabilities = { tools = vim.empty_dict() },
       serverInfo = { name = "sepal", version = "1" },
-      instructions = "outline a long file before reading it whole; symbols finds where a name is defined and used." })
+      instructions = "Cheaper than grep and reading whole files: symbols finds where a name is defined and used,"
+        .. " definition reads its full source, outline maps a long file before you read only the lines you need." })
   elseif msg.method == "tools/list" then
     return ok({ tools = vim.tbl_map(function(t) return { name = t.name, description = t.description, inputSchema = t.inputSchema } end, TOOLS) })
   elseif msg.method == "tools/call" then
     for _, t in ipairs(TOOLS) do
       if t.name == p.name then
         local a = type(p.arguments) == "table" and p.arguments[t.arg]
-        local done, text, err = pcall(t.fn, type(a) == "string" and a or "")
+        local done, text, err = pcall(t.fn, type(a) == "string" and a or "", p.arguments)
         if not done then text, err = nil, tostring(text) end
         return ok({ content = { { type = "text", text = text or err } }, isError = text == nil })
       end

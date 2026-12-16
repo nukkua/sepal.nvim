@@ -50,7 +50,7 @@ end
 local function acp() return read(T .. "/acp") or "" end
 local function prompts() return read(T .. "/prompts") or "" end
 local function reset()
-  for _, f in ipairs({ "acp", "prompts", "cwd", "outcomes", "startup", "pid", "mcp" }) do os.remove(T .. "/" .. f) end
+  for _, f in ipairs({ "acp", "prompts", "cwd", "outcomes", "startup", "pid", "mcp", "pi" }) do os.remove(T .. "/" .. f) end
   for _, f in ipairs(vim.fn.glob(T .. "/go-*", false, true)) do os.remove(f) end
   for _, k in ipairs({ "SEPAL_EDIT", "SEPAL_FIX", "SEPAL_HOLD", "SEPAL_FAIL", "SEPAL_ASK", "SEPAL_REPLY", "SEPAL_USAGE",
     "SEPAL_ACP_ASK", "SEPAL_ACP_TOOL", "SEPAL_ACP_ROGUE", "SEPAL_ACP_RESULT", "SEPAL_ACP_PLAN", "SEPAL_ACP_VERDICT", "SEPAL_ACP_NOLOAD",
@@ -3394,8 +3394,9 @@ test("every ACP session gets sepal's MCP server: outline and symbols", function(
   eq(vim.trim(read(T .. "/mcp") or ""), "sepal")
   eq(vim.trim(read(T .. "/outcomes") or ""), "ok")
   local notes = require("sepal.contract").notes
-  eq(notes({ kind = "implement", agent = { cmd = { "claude-agent-acp" } } }):find("outline tool") ~= nil, true)
-  eq(notes({ kind = "implement", agent = { cmd = { "pi-acp" } } }):find("outline"), nil) -- it never starts them
+  eq(notes({ kind = "implement", agent = { cmd = { "claude-agent-acp" } } }):find("outline", 1, true) ~= nil, true)
+  eq(notes({ kind = "implement", agent = { cmd = { "pi-acp" } } }):find("definition", 1, true) ~= nil, true) -- pi/pi wires it
+  eq(notes({ kind = "implement", agent = { cmd = { "pi" }, transport = "term" } }):find("outline", 1, true), nil) -- a terminal: no tools
   sh("printf 'local M = {}\\nfunction M.greet(name)\\n  return name\\nend\\nlocal x = M.greet(1)\\nreturn M\\n' > g.lua && git add g.lua")
   local s = require("sepal.transport.acp").servers(work)[1]
   local msgs = {
@@ -3404,6 +3405,8 @@ test("every ACP session gets sepal's MCP server: outline and symbols", function(
     { jsonrpc = "2.0", id = 2, method = "tools/call", params = { name = "outline", arguments = { path = "g.lua" } } },
     { jsonrpc = "2.0", id = 3, method = "tools/call", params = { name = "symbols", arguments = { name = "greet" } } },
     { jsonrpc = "2.0", id = 4, method = "tools/call", params = { name = "outline", arguments = { path = "nope.lua" } } },
+    { jsonrpc = "2.0", id = 5, method = "tools/call", params = { name = "definition", arguments = { name = "greet" } } },
+    { jsonrpc = "2.0", id = 6, method = "tools/call", params = { name = "definition", arguments = { name = "greet", path = "nope.lua" } } },
   }
   local out = vim.system({ s.command, unpack(s.args) }, { stdin = table.concat(vim.tbl_map(vim.json.encode, msgs), "\n") .. "\n", text = true }):wait()
   local got = {}
@@ -3413,7 +3416,27 @@ test("every ACP session gets sepal's MCP server: outline and symbols", function(
   end
   sh("git rm -qf g.lua")
   eq(got, { "sepal", "g.lua: 6 lines\n2: function M.greet(name)",
-    "defined:\ng.lua:2: function M.greet(name)\nused (1):\ng.lua:5: local x = M.greet(1)", "no such file: nope.lua" })
+    "defined:\ng.lua:2: function M.greet(name)\nused (1):\ng.lua:5: local x = M.greet(1)", "no such file: nope.lua",
+    "g.lua:2-4\nfunction M.greet(name)\n  return name\nend", "greet: no definition in nope.lua" })
+end)
+
+test("a pi-acp run spawns pi through sepal's wrapper with the MCP's config in its environment", function()
+  clean(); reset()
+  local bin = T .. "/bin"
+  vim.fn.mkdir(bin, "p")
+  put(bin .. "/pi-acp", "#!/bin/sh\nexec " .. vim.v.progpath .. " --clean -l " .. FIXTURES .. "/fake_acp.lua\n")
+  vim.uv.fs_chmod(bin .. "/pi-acp", 493) -- rwxr-xr-x
+  local C, was, agents = sepal.config(), sepal.config().cmd, sepal.config().agents
+  C.cmd, C.agents = { bin .. "/pi-acp" }, nil
+  run({ "Goal: anything" })
+  C.cmd, C.agents = was, agents
+  local pi = vim.trim(read(T .. "/pi") or "")
+  local wrapper, sepia, mcp = pi:match("^(.-)%|(.-)%|(.*)$")
+  local json = vim.json.decode(mcp or "")
+  eq({ wrapper:match("pi/pi$") ~= nil, sepia, type(json) == "table" and json.args[3]:match("mcp%.lua$") ~= nil and json.env.SEPAL_RTP ~= nil or false },
+    { true, "pi", true })
+  eq(vim.trim(read(T .. "/mcp") or ""), "sepal") -- the session/new offer is unchanged
+  clean()
 end)
 
 print(("%d/%d passed"):format(n - fails, n))

@@ -116,8 +116,7 @@ function M.notes_for(kind)
     return '- Write your verdict to .sepal/verdict.json: { "tasks": [ { "id": <its number>, "ok": true|false, "ask": "<what to ask of it>" } ] }.'
   end
   return "- Write .sepal/result.md (relative to your cwd; it never lands): its first line a one-line summary, then a \"- \" line"
-    .. " per decision the task left open (ending in (path:line) when it is about one line). If you can't write it, end your"
-    .. " reply with the same in the form below."
+    .. " per decision the task left open (ending in (path:line) when it is about one line)." -- its fallback: the last notes
 end
 
 -- a guide's notes: the guideme skill, so the human writes the code from its answer
@@ -150,12 +149,11 @@ Answer in exactly this form (markdown):
 ## Open decisions
 - **<decision>:** <options> — *Recommended: X, because <reason>.*]]
 
--- an ACP agent has sepal's MCP tools (sepal.transport.mcp); unasked, it never calls them (haiku, 2026-12).
--- One whose adapter never starts them isn't told: words for a tool it lacks
+-- an ACP agent has sepal's MCP tools (sepal.transport.mcp); unasked, it never calls them (haiku, 2026-12)
 local function tools(e)
-  local s = require("sepal.session")
-  return s.transport(e) == "acp" and require("sepal.transport.acp").mcp(s.cmd(e))
-    and " A long file: sepal's outline tool first (its functions and their lines), then read only those." or ""
+  return require("sepal.session").transport(e) == "acp"
+    and " Prefer the sepal tools to a grep and reading whole files: symbols/definition find and read a name's"
+      .. " definition, outline maps a long file; then read only the lines you need." or ""
 end
 
 -- what sepal tells the agent besides the task; again: its chat already has them (a reply, a resume)

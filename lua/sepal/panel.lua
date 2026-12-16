@@ -178,7 +178,7 @@ local function card_sig(e, w, now, C, icons_sig)
     tostring(not e.summary and e.task), #(e.assumptions or {}), tostring(e.model),
     tostring(u and u.used), tostring(u and u.limit), tostring(u and u.out),
     tostring(cmd1(e.agent and e.agent.cmd or C.cmd)), tostring(require("sepal").icon(e.status, "?")),
-    tostring(C.retries), tostring(C.sakura), icons_sig }, "\0")
+    tostring(C.retries), tostring(C.sakura), icons_sig, tostring(e.cost), tostring(e.duration) }, "\0")
 end
 
 
@@ -250,6 +250,9 @@ local function card(e, w, now, C, icons_sig)
     add(e.check .. (e.checked == true and " ✔" or e.checked == false and " ✘" or ""),
       e.checked == true and "SepalOk" or e.checked == false and "SepalError" or "SepalDim")
   end
+  if e.cost then add(("$%.2f"):format(e.cost)) end -- only what the agent reported
+  if e.duration then add(e.duration < 60 and e.duration .. "s" or e.duration < 3600 and ("%dm %02ds"):format(e.duration / 60, e.duration % 60)
+    or ("%dh %02dm"):format(e.duration / 3600, e.duration % 3600 / 60)) end
   row(unpack(meta))
   if e.usage then row(bar(e.usage)) end -- its context window, kept after the run
   local s = e.stat
@@ -273,8 +276,9 @@ local function card(e, w, now, C, icons_sig)
   end
   if e.why then para(e.why, "SepalWarn", "", 3) end
   if e.error then para(e.error, "SepalError", "", 3) end
-  if e.summary then para(e.summary, "Normal", "", 3)
-  elseif not inbox.LIVE[e.status] and e.status ~= "queued" then -- nothing said yet: what was asked
+  -- a plan is shown as its tasks: its reply's summary would repeat it (<CR> in the inbox reads it whole)
+  if e.summary and not e.plan then para(e.summary, "Normal", "", 3)
+  elseif not e.plan and not inbox.LIVE[e.status] and e.status ~= "queued" then -- nothing said yet: what was asked
     para(vim.trim((e.task or ""):gsub("^%s*Goal:%s*", ""):gsub("\n.*", "")), "SepalDim", "", 2)
   end
   local n = #(e.assumptions or {})

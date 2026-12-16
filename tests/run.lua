@@ -50,11 +50,11 @@ end
 local function acp() return read(T .. "/acp") or "" end
 local function prompts() return read(T .. "/prompts") or "" end
 local function reset()
-  for _, f in ipairs({ "acp", "prompts", "cwd", "outcomes", "startup", "pid", "mcp", "pi" }) do os.remove(T .. "/" .. f) end
+  for _, f in ipairs({ "acp", "prompts", "cwd", "outcomes", "startup", "pid", "mcp", "pi", "cost" }) do os.remove(T .. "/" .. f) end
   for _, f in ipairs(vim.fn.glob(T .. "/go-*", false, true)) do os.remove(f) end
   for _, k in ipairs({ "SEPAL_EDIT", "SEPAL_FIX", "SEPAL_HOLD", "SEPAL_FAIL", "SEPAL_ASK", "SEPAL_REPLY", "SEPAL_USAGE",
     "SEPAL_ACP_ASK", "SEPAL_ACP_TOOL", "SEPAL_ACP_ROGUE", "SEPAL_ACP_RESULT", "SEPAL_ACP_PLAN", "SEPAL_ACP_VERDICT", "SEPAL_ACP_NOLOAD",
-    "SEPAL_ACP_VERSION", "SEPAL_ACP_NOMODELS", "SEPAL_ACP_LOADFAIL", "SEPAL_ACP_REFUSE" }) do vim.env[k] = nil end
+    "SEPAL_ACP_VERSION", "SEPAL_ACP_NOMODELS", "SEPAL_ACP_LOADFAIL", "SEPAL_ACP_REFUSE", "SEPAL_COST" }) do vim.env[k] = nil end
   local last = require("sepal")._last
   last.kind, last.agent = nil, nil
 end
@@ -796,6 +796,45 @@ test("sepal runs the check itself; when it fails the agent gets the output and t
   eq(file("a.txt"), "fixed\n")
 end)
 
+test("cost: a retry resumes its session, whose cost ACP reports so far: counted once; kept over a restart", function()
+  clean(); reset()
+  vim.env.SEPAL_EDIT, vim.env.SEPAL_FIX, vim.env.SEPAL_COST = [[echo broken > a.txt]], [[echo fixed > a.txt]], "0.25"
+  run({ "Goal: costly", "Done when: grep -q fixed a.txt" })
+  local e = newest()
+  eq({ e.status, e.cost, e.attempts, e.checked }, { "landed", 0.5, 1, true }) -- 0.25 + 0.5 would count the first turn twice
+  assert(type(e.duration) == "number" and e.model, vim.inspect(e))
+  inbox._t.reset()
+  e = newest()
+  eq({ e.cost, e.attempts, e.checked, type(e.duration), type(e.model) }, { 0.5, 1, true, "number", "string" })
+  clean()
+end)
+
+test("cost: r on a resumed session adds only what's new, a new session (no load) adds its own", function()
+  clean(); reset()
+  vim.env.SEPAL_EDIT, vim.env.SEPAL_COST = [[echo one > a.txt]], "0.25"
+  run({ "Goal: replied" })
+  local e = newest()
+  eq(e.cost, 0.25)
+  agent.continue(e, "more")
+  idle()
+  eq(e.cost, 0.5) -- the session's 0.5, not 0.25 + 0.5
+  vim.env.SEPAL_ACP_NOLOAD = "1"
+  agent.continue(e, "again")
+  idle()
+  eq(e.cost, 0.75) -- a new session reports 0.25 of its own
+  clean()
+end)
+
+test("cost: an agent that reports none has none", function()
+  clean(); reset()
+  vim.env.SEPAL_EDIT, vim.env.SEPAL_USAGE = [[echo one > a.txt]], '{"used":1000,"size":200000}'
+  run({ "Goal: free" })
+  local e = newest()
+  eq(e.cost, nil)
+  assert(e.duration, "no duration")
+  clean()
+end)
+
 test("a task whose check keeps failing doesn't land", function()
   clean(); reset()
   vim.env.SEPAL_EDIT = [[echo broken > a.txt]]
@@ -1216,7 +1255,7 @@ test(":Sepal panel shows each task as a card at the right, and redraws with the 
   assert(not lines[1]:find("▐", 1, true) and lines[1]:match("^ %S+ sepal"), lines[1]) -- no mascot: the title at the cards' indent
   assert(lines[6]:match("^ ▎ ✔ carded%s+now$"), lines[6])
   eq(lines[7], " ▎ ✻ opus 5.5") -- the model and its provider's logo, between the name and the status
-  eq(lines[8], " ▎ landed  in your work tree")
+  assert(lines[8]:match("^ ▎ landed  in your work tree · %d+s$"), lines[8]) -- how long its run took
   eq(lines[9], " ▎ 1 file +1 −3")
   eq(lines[10], " ▎ Did it.")
   eq(lines[11], " ▎ · 2 decisions to read")
@@ -2735,6 +2774,20 @@ test("with several running tasks the header names the fullest and says it's the 
   eq(line, " ████████░░ 80% · fullest of 2: big")
 end)
 
+test("the card shows a task's cost and duration, none when the agent reported no cost", function()
+  clean(); reset()
+  vim.cmd("Sepal panel")
+  local l = inbox.list(work)
+  table.insert(l, 1, { id = "c1", root = work, title = "paid", status = "ready", time = os.time(), cost = 0.4567, duration = 125 })
+  table.insert(l, 1, { id = "c2", root = work, title = "free", status = "ready", time = os.time(), duration = 7 })
+  require("sepal.panel").render()
+  local text = table.concat(panel_lines(), "\n")
+  table.remove(l, 1); table.remove(l, 1)
+  vim.cmd("Sepal panel")
+  assert(text:find("· $0.46 · 2m 05s", 1, true), text)
+  assert(text:find("in :Sepal inbox · 7s", 1, true) and select(2, text:gsub("%$", "")) == 1, text)
+end)
+
 test(":Sepal models edits the agents: render, save, persist; an invalid line saves nothing", function()
   clean(); reset()
   local C = sepal.config()
@@ -3148,10 +3201,28 @@ test("an ACP planner's plan.json makes the plan; without one its reply is the fa
   eq(vim.tbl_map(function(p) return { p.title, p.model } end, e.plan), { { "one", "opus" }, { "two" } })
   eq(e.assumptions, { "kept the old API", "no new deps (a.txt:2)" })
   assert(prompts():find(".sepal/plan.json", 1, true), prompts())
+  assert(prompts():find("at most 3 decisions", 1, true), prompts())
   vim.env.SEPAL_ACP_PLAN = "{}"
   local bad = start("Goal: plan it badly", "orchestrate")
   eq(bad.status, "error")
   assert(bad.error:find(".sepal/plan.json isn't a list of tasks", 1, true), bad.error)
+  vim.env.SEPAL_ACP_PLAN = nil -- no file: the reply's Plan: is the fallback
+  put(T .. "/plan_reply", "Plan:\n1. [sonnet] three\n   Goal: do three\n2. [opus] four\n   Goal: do four\n\nAssumptions:\n- one task is enough")
+  vim.env.SEPAL_REPLY = T .. "/plan_reply"
+  local fb = start("Goal: plan it in prose", "orchestrate")
+  eq({ fb.status, fb.plan[1].title, fb.plan[1].model }, { "planned", "three", "sonnet" })
+  eq(#fb.plan, 2)
+  assert(fb.answer:find("one task is enough", 1, true), fb.answer) -- <CR> reads the whole reply
+  -- the panel: a plan shows its tasks, not its reply's summary; a failed plan its error and what the agent said
+  vim.cmd("Sepal panel")
+  require("sepal.panel").render()
+  local text = table.concat(panel_lines(), "\n")
+  vim.cmd("Sepal panel")
+  assert(text:find("[opus] one", 1, true) and text:find("[sonnet] three", 1, true), text)
+  assert(text:find("isn't a list of tasks", 1, true), text)
+  local _, said = text:gsub("Did it%.", "")
+  eq(said, 1, text) -- only the failed plan's card
+  assert(not text:find("Plan:", 1, true), text)
   clean()
 end)
 

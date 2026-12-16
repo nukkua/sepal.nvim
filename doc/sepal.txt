@@ -596,6 +596,10 @@ no reported size there is no bar, only the count, and "no limit: the agent
 reported none". A `term` agent reports none.
 Nothing shows before the agent reports its first usage. The last count
 stays on the card (and is saved) after the task finishes.
+The card's status line also shows the task's cost ("$0.46") and how long
+its runs took ("2m 05s"), saved with it. The cost is usage_update's `cost`
+in USD, the session's total so far: a retry, r or c resuming the session
+adds only what's new, a new session adds its own. No reported cost: none.
 
 ==============================================================================
 6. HEALTH                                                       *sepal-health*

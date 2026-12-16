@@ -197,7 +197,10 @@ function M.notes(e, again)
       "- Only if you couldn't write it, end with the plan in exactly this form instead (it would repeat the file):",
       "Plan:", "1. [model] short title", "   Goal: ...", "   Done when: <command>", "   After: <numbers of earlier tasks it needs; omit when none>", "   Files:", "   - @path",
       "   Context: <optional: lines you read that it needs>", "   - path:start-end what is there",
-      "2. [model] short title", "   ...", "- Either way, end with the decisions a reviewer should know:", "Assumptions:\n- <one per line>\n(or \"Assumptions: none\")" }, "\n")
+      "2. [model] short title", "   ...",
+      "- Either way, your final reply is only this list (after the Plan: if you wrote one), no intro or summary: the plan"
+        .. " is shown, so list at most 3 decisions the user might want to change:",
+      "Assumptions:\n- <one per line>\n(or \"Assumptions: none\")" }, "\n")
   end
   local n = { "", "---", "How to work on this (from sepal, not part of the task):",
     "- You're in a git worktree: edit here, decide instead of asking. Don't commit, push or switch branches.",

@@ -152,6 +152,7 @@ local function finish(e, wt, status, extra)
   local j = jobs[e.id]
   jobs[e.id] = nil
   if j and j.handle then pcall(j.handle.close) end -- a warm start whose run never came: no process left
+  if j and j.t0 then e.duration = (e.duration or 0) + math.floor((vim.uv.now() - j.t0) / 1000 + 0.5) end -- every run's, kept
   if wt and wt ~= e.root then git.remove_worktree(e.root, wt) end -- never your repo itself
   e.status, e.activity = status, nil -- usage stays: the card shows what the run used
   for k, v in pairs(extra or {}) do e[k] = v end
@@ -367,6 +368,7 @@ run = function(e, prompt, wt)
         inbox.save(e.root) -- now, not when it finishes: a quit mid-run keeps the chat for r
       end
       if ev.model then e.model = leveled(e, ev.model) end
+      if not ev.resumed then e.session_cost = nil end -- a new session's cost counts from 0
       -- "claude-opus-5-5" runs as "Opus 5.5" (its default's name): the same model, no warning
       local panel = require("sepal.panel")
       if ev.wanted and ev.model ~= ev.wanted and (not ev.model or panel.model(ev.model):lower() ~= panel.model(ev.wanted):lower()) then
@@ -393,6 +395,11 @@ run = function(e, prompt, wt)
     elseif t == "usage" then
       e.usage = { used = ev.used, limit = type(ev.size) == "number" and ev.size or nil }
       local cost = type(ev.cost) == "table" and ev.cost.currency == "USD" and tonumber(ev.cost.amount)
+      if cost then -- ACP's is the session's so far: a resumed session (a retry, r, c) adds only what's new
+        -- shortcut: a lower one is taken as the agent counting again from 0; one that restarts and climbs past the old total undercounts
+        if cost < (e.session_cost or 0) then e.session_cost = 0 end
+        e.cost, e.session_cost = (e.cost or 0) - (e.session_cost or 0) + cost, cost
+      end
       if C().budget and cost and cost > C().budget and not j.stopped then
         notify(("▲ %s: spent $%.2f, over budget ($%.2f): stopped, what it did is kept · c continues"):format(e.title, cost, C().budget), WARN)
         M.stop(e)
@@ -473,7 +480,7 @@ end
 -- agent warm-started while your work tree was saved (see M.start)
 local function launch(e, prompt, from, warmed)
   if readonly(e.kind) then -- a question or a swarm: read-only, at once; no prepare or slot
-    jobs[e.id] = { btw = true }
+    jobs[e.id] = { btw = true, t0 = vim.uv.now() }
     e.status = "running"
     inbox.changed(e)
     warm(e)
@@ -502,6 +509,7 @@ local function launch(e, prompt, from, warmed)
   local wt = wtdir(e)
   if vim.uv.fs_stat(wt) then git.remove_worktree(e.root, wt) end
   jobs[e.id] = warmed or {} -- from here it counts as running: x stops it, max_running counts it
+  jobs[e.id].t0 = vim.uv.now()
   e.status = "running"
   inbox.changed(e)
   if not jobs[e.id].handle then warm(e) end

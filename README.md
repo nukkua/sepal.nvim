@@ -615,6 +615,11 @@ reports none.
 Nothing shows until the agent reports its first usage. The last count stays on the card (and in the
 inbox store) after the task finishes.
 
+The card's status line also shows what the task cost, e.g. `$0.46`, and how long its runs took, e.g.
+`2m 05s`; both are saved with the task. The cost is the agent's `usage_update` `cost` in USD, which ACP
+reports as the session's total so far: a retry, `r` or `c` that resumes the session adds only what's
+new, one that starts a new session adds its own. An agent that reports no cost shows none.
+
 ## Health
 
 `:checkhealth sepal` checks Neovim, git, `cmd`, `check`, `retries`, `land`, `prepare`,

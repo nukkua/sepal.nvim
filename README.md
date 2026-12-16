@@ -441,8 +441,9 @@ the agent's name) and lists these keys, like the one on top of the inbox. A swar
 rather than overwriting your text.
 
 `:'<,'>Sepal task` puts the selected lines in the task as a `Selection: path:10-20` code block and
-lists the file. With a draft open, the selection is added to it. Closing the window drops the
-draft, so `:Sepal task` always starts a new one.
+lists the file. With a draft open, selections from the same repository are added to it.
+Closing its window drops the draft. If a send fails while another draft is open, the failed
+draft returns after the open draft closes.
 
 A pasted image is saved under `stdpath("cache")/sepal` and listed under `Files:` by its path; the
 agent is allowed to read it. It stays while its task is in the inbox (`r` may need it again) and is

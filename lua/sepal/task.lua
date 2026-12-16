@@ -3,15 +3,13 @@
 local M = require("sepal")
 local C = setmetatable({}, { __index = function(_, k) return M.config()[k] end }) -- setup() replaces the config
 
--- a task that didn't run goes back to the task buffer (below the open draft, if there is one)
-local function giveback(text, kind, agent)
-  local lines = vim.split(text, "\n")
+local function giveback(lines, kind, agent, cwd)
   local b = M.draft()
   if b then
-    vim.api.nvim_buf_set_lines(b, -1, -1, false, vim.list_extend({ "" }, lines))
-    return M.task()
+    return vim.api.nvim_create_autocmd("BufWipeout", { buffer = b, once = true,
+      callback = function() vim.schedule(function() giveback(lines, kind, agent, cwd) end) end })
   end
-  M.task(nil, lines, kind, agent)
+  M.task(nil, lines, kind, agent, cwd)
 end
 
 -- the tasks of this directory's repo, newest first; nil outside a repo
@@ -225,9 +223,9 @@ local function add_file(buf, path)
 end
 
 -- lines first..last of the current buffer as a "Selection:" block, and the file to list (nil if unnamed)
-local function selection(first, last)
+local function selection(first, last, root)
   local name = vim.api.nvim_buf_get_name(0)
-  local path = name ~= "" and vim.fn.fnamemodify(name, ":.") or nil
+  local path = name ~= "" and (root and (vim.fs.relpath(root, name) or name) or vim.fn.fnamemodify(name, ":.")) or nil
   local block = { "Selection: " .. (path and path .. ":" or "lines ") .. first .. (last > first and "-" .. last or ""),
     "```" .. vim.bo.filetype }
   vim.list_extend(block, vim.api.nvim_buf_get_lines(0, first - 1, last, false))
@@ -381,7 +379,7 @@ local LABEL = { implement = "feat", btw = "btw", orchestrate = "swarm", guide = 
 -- they land by themselves, <c-c><c-w>: they wait for L)
 -- ponytail: a range is whole lines; a charwise selection brings its full lines
 -- agent: one of the agents option's (nil: its first)
-function M.task(range, lines, kind, agent)
+function M.task(range, lines, kind, agent, recovered_cwd)
   kind = kind or "implement"
   if agent then -- a stored agent: back to its agents-option entry when that's still it (its name shows)
     for _, x in ipairs(C.agents or {}) do
@@ -389,11 +387,21 @@ function M.task(range, lines, kind, agent)
     end
   end
   local btw = kind == "btw" or kind == "guide" -- a guide is a btw that answers with an implementation guide
-  local block, path
-  if range then block, path = selection(range[1], range[2]) end
   local b = M.draft()
+  local w = b and vim.fn.win_findbuf(b)[1]
+  local block, path
+  if range then
+    local root = require("sepal.git").root
+    local current = root(vim.fn.getcwd())
+    local target = w and vim.fn.win_id2tabwin(w)
+    local draft_cwd = target and (vim.b[b].sepal_recovered_cwd or vim.fn.getcwd(target[2], target[1]))
+    if not b or (current or vim.fn.getcwd()) == (draft_cwd and (root(draft_cwd) or draft_cwd)) then
+      block, path = selection(range[1], range[2], current)
+    else
+      M.notify("the selection is in a different repository from the open draft", vim.log.levels.WARN)
+    end
+  end
   if b then
-    local w = vim.fn.win_findbuf(b)[1] -- only a draft in a window exists (bufhidden=wipe)
     if block then add_selection(b, block, path) end -- a draft is open: the selection joins it
     keys(b)
     return vim.api.nvim_set_current_win(w)
@@ -401,6 +409,7 @@ function M.task(range, lines, kind, agent)
   local buf = vim.api.nvim_create_buf(false, true)
   M._set_draft(buf)
   vim.b[buf].sepal_task, vim.b[buf].sepal_kind = true, kind
+  vim.b[buf].sepal_recovered_cwd = recovered_cwd
   local l, m, name = who(kind, agent)
   vim.b[buf].sepal_who = { l[1], l[2], m or name }
   vim.bo[buf].filetype = "markdown"
@@ -464,15 +473,17 @@ function M.task(range, lines, kind, agent)
   local function send(land)
     local lines, err = M.tidy(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
     if not lines then return M.notify(err, vim.log.levels.WARN) end
+    local cwd = recovered_cwd or vim.fn.getcwd()
     vim.cmd.stopinsert()
     vim.api.nvim_buf_delete(buf, { force = true })
     local text = table.concat(lines, "\n")
-    local function back(why)
-      M.notify(why .. "\nthe task is back in its buffer", vim.log.levels.ERROR)
-      giveback(text, kind, agent)
+    local function back(why, restore_cwd)
+      local where = M.draft() and "the task will return after the open draft closes" or "the task is back in its buffer"
+      M.notify(why .. "\n" .. where, vim.log.levels.ERROR)
+      giveback(lines, kind, agent, restore_cwd)
     end
-    local e, why = require("sepal.agent").start(M.skills(text), vim.fn.getcwd(), land, back, kind, agent)
-    if not e then return back(why) end
+    local e, why = require("sepal.agent").start(M.skills(text), cwd, land, function(err) back(err, cwd) end, kind, agent)
+    if not e then return back(why, recovered_cwd) end
     if e.status == "queued" then return M.notify("queued: " .. e.title .. " · it starts when a running task is done") end
     if btw then return M.notify("asking: " .. e.title .. " · :Sepal open watches") end
     if kind == "orchestrate" then return M.notify("planning: " .. e.title .. " · its tasks wait in :Sepal inbox, s starts them") end

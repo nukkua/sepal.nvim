@@ -403,15 +403,12 @@ run = function(e, prompt, wt)
       if e.activity ~= was then inbox.render_soon() end
     elseif t == "usage" then
       local cost = type(ev.cost) == "table" and ev.cost.currency == "USD" and tonumber(ev.cost.amount)
-<<<<<<< yours
       if cost then -- ACP's is the session's so far: a resumed session (a retry, r, c) adds only what's new
         -- shortcut: a lower one is taken as the agent counting again from 0; one that restarts and climbs past the old total undercounts
         if cost < (e.session_cost or 0) then e.session_cost = 0 end
         e.cost, e.session_cost = (e.cost or 0) - (e.session_cost or 0) + cost, cost
       end
-=======
       e.usage = { used = ev.used, limit = type(ev.size) == "number" and ev.size or nil, cost = cost or nil }
->>>>>>> sepal
       if C().budget and cost and cost > C().budget and not j.stopped then
         notify(("▲ %s: spent $%.2f, over budget ($%.2f): stopped, what it did is kept · c continues"):format(e.title, cost, C().budget), WARN)
         M.stop(e)

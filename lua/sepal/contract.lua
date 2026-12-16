@@ -50,7 +50,8 @@ function M.read_result(wt)
   return summary, decisions
 end
 
--- plan.json: { { title, model, task, after } } as sepal.agent.plan makes them, or nil, why. after:
+-- plan.json: { { title, model, task, after } } as sepal.agent.plan makes them, or nil, why. context:
+-- the lines the planner read, as a Context section a feat's notes say to start from. after:
 -- the earlier tasks (their numbers) it starts after, a later or unknown one is dropped: no cycles
 function M.read_plan(wt)
   local s = read(path(wt, "plan.json"))
@@ -68,6 +69,11 @@ function M.read_plan(wt)
     if #files > 0 then
       task[#task + 1] = "Files:"
       for _, f in ipairs(files) do task[#task + 1] = "- @" .. f:gsub("^@", "") end
+    end
+    local context = vim.tbl_filter(function(c) return type(c) == "string" and vim.trim(c) ~= "" end, type(x.context) == "table" and x.context or {})
+    if #context > 0 then
+      task[#task + 1] = "Context (the planner read these; start here, don't search for them again):"
+      for _, c in ipairs(context) do task[#task + 1] = "- " .. vim.trim(c) end
     end
     local title = type(x.title) == "string" and vim.trim(x.title) ~= "" and vim.trim(x.title) or vim.trim(x.goal)
     local after = vim.tbl_filter(function(k) return type(k) == "number" and k >= 1 and k < i and k % 1 == 0 end, type(x.after) == "table" and x.after or {})
@@ -110,8 +116,10 @@ end
 function M.notes_for(kind)
   if kind == "orchestrate" then
     return "- Write the plan to .sepal/plan.json (relative to your cwd; it isn't part of the work): a JSON list of"
-      .. ' { "title", "goal", "done_when", "model", "files", "after" } objects, one per task ("after": the numbers of'
-      .. ' earlier tasks it needs, omit it when none). sepal checks it: don\'t validate it yourself.'
+      .. ' { "title", "goal", "done_when", "model", "files", "context", "after" } objects, one per task ("context": the'
+      .. ' definitions and lines you already looked up that it needs, as "path:start-end what is there" strings, so its'
+      .. ' agent reads those lines instead of searching; "after": the numbers of earlier tasks it needs, omit it when none).'
+      .. ' sepal checks it: don\'t validate it yourself.'
   elseif kind == "verify" then
     return '- Write your verdict to .sepal/verdict.json: { "tasks": [ { "id": <its number>, "ok": true|false, "ask": "<what to ask of it>" } ] }.'
   end
@@ -181,13 +189,14 @@ function M.notes(e, again)
       M.notes_for("orchestrate"),
       "- Only if you couldn't write it, end with the plan in exactly this form instead (it would repeat the file):",
       "Plan:", "1. [model] short title", "   Goal: ...", "   Done when: <command>", "   After: <numbers of earlier tasks it needs; omit when none>", "   Files:", "   - @path",
+      "   Context: <optional: lines you read that it needs>", "   - path:start-end what is there",
       "2. [model] short title", "   ...", "- Either way, end with the decisions a reviewer should know:", "Assumptions:\n- <one per line>\n(or \"Assumptions: none\")" }, "\n")
   end
   local n = { "", "---", "How to work on this (from sepal, not part of the task):",
     "- You're in a git worktree: edit here, decide instead of asking. Don't commit, push or switch branches.",
     "- Your shell starts in the worktree: never `cd` to its path.",
     "- Read only what the task needs: search before you open files, open the parts you need, don't reread what you've seen."
-      .. tools(e),
+      .. " A Context: section's lines are already found: read them, don't search for them again." .. tools(e),
     "- Match the codebase: its structure, conventions and comment density. The smallest change that fully does the task:"
       .. " no option, abstraction or \"for later\" code nobody asked for." }
   n[#n + 1] = M.notes_for()

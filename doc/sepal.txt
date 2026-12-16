@@ -177,7 +177,10 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              you (answered in the terminal).
              The agent writes `.sepal/result.md` (a summary line, then
              a "- " line per decision), a planner `.sepal/plan.json`
-             (`[{ "title", "goal", "done_when", "model", "files" }]`, an
+             (`[{ "title", "goal", "done_when", "model", "files",
+             "context", "after" }]`; `context`: lines the planner read that
+             the task needs, `path:start-end what is there` each, sent as
+             a Context section its agent reads instead of searching; an
              invalid one is an error) and a verify `.sepal/verdict.json`;
              missing, its reply is read instead. `.sepal/` never lands.
              Btw, guide, swarm and verify runs are in a throwaway worktree
@@ -273,7 +276,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                                                                       *:Sepal*
 :[range]Sepal [task]
                   First pick its kind: `s` swarm, `f` feat (below), `b` btw
-                  or `g` guide. A btw is a question about the project,
+                  or `g` guide; each kind's line says what it does. A btw
+                  is a question about the project,
                   answered on the `btw` model (|sepal-models|), read-only
                   in a throwaway worktree of your work tree (no `prepare`),
                   with no wait for a |sepal-max_running| slot.
@@ -297,7 +301,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   <c-c><c-w> on L). A task the planner put "after"
                   earlier ones (plan.json, `(after 1)` on its line)
                   starts once those have landed, from your work tree
-                  with their changes. A plan with only one task doesn't wait for
+                  with their changes. Each task also gets the lines the
+                  planner read for it ("context" in plan.json) to start
+                  from. A plan with only one task doesn't wait for
                   `s`: the task starts at once, landing the same way. <CR>
                   picks the kind (and agent) picked last again, marked
                   with ●. Any other key cancels. With a draft open, it goes to the draft.

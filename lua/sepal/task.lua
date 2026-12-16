@@ -374,6 +374,11 @@ end
 -- the kinds :Sepal task picks from; the shown names (the kinds stay: saved inboxes, models keys)
 local KINDS = { f = "implement", b = "btw", s = "orchestrate", g = "guide" }
 local LABEL = { implement = "feat", btw = "btw", orchestrate = "swarm", guide = "guide" }
+-- the kind picker's one-liners: short, it's a bottom split
+local DESC = { implement = "changes the code in its own worktree, you land it",
+  btw = "answers a question, nothing changes",
+  orchestrate = "plans the job as tasks, each with its model",
+  guide = "writes a step-by-step guide, you write the code" }
 
 -- :Sepal task: write a task in a buffer above the code, then run it in the background.
 -- <c-c><c-c> runs it and lands it by itself, <c-c><c-w> runs it and has it wait for L,
@@ -627,7 +632,7 @@ end
 local CHOOSE_NS = vim.api.nvim_create_namespace("sepal.choose")
 local function pad(s, w) return s .. (" "):rep(math.max(0, w - vim.api.nvim_strwidth(s))) end
 function M.choose(items, opts)
-  local kw, iw, lw, diw, has_detail = 0, 0, 0, 0, false
+  local kw, iw, lw, diw, has_detail, dw = 0, 0, 0, 0, false, 0
   for _, item in ipairs(items) do
     if not item.sep then
       kw = math.max(kw, vim.api.nvim_strwidth(item.key))
@@ -635,6 +640,7 @@ function M.choose(items, opts)
       lw = math.max(lw, vim.api.nvim_strwidth(item.label))
       if item.detail_icon then diw = math.max(diw, vim.api.nvim_strwidth(item.detail_icon[1])) end
       has_detail = has_detail or (item.detail ~= nil and item.detail ~= "")
+      if item.desc and item.detail then dw = math.max(dw, vim.api.nvim_strwidth(item.detail)) end
     end
   end
   local lines, marks = {}, {}
@@ -664,9 +670,13 @@ function M.choose(items, opts)
             add((" "):rep(diw + 1))
           end
         end
-        add(item.detail, item.detail_hl or "SepalDim")
+        add(item.desc and pad(item.detail, dw) or item.detail, item.detail_hl or "SepalDim")
       else
-        add(item.label, item.label_hl)
+        add(item.desc and pad(item.label, lw) or item.label, item.label_hl)
+      end
+      if item.desc then
+        add("  ")
+        add(item.desc, "SepalDim")
       end
       if item.current then
         add("  ")
@@ -777,7 +787,7 @@ function M.pick(range)
   local agents = C.agents or {}
   local items = {}
   for _, k in ipairs({ "s", "f", "b", "g" }) do
-    local item = { key = k, label = LABEL[KINDS[k]], current = k == last.kind }
+    local item = { key = k, label = LABEL[KINDS[k]], desc = DESC[KINDS[k]], current = k == last.kind }
     if #agents < 2 then
       local l, m, name = who(KINDS[k])
       item.detail_icon, item.detail = l, m or name

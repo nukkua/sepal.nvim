@@ -57,11 +57,12 @@ vim.keymap.set({ "n", "x" }, "<leader>as", ":Sepal task<cr>", { desc = "Agent: n
 vim.keymap.set("n", "<leader>ai", "<cmd>Sepal inbox<cr>", { desc = "Agent: inbox" })
 ```
 
-**2. Write a task.** Select the code you mean (or don't) and press `<leader>as`, then pick what
-kind of task it is: `s` swarm (a bigger job, planned as tasks for an agent swarm, see Swarm), `f`
-feat (a change, below), `b` btw (a question, see Btw) or `g` guide (a guide you code from, see Guide). Each kind shows the logo and model
-of the agent that will run it; with several `agents` you pick the agent next, each shown with its
-logo and model (see Agents). `<CR>` picks the kind (and agent) you picked last, marked with `●`. Any other key cancels. A buffer opens above your code:
+**2. Write a task.** Select the code you mean (or don't) and press `<leader>as`, then pick what kind of task it is:
+`s` swarm (a bigger job, planned as tasks for an agent swarm, see Swarm), `f` feat (a change, below), `b` btw (a
+question, see Btw) or `g` guide (a guide you code from, see Guide). Each kind shows a line saying what it does and the
+logo and model of the agent that will run it; with several `agents` you pick the agent next, each shown with its logo
+and model (see Agents). `<CR>` picks the kind (and agent) you picked last, marked with `●`. Any other key cancels. A
+buffer opens above your code:
 
 ```
 Goal: Finish queued tasks in ThreadPool::shutdown() before stopping, refuse new ones.
@@ -360,7 +361,8 @@ dropped).
 Instead of sepal parsing its reply, such an agent writes files in its worktree's `.sepal/` (it
 never lands, branches or shows in a diff): `result.md` (a summary line, then a `- ` line per
 decision: the `·` lines), a swarm planner's `plan.json` (`[{ "title", "goal", "done_when", "model",
-"files" }]`; one that is invalid is an error, `r` asks again; a model none of your agents has runs on the
+"files", "context", "after" }]`; `context`: the lines the planner already read that the task needs, each
+`path:start-end what is there`, sent as a `Context` section its agent reads instead of searching again; one that is invalid is an error, `r` asks again; a model none of your agents has runs on the
 default, said in its assumptions) and a verify's `verdict.json`. When
 one is missing, its reply is read instead (a `Plan:` list, `Assumptions:` lines). Btw, guide, swarm and verify runs are
 read-only: in a throwaway worktree of your work tree (removed after), so your repo stays as it is

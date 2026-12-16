@@ -2551,13 +2551,15 @@ test(":Sepal task shows who works on it: each kind's or agent's provider logo an
   sepal.pick()
   local btw = draft()
   eq(#shots, 1)
-  eq(shots[1].lines, { "  s  swarm  ◇ nvim", "  f  feat   ✻ opus 5.5",
-    "  b  btw    ✻ sonnet", "  g  guide  ◇ nvim" }) -- no model: the cmd's name
+  eq(shots[1].lines, { "  s  swarm  ◇ nvim      plans the job as tasks, each with its model",
+    "  f  feat   ✻ opus 5.5  changes the code in its own worktree, you land it",
+    "  b  btw    ✻ sonnet    answers a question, nothing changes",
+    "  g  guide  ◇ nvim      writes a step-by-step guide, you write the code" }) -- no model: the cmd's name
   eq({ shots[1].title, shots[1].config.relative }, { "sepal", "" })
   eq(shots[1].wrap, false)
   eq(vim.tbl_contains(marked_texts(shots[1], 0, "SepalAccent"), "s"), true)
   eq(vim.tbl_contains(marked_texts(shots[1], 1, "SepalClaude"), "✻"), true)
-  eq(vim.tbl_contains(marked_texts(shots[1], 0, "SepalDim"), "nvim"), true)
+  eq(vim.tbl_contains(marked_texts(shots[1], 0, "SepalDim"), "plans the job as tasks, each with its model"), true)
   picker_closed(shots[1])
   sepal.setup({ agents = { { cmd = "claude", name = "claude" },
     { cmd = "pi", model = "devin/fusion", name = "fusion review" }, { cmd = "pi", model = "devin/fusion:high" },
@@ -2572,7 +2574,10 @@ test(":Sepal task shows who works on it: each kind's or agent's provider logo an
   local gpt = draft()
   sepal.setup({ models = {} }); sepal.config().agents = nil
   eq(#shots, 2)
-  eq(shots[1].lines, { "  s  swarm", "  f  feat", "  b  btw  ●", "  g  guide" }) -- b, picked above
+  eq(shots[1].lines, { "  s  swarm  plans the job as tasks, each with its model",
+    "  f  feat   changes the code in its own worktree, you land it",
+    "  b  btw    answers a question, nothing changes  ●",
+    "  g  guide  writes a step-by-step guide, you write the code" }) -- b, picked above
   eq(shots[2].lines, { "  1  ✻ claude", "  2  ❖ fusion review  fusion",
     "  3  ❖ pi-acp" .. (" "):rep(9) .. "fusion high", "  t  ֎ pi-acp" .. (" "):rep(9) .. "gpt 5",
     "  5  π pi-acp", "  6  ✻ opus" .. (" "):rep(11) .. "opus 5.5" })
@@ -2586,6 +2591,20 @@ test(":Sepal task shows who works on it: each kind's or agent's provider logo an
   eq(vim.tbl_contains(marked_texts(shots[2], 1, "SepalDim"), "fusion"), true)
   picker_closed(shots[2])
   eq({ btw, gpt }, { { "✻", "SepalClaude", " sonnet" }, { "֎", "SepalOpenai", " gpt 5" } })
+end)
+
+test(":Sepal task's kind picker says what each kind does", function()
+  clean(); reset()
+  sepal.setup()
+  local shots = picker_shots({ "b" })
+  sepal.pick()
+  if task_buf() then vim.api.nvim_buf_delete(task_buf(), { force = true }) end
+  eq(#shots, 1)
+  local text = table.concat(shots[1].lines, "\n")
+  for _, d in ipairs({ "changes the code in its own worktree, you land it", "answers a question, nothing changes",
+    "plans the job as tasks, each with its model", "writes a step-by-step guide, you write the code" }) do
+    assert(text:find(d, 1, true), d)
+  end
 end)
 
 test("the picker closes its split and buffer when getcharstr is interrupted", function()
@@ -2900,9 +2919,11 @@ test("contract: plan.json and result.md are read, a bad plan says why", function
   local contract = require("sepal.contract")
   eq(contract.read_plan(wt), nil)
   vim.fn.mkdir(wt .. "/.sepal", "p")
-  put(wt .. "/.sepal/plan.json", '[{"title":"one","goal":"do one","done_when":"make t","model":"opus","files":["a.txt"]},{"goal":"do two","model":"default"}]')
+  put(wt .. "/.sepal/plan.json", '[{"title":"one","goal":"do one","done_when":"make t","model":"opus","files":["a.txt"]},{"goal":"do two","model":"default"},'
+    .. '{"goal":"do three","files":["b.txt"],"context":["b.txt:3-9 M.f, the loop",4]}]')
   eq(contract.read_plan(wt), { { title = "one", model = "opus", task = "Goal: do one\nDone when: make t\nFiles:\n- @a.txt" },
-    { title = "do two", task = "Goal: do two" } })
+    { title = "do two", task = "Goal: do two" },
+    { title = "do three", task = "Goal: do three\nFiles:\n- @b.txt\nContext (the planner read these; start here, don't search for them again):\n- b.txt:3-9 M.f, the loop" } })
   put(wt .. "/.sepal/plan.json", '[{"title":"no goal"}]')
   eq({ contract.read_plan(wt) }, { nil, ".sepal/plan.json: task 1 has no goal" })
   -- a plan's models against your agents': none configured, any goes; else a case slip is theirs, the rest default

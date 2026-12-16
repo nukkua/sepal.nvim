@@ -384,7 +384,7 @@ vim.o.statusline = "%f %= %{v:lua.require'sepal'.status()}"
 | `:Sepal open`        | watch the newest running task or task with a chat, in its agent         |
 | `:Sepal stop`        | stop running and queued tasks, and close their chats                    |
 | `:Sepal models`      | edit the `agents` as a buffer: one line per agent, `:w` saves and keeps them (agents.json) |
-| `:Sepal qf`          | the quickfix list as a planned swarm: one task per file, with its lines (`s` swarms it) |
+| `:Sepal qf`          | plan a swarm from valid quickfix entries for files in this repo: one task per file (`s` swarms it) |
 | `:Sepal weigh`       | in a task review, weigh the hunks against its check (again to cancel) |
 | `:Sepal clean`       | drop landed, no changes, undone, stopped, interrupted, answered and swarmed tasks |
 

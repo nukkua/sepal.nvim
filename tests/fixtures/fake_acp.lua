@@ -3,7 +3,7 @@
 -- A turn: a tool call on a.txt, $SEPAL_EDIT run in its cwd ($SEPAL_FIX instead in a loaded
 -- session), usage, then its reply in two chunks: "Did it." and its assumptions.
 -- $SEPAL_FAIL=start: "boom" and exit 1 before answering; =quit: exit 1 mid-turn.
--- $SEPAL_HOLD: after its tool call it waits for $SEPAL_T/go (a test's go()), or a session/cancel.
+-- $SEPAL_HOLD: after its tool call it waits for $SEPAL_T/go-<worktree basename>, or a session/cancel.
 -- $SEPAL_ASK: asks to run a command outside its worktree first (needs you under "worktree").
 -- $SEPAL_REPLY: a file whose text is its reply instead. $SEPAL_USAGE: a usage_update's JSON (none without it).
 -- $SEPAL_ACP_ASK=path: asks to edit path (relative: in its cwd) and writes it if allowed (the
@@ -92,8 +92,9 @@ local function turn(m)
     update(usage)
   end
   if env("SEPAL_HOLD") then
-    vim.wait(3600000, function() return cancelled or vim.uv.fs_stat(T .. "/go") ~= nil end, 5)
-    if not cancelled then os.remove(T .. "/go") end
+    local release = T .. "/go-" .. vim.fs.basename(cwd)
+    vim.wait(3600000, function() return cancelled or vim.uv.fs_stat(release) ~= nil end, 5)
+    if not cancelled then assert(os.remove(release)) end
   end
   if cancelled then return send({ id = m.id, result = { stopReason = "cancelled" } }) end
   if env("SEPAL_FAIL") == "quit" then os.exit(1) end

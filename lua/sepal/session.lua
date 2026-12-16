@@ -681,10 +681,10 @@ function M.land(e, auto)
   local a, z = e.base, e.result
   landing[e.id] = "being landed"
   local done_ = sepal().progress(e.title .. ": landing")
-  git.plan_bg(e.root, a, z, function(changes)
+  git.plan_bg(e.root, a, z, function(changes, err)
     landing[e.id] = nil
     done_(true)
-    if not changes then return notify("not landed: " .. e.title .. ": your files kept changing · L tries again", WARN) end
+    if not changes then return notify("not landed: " .. e.title .. ": " .. (err or "your files kept changing · L tries again"), WARN) end
     if e.base ~= a or e.result ~= z or e.status == "landed" or M.running(e) then
       return notify("not landed: " .. e.title .. ": it changed meanwhile", WARN)
     end
@@ -722,10 +722,10 @@ function M.undo(e)
   local l = e.landed
   landing[e.id] = "being taken back"
   local done_ = sepal().progress(e.title .. ": taking back")
-  git.plan_bg(e.root, l.to, l.from, function(changes)
+  git.plan_bg(e.root, l.to, l.from, function(changes, err)
     landing[e.id] = nil
     done_(true)
-    if not changes then return notify("not taken back: " .. e.title .. ": your files kept changing · U tries again", WARN) end
+    if not changes then return notify("not taken back: " .. e.title .. ": " .. (err or "your files kept changing · U tries again"), WARN) end
     if e.landed ~= l or M.running(e) then return notify("not taken back: " .. e.title .. ": it changed meanwhile", WARN) end
     local bufs = bufs_by_name()
     local unsaved, conflicts = {}, {}

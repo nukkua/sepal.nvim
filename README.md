@@ -361,8 +361,9 @@ dropped).
 Instead of sepal parsing its reply, such an agent writes files in its worktree's `.sepal/` (it
 never lands, branches or shows in a diff): `result.md` (a summary line, then a `- ` line per
 decision: the `·` lines), a swarm planner's `plan.json` (`[{ "title", "goal", "done_when", "model",
-"files", "context", "after" }]`; `context`: the lines the planner already read that the task needs, each
-`path:start-end what is there`, sent as a `Context` section its agent reads instead of searching again; one that is invalid is an error, `r` asks again; a model none of your agents has runs on the
+"files", "context", "shared", "after" }]`; `context`: the lines the planner already read that the task needs, each
+`path:start-end what is there`, sent as a `Context` section its agent reads instead of searching again; `shared`
+(optional): the signatures, names and formats it shares with other tasks, sent as a `Shared` section to keep exactly; one that is invalid is an error, `r` asks again; a model none of your agents has runs on the
 default, said in its assumptions) and a verify's `verdict.json`. When
 one is missing, its reply is read instead (a `Plan:` list, `Assumptions:` lines). Btw, guide, swarm and verify runs are
 read-only: in a throwaway worktree of your work tree (removed after), so your repo stays as it is

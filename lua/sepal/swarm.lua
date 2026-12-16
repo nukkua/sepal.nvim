@@ -24,8 +24,21 @@ local function plan_summary(plan)
 end
 M.plan_summary = plan_summary
 
--- the task that item i of e's plan becomes: its own text, e's check when it has none, and the
--- plan's other tasks, so it sticks to its part
+-- e's request as the goal its tasks share: without its Done when and Files, each task has its own
+local function overall(task)
+  local out, files = {}, false
+  for l in vim.gsplit(task, "\n") do
+    if l:match("^%s*Files:%s*$") then files = true
+    elseif not (files and l:match("^%s*[-*]%s")) then
+      files = false
+      if not l:match("^%s*Done when:") then out[#out + 1] = l end
+    end
+  end
+  return vim.trim(table.concat(out, "\n"))
+end
+
+-- the task that item i of e's plan becomes: its own text, e's check when it has none, the plan's
+-- request as context and its other tasks, so it sticks to its part
 function M.subtask(e, i)
   local plan = e.plan
   local t = plan[i].task
@@ -35,6 +48,8 @@ function M.subtask(e, i)
     local o = { "", ("Part of a plan, task %d of %d (%s: do only this one):"):format(i, #plan, after
       and "it starts once tasks " .. table.concat(after, ", ") .. " have landed, their changes are in your worktree" or "the others run in parallel") }
     for k, p in ipairs(plan) do o[#o + 1] = ("%d. %s"):format(k, p.title) end
+    local goal = e.task and overall(e.task) or ""
+    if goal ~= "" then vim.list_extend(o, { "", "The overall goal, only as context (do only your part):", goal }) end
     t = t .. "\n" .. table.concat(o, "\n")
   end
   return t

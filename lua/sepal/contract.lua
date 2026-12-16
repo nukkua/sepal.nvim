@@ -75,6 +75,12 @@ function M.read_plan(wt)
       task[#task + 1] = "Context (the planner read these; start here, don't search for them again):"
       for _, c in ipairs(context) do task[#task + 1] = "- " .. vim.trim(c) end
     end
+    local shared = type(x.shared) == "string" and { x.shared } or type(x.shared) == "table" and x.shared or {}
+    shared = vim.tbl_filter(function(c) return type(c) == "string" and vim.trim(c) ~= "" end, shared)
+    if #shared > 0 then
+      task[#task + 1] = "Shared (other tasks rely on these: keep them exactly):"
+      for _, c in ipairs(shared) do task[#task + 1] = "- " .. vim.trim(c) end
+    end
     local title = type(x.title) == "string" and vim.trim(x.title) ~= "" and vim.trim(x.title) or vim.trim(x.goal)
     local after = vim.tbl_filter(function(k) return type(k) == "number" and k >= 1 and k < i and k % 1 == 0 end, type(x.after) == "table" and x.after or {})
     out[i] = { title = title, model = M.model_of(type(x.model) == "string" and x.model or nil), task = table.concat(task, "\n"),
@@ -116,9 +122,10 @@ end
 function M.notes_for(kind)
   if kind == "orchestrate" then
     return "- Write the plan to .sepal/plan.json (relative to your cwd; it isn't part of the work): a JSON list of"
-      .. ' { "title", "goal", "done_when", "model", "files", "context", "after" } objects, one per task ("context": the'
+      .. ' { "title", "goal", "done_when", "model", "files", "context", "shared", "after" } objects, one per task ("context": the'
       .. ' definitions and lines you already looked up that it needs, as "path:start-end what is there" strings, so its'
-      .. ' agent reads those lines instead of searching; "after": the numbers of earlier tasks it needs, omit it when none).'
+      .. ' agent reads those lines instead of searching; "shared": the signatures, names and formats it shares with other'
+      .. ' tasks and must keep exactly, as strings, omit it when none; "after": the numbers of earlier tasks it needs, omit it when none).'
       .. ' sepal checks it: don\'t validate it yourself.'
   elseif kind == "verify" then
     return '- Write your verdict to .sepal/verdict.json: { "tasks": [ { "id": <its number>, "ok": true|false, "ask": "<what to ask of it>" } ] }.'

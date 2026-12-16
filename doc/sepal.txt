@@ -303,7 +303,10 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   starts once those have landed, from your work tree
                   with their changes. Each task also gets the lines the
                   planner read for it ("context" in plan.json) to start
-                  from. A plan with only one task doesn't wait for
+                  from, the signatures, names and formats it shares with
+                  the others ("shared", optional), and your request as
+                  the overall goal, without its Done when and Files.
+                  A plan with only one task doesn't wait for
                   `s`: the task starts at once, landing the same way. <CR>
                   picks the kind (and agent) picked last again, marked
                   with ●. Any other key cancels. With a draft open, it goes to the draft.

@@ -2253,6 +2253,10 @@ test("a plan is read from the end of an orchestrate's reply: each task, its mode
   eq(agent.subtask(e, 1), plan[1].task .. "\n\nPart of a plan, task 1 of 3 (the others run in parallel: do only this one):"
     .. "\n1. Shout two\n2. add b\n3. docs")
   eq(vim.split(agent.subtask(e, 2), "\n")[3], "Done when: make test") -- the orchestrate's check when it has none
+  -- the request as the overall goal, without its Done when and Files
+  e.task = "Goal: shout\nDone when: make all\nFiles:\n- @a.txt\n- @b.txt\nConstraints:\n- short"
+  local s = agent.subtask(e, 3)
+  assert(vim.endswith(s, "\n3. docs\n\nThe overall goal, only as context (do only your part):\nGoal: shout\nConstraints:\n- short"), s)
 end)
 
 test("the orchestrate demo's self-check passes (tests/demo.lua, when it is there)", function()
@@ -2924,6 +2928,11 @@ test("contract: plan.json and result.md are read, a bad plan says why", function
   eq(contract.read_plan(wt), { { title = "one", model = "opus", task = "Goal: do one\nDone when: make t\nFiles:\n- @a.txt" },
     { title = "do two", task = "Goal: do two" },
     { title = "do three", task = "Goal: do three\nFiles:\n- @b.txt\nContext (the planner read these; start here, don't search for them again):\n- b.txt:3-9 M.f, the loop" } })
+  -- "shared": the names other tasks rely on, a string or a list
+  put(wt .. "/.sepal/plan.json", '[{"goal":"add f","shared":["M.f(a, b) returns a string",3]},{"goal":"use f","shared":"M.f"}]')
+  eq(vim.tbl_map(function(p) return p.task end, contract.read_plan(wt)), {
+    "Goal: add f\nShared (other tasks rely on these: keep them exactly):\n- M.f(a, b) returns a string",
+    "Goal: use f\nShared (other tasks rely on these: keep them exactly):\n- M.f" })
   put(wt .. "/.sepal/plan.json", '[{"title":"no goal"}]')
   eq({ contract.read_plan(wt) }, { nil, ".sepal/plan.json: task 1 has no goal" })
   -- a plan's models against your agents': none configured, any goes; else a case slip is theirs, the rest default

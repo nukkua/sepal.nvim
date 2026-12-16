@@ -3256,6 +3256,31 @@ test("README and doc/sepal.txt list every option with its default", function()
   end
 end)
 
+test("a planner JSON null does not silently shrink the plan", function()
+  clean(); reset()
+  vim.env.SEPAL_ACP_PLAN = '[{"goal":"one"},null]'
+  local json = start("Goal: reject null", "orchestrate")
+  eq({ json.status, #inbox.list(work) }, { "error", 1 })
+  reset(); clean()
+end)
+
+test("a prose plan with no goal does not auto-start", function()
+  clean(); reset()
+  local reply = T .. "/blank-plan"
+  vim.fn.writefile({ "Plan:", "1. [default]", "   Goal:" }, reply)
+  vim.env.SEPAL_REPLY = reply
+  local prose = start("Goal: reject blank goal", "orchestrate")
+  eq({ prose.status, #inbox.list(work) }, { "error", 1 })
+  reset(); clean()
+end)
+
+test("a verifier verdict needs a boolean ok value", function()
+  local path = T .. "/bad-verdict/.sepal"
+  vim.fn.mkdir(path, "p")
+  vim.fn.writefile({ '{"tasks":[{"id":1,"ok":"false","ask":"Fix the regression"}]}' }, path .. "/verdict.json")
+  eq(require("sepal.contract").read_verdict(T .. "/bad-verdict"), nil)
+end)
+
 print(("%d/%d passed"):format(n - fails, n))
 vim.fn.delete(T, "rf")
 os.exit(fails == 0 and 0 or 1)

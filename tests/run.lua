@@ -3295,6 +3295,13 @@ test("gG shows a swarm's plan as a graph: a column per step, separable tasks sid
   assert(text:find("╭─ 3 · add c", 1, true) and not text:find("Goal:", 1, true), text) -- its title on top, what it does inside
   assert(text:find("│ ✻ sonnet · planned", 1, true) and text:find("┬", 1, true), text) -- the planner's box, its model
   assert(row:find("^%s*├─▶│ ◇ default") and text:find("╰─▶│ ✻ opus · planned", 1, true), text) -- its rail into each first-column task
+  -- the model and the status stand out from their box
+  local hl = {}
+  for _, m in ipairs(vim.api.nvim_buf_get_extmarks(b, -1, 0, -1, { details = true })) do
+    local l = vim.api.nvim_buf_get_lines(b, m[2], m[2] + 1, false)[1]
+    hl[l:sub(m[3] + 1, m[4].end_col)] = m[4].hl_group
+  end
+  eq(hl.opus, "SepalPanelTitle"); eq(hl.sonnet, "SepalPanelTitle"); eq(hl.planned, "SepalReady")
   vim.cmd("normal q")
   eq(#vim.api.nvim_list_tabpages(), tabs)
   clean()

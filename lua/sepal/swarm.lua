@@ -136,6 +136,7 @@ end
 -- The planner sits above rather than in a column of its own: three columns of boxes don't fit in 80
 local GHL = { landed = "SepalOk", ready = "SepalOk", swarmed = "SepalOk", running = "SepalAccent", checking = "SepalAccent", queued = "SepalAccent",
   failed = "SepalError", error = "SepalError", needs = "SepalWarn", waiting = "SepalDim", planned = "SepalDim" }
+local SHL = { planned = "SepalReady", waiting = "SepalWarn", gone = "SepalWarn" } -- a status word where its box is dim
 local W, H, R = 36, 7, 3 -- a box's width and height, the rail's width
 local function cut(s, w) -- s cut to w columns, with … when it was longer
   if vim.fn.strdisplaywidth(s) <= w then return s end
@@ -178,7 +179,15 @@ local function draw(b, e)
     body[row] = r
     return r
   end
-  local function model_row(logo, m, st) return "│ " .. fit(logo .. " " .. cut(m, W - 8 - vim.fn.strdisplaywidth(logo .. st)) .. " · " .. st) .. " │" end
+  -- the row and its marks from col: the logo, the model in bold, the status in its own color, set apart from the box
+  local function model_row(logo, lhl, m, st)
+    m = cut(m, W - 8 - vim.fn.strdisplaywidth(logo .. st))
+    local a = #"│ " + #logo + 1
+    return "│ " .. fit(logo .. " " .. m .. " · " .. st) .. " │", function(row, col)
+      return { { row, col + #"│ ", col + a - 1, lhl, 200 }, { row, col + a, col + a + #m, "SepalPanelTitle", 200 },
+        { row, col + a + #m + #" · ", col + a + #m + #" · " + #st, SHL[st] or GHL[st] or "SepalDim", 200 } }
+    end
+  end
   local chained = #vim.tbl_filter(function(p) return p.after end, plan)
   local head = { ("%s · %s"):format(e.title, plan_summary(plan)),
     ("%d separable, %d after others · %s · q closes"):format(#plan - chained, chained, e.status) }
@@ -194,7 +203,8 @@ local function draw(b, e)
       local label = cut(i .. " · " .. (p.title or ""), W - 6)
       local box = { "╭─ " .. label .. " " .. ("─"):rep(W - 5 - vim.fn.strdisplaywidth(label)) .. "╮" }
       for _, l in ipairs(wrap(does, 3)) do box[#box + 1] = "│ " .. l .. " │" end
-      box[#box + 1] = model_row(logo, p.model and panel.model(p.model) or "default", st)
+      local mrow, mmarks = model_row(logo, lhl, p.model and panel.model(p.model) or "default", st)
+      box[#box + 1] = mrow
       box[#box + 1] = "│ " .. fit(p.after and "after " .. table.concat(p.after, ", ") or "separable") .. " │"
       box[#box + 1] = "╰" .. ("─"):rep(W - 2) .. "╯"
       for k, l in ipairs(box) do
@@ -204,7 +214,7 @@ local function draw(b, e)
         cur = cur .. (" "):rep(R + (c == 1 and 0 or (c - 1) * (W + 5) - 5) - vim.fn.strdisplaywidth(cur))
         local s = #cur + #pre
         hls[#hls + 1] = { row, s, s + #l, GHL[st] or "SepalDim" }
-        if k == 5 then hls[#hls + 1] = { row, s + #"│ ", s + #"│ " + #logo, lhl, 200 } end
+        if k == 5 then vim.list_extend(hls, mmarks(row, s)) end
         body[row], n = cur .. pre .. l, math.max(n, row)
       end
     end
@@ -213,8 +223,9 @@ local function draw(b, e)
   -- the planner: its title, logo, model and status, the rail leaving from the middle of its bottom
   local plogo, plhl, pname = panel.who(e, C())
   local label = cut(e.title or "", W - 6)
-  local pbox = { "╭─ " .. label .. " " .. ("─"):rep(W - 5 - vim.fn.strdisplaywidth(label)) .. "╮",
-    model_row(plogo, pname, e.status), "╰" .. ("─"):rep(W / 2 - 1) .. "┬" .. ("─"):rep(W / 2 - 2) .. "╯" }
+  local prow, pmarks = model_row(plogo, plhl, pname, e.status)
+  local pbox = { "╭─ " .. label .. " " .. ("─"):rep(W - 5 - vim.fn.strdisplaywidth(label)) .. "╮", prow,
+    "╰" .. ("─"):rep(W / 2 - 1) .. "┬" .. ("─"):rep(W / 2 - 2) .. "╯" }
   -- centered in its window: each header line, the boxes as one block, all of it top to bottom
   local w = vim.fn.bufwinid(b)
   local ww, wh = w ~= -1 and vim.api.nvim_win_get_width(w) or 0, w ~= -1 and vim.api.nvim_win_get_height(w) or 0
@@ -237,7 +248,7 @@ local function draw(b, e)
   for k, l in ipairs(pbox) do
     lines[#lines + 1] = ind .. l
     marks[#marks + 1] = { #lines - 1, #ind, #ind + #l, GHL[e.status] or "SepalDim" }
-    if k == 2 then marks[#marks + 1] = { #lines - 1, #ind + #"│ ", #ind + #"│ " + #plogo, plhl, 200 } end
+    if k == 2 then vim.list_extend(marks, pmarks(#lines - 1, #ind)) end
   end
   local cn = "╭" .. ("─"):rep(px + W / 2 - 1) .. "╯"
   lines[#lines + 1] = bp .. cn

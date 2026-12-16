@@ -373,8 +373,11 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                     s     start a planned swarm: one task per item of
                           its plan, each with its model, all from one
                           snapshot of your work tree
-                    G     a swarm's plan as a graph in a tab of its
-                          own (also |:Sepal-graph|): a column per step,
+                    gG    a swarm's plan as a graph in a tab of its
+                          own (also |:Sepal-graph|): the planner's box
+                          on top (its logo, model and status) with
+                          arrows down to the tasks it starts at once,
+                          then a column per step,
                           tasks side by side in one are separable, each
                           with what its agent will do, its logo, model
                           and status, centered; q closes
@@ -490,7 +493,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   in the same Neovim session.
                                                               *:Sepal-graph*
 :Sepal graph      The newest planned or swarmed swarm's plan as a graph,
-                  in a tab of its own (G in the inbox), redrawn as its
+                  in a tab of its own (gG in the inbox), redrawn as its
                   tasks move.
 :Sepal stop       Stop every running or queued task.
 :Sepal clean      Drop the tasks that are over: landed, no changes, undone,

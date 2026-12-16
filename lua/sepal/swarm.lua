@@ -129,12 +129,14 @@ function M.cascade(t)
   end
 end
 
--- G (:Sepal graph): e's plan as a graph in a tab of its own, centered: a column per step, each task
--- after the ones it needs; side by side in a column they're separable. A box says what its agent
--- will do, with its logo, model and status. Redrawn as its tasks move and on resize, q closes
-local GHL = { landed = "SepalOk", ready = "SepalOk", running = "SepalAccent", checking = "SepalAccent", queued = "SepalAccent",
+-- gG (:Sepal graph): e's plan as a graph in a tab of its own, centered: the planner's box on top (its
+-- logo, model and status), a rail from it to each task of the first column, then a column per step,
+-- each task after the ones it needs; side by side in a column they're separable. A box says what its
+-- agent will do, with its logo, model and status. Redrawn as its tasks move and on resize, q closes.
+-- The planner sits above rather than in a column of its own: three columns of boxes don't fit in 80
+local GHL = { landed = "SepalOk", ready = "SepalOk", swarmed = "SepalOk", running = "SepalAccent", checking = "SepalAccent", queued = "SepalAccent",
   failed = "SepalError", error = "SepalError", needs = "SepalWarn", waiting = "SepalDim", planned = "SepalDim" }
-local W, H = 36, 7 -- a box's width and height
+local W, H, R = 36, 7, 3 -- a box's width and height, the rail's width
 local function cut(s, w) -- s cut to w columns, with … when it was longer
   if vim.fn.strdisplaywidth(s) <= w then return s end
   while vim.fn.strdisplaywidth(s) > w - 1 do s = vim.fn.strcharpart(s, 0, vim.fn.strchars(s) - 1) end
@@ -168,6 +170,15 @@ local function draw(b, e)
     table.insert(cols[depth[i]], i)
   end
   local body, hls, n = {}, {}, 0
+  local last = (#(cols[1] or {}) - 1) * (H + 1) + 5 -- the first column's last model row, where the rail ends
+  local function rail(row) -- row's start: the rail from the planner, an arrow into each model row of the first column
+    if body[row] then return body[row] end
+    local r = row > last and "" or (row - 5) % (H + 1) == 0 and row >= 5 and (row == last and "╰─▶" or "├─▶") or "│  "
+    if r ~= "" then hls[#hls + 1] = { row, 0, #r, "SepalDim" } end
+    body[row] = r
+    return r
+  end
+  local function model_row(logo, m, st) return "│ " .. fit(logo .. " " .. cut(m, W - 8 - vim.fn.strdisplaywidth(logo .. st)) .. " · " .. st) .. " │" end
   local chained = #vim.tbl_filter(function(p) return p.after end, plan)
   local head = { ("%s · %s"):format(e.title, plan_summary(plan)),
     ("%d separable, %d after others · %s · q closes"):format(#plan - chained, chained, e.status) }
@@ -183,15 +194,14 @@ local function draw(b, e)
       local label = cut(i .. " · " .. (p.title or ""), W - 6)
       local box = { "╭─ " .. label .. " " .. ("─"):rep(W - 5 - vim.fn.strdisplaywidth(label)) .. "╮" }
       for _, l in ipairs(wrap(does, 3)) do box[#box + 1] = "│ " .. l .. " │" end
-      box[#box + 1] = "│ " .. fit(logo .. " " .. cut(p.model and panel.model(p.model) or "default",
-        W - 8 - vim.fn.strdisplaywidth(logo .. st)) .. " · " .. st) .. " │"
+      box[#box + 1] = model_row(logo, p.model and panel.model(p.model) or "default", st)
       box[#box + 1] = "│ " .. fit(p.after and "after " .. table.concat(p.after, ", ") or "separable") .. " │"
       box[#box + 1] = "╰" .. ("─"):rep(W - 2) .. "╯"
       for k, l in ipairs(box) do
         local row = (r - 1) * (H + 1) + k
         local pre = c == 1 and "" or (k == 5 and p.after and " ──▶ " or "     ")
-        local cur = body[row] or ""
-        cur = cur .. (" "):rep((c == 1 and 0 or (c - 1) * (W + 5) - 5) - vim.fn.strdisplaywidth(cur))
+        local cur = rail(row)
+        cur = cur .. (" "):rep(R + (c == 1 and 0 or (c - 1) * (W + 5) - 5) - vim.fn.strdisplaywidth(cur))
         local s = #cur + #pre
         hls[#hls + 1] = { row, s, s + #l, GHL[st] or "SepalDim" }
         if k == 5 then hls[#hls + 1] = { row, s + #"│ ", s + #"│ " + #logo, lhl, 200 } end
@@ -199,14 +209,19 @@ local function draw(b, e)
       end
     end
   end
-  for k = 1, n do body[k] = body[k] or "" end
+  for k = 1, n do rail(k) end
+  -- the planner: its title, logo, model and status, the rail leaving from the middle of its bottom
+  local plogo, plhl, pname = panel.who(e, C())
+  local label = cut(e.title or "", W - 6)
+  local pbox = { "╭─ " .. label .. " " .. ("─"):rep(W - 5 - vim.fn.strdisplaywidth(label)) .. "╮",
+    model_row(plogo, pname, e.status), "╰" .. ("─"):rep(W / 2 - 1) .. "┬" .. ("─"):rep(W / 2 - 2) .. "╯" }
   -- centered in its window: each header line, the boxes as one block, all of it top to bottom
   local w = vim.fn.bufwinid(b)
   local ww, wh = w ~= -1 and vim.api.nvim_win_get_width(w) or 0, w ~= -1 and vim.api.nvim_win_get_height(w) or 0
   local bw = 0
   for _, l in ipairs(body) do bw = math.max(bw, vim.fn.strdisplaywidth(l)) end
   local function pad(width) return (" "):rep(math.max(0, math.floor((ww - width) / 2))) end
-  local top = math.max(0, math.floor((wh - #head - 1 - #body) / 2))
+  local top = math.max(0, math.floor((wh - #head - 1 - #pbox - 1 - #body) / 2))
   local lines = {}
   for _ = 1, top do lines[#lines + 1] = "" end
   local marks = {}
@@ -216,7 +231,18 @@ local function draw(b, e)
     marks[#marks + 1] = { #lines - 1, #p, #p + #l, k == 1 and "SepalTitle" or "SepalDim" }
   end
   lines[#lines + 1] = ""
-  local at, bp = #lines, pad(bw)
+  local bp = pad(bw)
+  local px = math.max(0, math.floor((bw - W) / 2))
+  local ind = bp .. (" "):rep(px)
+  for k, l in ipairs(pbox) do
+    lines[#lines + 1] = ind .. l
+    marks[#marks + 1] = { #lines - 1, #ind, #ind + #l, GHL[e.status] or "SepalDim" }
+    if k == 2 then marks[#marks + 1] = { #lines - 1, #ind + #"│ ", #ind + #"│ " + #plogo, plhl, 200 } end
+  end
+  local cn = "╭" .. ("─"):rep(px + W / 2 - 1) .. "╯"
+  lines[#lines + 1] = bp .. cn
+  marks[#marks + 1] = { #lines - 1, #bp, #bp + #cn, "SepalDim" }
+  local at = #lines
   for _, l in ipairs(body) do lines[#lines + 1] = l == "" and l or bp .. l end
   for _, h in ipairs(hls) do marks[#marks + 1] = { at + h[1] - 1, #bp + h[2], #bp + h[3], h[4], h[5] } end
   vim.bo[b].modifiable = true

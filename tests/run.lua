@@ -3279,10 +3279,10 @@ test("a swarm task after another starts once that one lands, from your work tree
   clean()
 end)
 
-test("G shows a swarm's plan as a graph: a column per step, separable tasks side by side", function()
+test("gG shows a swarm's plan as a graph: a column per step, separable tasks side by side", function()
   clean(); reset()
   local e = agent._entry("Goal: a graph", work, "manual", "orchestrate")
-  e.status = "planned"
+  e.status, e.model = "planned", "sonnet"
   e.plan = { { title = "add b", task = "Goal: add b" }, { title = "add d", model = "opus", task = "Goal: add d" },
     { title = "add c", task = "Goal: add c from a and b", after = { 1, 2 } } }
   local tabs = #vim.api.nvim_list_tabpages()
@@ -3293,6 +3293,8 @@ test("G shows a swarm's plan as a graph: a column per step, separable tasks side
   assert(row and row:find("│ ◇ default · planned.-│ ──▶ │ ◇ default · planned"), text) -- add c beside add b, after it
   assert(text:find("✻ opus · planned", 1, true) and text:find("after 1, 2", 1, true), text)
   assert(text:find("╭─ 3 · add c", 1, true) and not text:find("Goal:", 1, true), text) -- its title on top, what it does inside
+  assert(text:find("│ ✻ sonnet · planned", 1, true) and text:find("┬", 1, true), text) -- the planner's box, its model
+  assert(row:find("^%s*├─▶│ ◇ default") and text:find("╰─▶│ ✻ opus · planned", 1, true), text) -- its rail into each first-column task
   vim.cmd("normal q")
   eq(#vim.api.nvim_list_tabpages(), tabs)
   clean()

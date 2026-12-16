@@ -324,13 +324,25 @@ function M.files(root, specs)
   return M.files_wait(M.files_start(root, specs))
 end
 
+-- the files under dir (not its directories), sorted
+local function files_under(dir)
+  local out = {}
+  for name, t in vim.fs.dir(dir, { depth = math.huge }) do
+    if t ~= "directory" then out[#out + 1] = name end
+  end
+  table.sort(out)
+  return out
+end
+
 -- what a file is right now, as plan and its freshness check see it: a git-ish mode
--- ("000000"/"120000"/"100755"/"100644"/"other") and its content (readlink or readb)
+-- ("000000"/"120000"/"100755"/"100644"/"other") and its content (readlink or readb; a
+-- directory's: the files under it, NUL-separated)
 local function observe(path)
   local st = vim.uv.fs_lstat(path)
   local mode = not st and "000000" or st.type == "link" and "120000"
     or st.type == "file" and (bit.band(st.mode, 64) ~= 0 and "100755" or "100644") or "other"
-  local cur = st and (st.type == "link" and vim.uv.fs_readlink(path) or st.type == "file" and readb(path)) or nil
+  local cur = st and (st.type == "link" and vim.uv.fs_readlink(path) or st.type == "file" and readb(path)
+    or st.type == "directory" and table.concat(files_under(path), "\0")) or nil
   return mode, cur
 end
 
@@ -374,7 +386,7 @@ local function decide(root, files, blob, on_done)
   local changes, pending = {}, 0
   -- a link or a file where path needs a directory: writing through it lands elsewhere or fails
   -- halfway through apply. A file this plan deletes first (it sorts before what's under it) is fine
-  local blocked, removed = {}, {}
+  local blocked, removed, dirs = {}, {}, {}
   local function blocked_above(path)
     local dir, seen, res = vim.fs.dirname(path), {}, nil
     while dir ~= root and dir ~= vim.fs.dirname(dir) do
@@ -396,6 +408,7 @@ local function decide(root, files, blob, on_done)
     c.mode = mode == f.oldmode and f.newmode or mode
     if blocked_above(path) or mode == "other" or f.oldmode == "160000" or f.newmode == "160000" then
       c.conflict, c.preserve = true, true
+      if mode == "other" and status == "A" and f.newmode ~= "160000" and cur then dirs[#dirs + 1] = { c, cur, new, f.newmode } end
     elseif mode == "120000" or f.oldmode == "120000" or f.newmode == "120000" then
       if cur == new and mode == f.newmode then c.skip = true
       elseif cur == old and mode == f.oldmode then c.content, c.mode = new, f.newmode
@@ -415,6 +428,15 @@ local function decide(root, files, blob, on_done)
     end
     if not c.skip then changes[#changes + 1] = c end
     if not (c.skip or c.preserve) and c.content == nil then removed[path] = true end
+  end
+  -- a directory where a file goes (a/ -> a), holding only files this plan deletes: it goes too
+  for _, d in ipairs(dirs) do
+    local c, listed = d[1], d[2]
+    local only = true
+    for _, rel in ipairs(listed == "" and {} or vim.split(listed, "\0", { plain = true })) do
+      if not removed[vim.fs.joinpath(c.path, rel)] then only = false; break end
+    end
+    if only then c.conflict, c.preserve, c.content, c.mode = nil, nil, d[3], d[4] end
   end
   if pending == 0 then on_done(changes, false) end
 end
@@ -463,24 +485,29 @@ function M.apply(changes)
   local function mkdirp(dir)
     if not made[dir] then made[dir] = true; vim.fn.mkdir(dir, "p") end
   end
+  local function rmdirs(dir) -- what's left of a directory once its files are deleted
+    for name, t in vim.fs.dir(dir) do if t == "directory" then rmdirs(vim.fs.joinpath(dir, name)) end end
+    vim.uv.fs_rmdir(dir)
+  end
   for _, c in ipairs(changes) do
-    if not c.preserve then
-      if c.content == nil then os.remove(c.path)
+    if not c.preserve and c.content == nil then os.remove(c.path) end -- first: a file may replace their directory
+  end
+  for _, c in ipairs(changes) do
+    if not c.preserve and c.content ~= nil then
+      local st = vim.uv.fs_lstat(c.path)
+      if st and st.type == "directory" then rmdirs(c.path); st = nil end
+      if st and st.type == "link" then assert(vim.uv.fs_unlink(c.path)) end
+      if c.mode == "120000" then
+        if st and st.type ~= "link" then assert(vim.uv.fs_unlink(c.path)) end
+        mkdirp(vim.fs.dirname(c.path))
+        assert(vim.uv.fs_symlink(c.content, c.path))
       else
-        local st = vim.uv.fs_lstat(c.path)
-        if st and st.type == "link" then assert(vim.uv.fs_unlink(c.path)) end
-        if c.mode == "120000" then
-          if st and st.type ~= "link" then assert(vim.uv.fs_unlink(c.path)) end
-          mkdirp(vim.fs.dirname(c.path))
-          assert(vim.uv.fs_symlink(c.content, c.path))
-        else
-          mkdirp(vim.fs.dirname(c.path))
-          writeb(c.path, c.content)
-          if c.mode and (not st or st.type ~= "file" or (bit.band(st.mode, 64) ~= 0) ~= (c.mode == "100755")) then
-            local permissions = st and st.type == "file" and bit.band(st.mode, 511) or 420
-            permissions = bit.band(permissions, bit.bnot(73)) + (c.mode == "100755" and 73 or 0)
-            assert(vim.uv.fs_chmod(c.path, permissions))
-          end
+        mkdirp(vim.fs.dirname(c.path))
+        writeb(c.path, c.content)
+        if c.mode and (not st or st.type ~= "file" or (bit.band(st.mode, 64) ~= 0) ~= (c.mode == "100755")) then
+          local permissions = st and st.type == "file" and bit.band(st.mode, 511) or 420
+          permissions = bit.band(permissions, bit.bnot(73)) + (c.mode == "100755" and 73 or 0)
+          assert(vim.uv.fs_chmod(c.path, permissions))
         end
       end
     end

@@ -201,6 +201,12 @@ local function check(e, wt)
     if not jobs[e.id] or jobs[e.id].stopped then return finish(e, wt, "stopped") end
     e.in_check = nil
     e.checked = out.code == 0
+    if e.kind == "orchestrate" then -- its tasks together (see check_swarm): no agent to retry, nothing undone
+      e.check_out = not e.checked and tail((out.stdout or "") .. "\n" .. (out.stderr or ""), 40) or nil
+      if e.checked then notify(("✔ %s: `%s` passes on all its tasks together"):format(e.title, e.check)) end
+      return finish(e, wt, e.checked and "swarmed" or "needs",
+        { why = not e.checked and ("`%s` fails on all its tasks together (exit %d)"):format(e.check, out.code) or nil })
+    end
     if e.checked then e.check_out, e.same_way = nil, nil; return done(e, wt) end
     local output = tail((out.stdout or "") .. "\n" .. (out.stderr or ""), 40)
     -- a retry that fails the same way (digits out: a duration doesn't make it news) isn't fixed by more of it
@@ -614,6 +620,29 @@ local function snapshot_for(es, root, on_fail)
         if i and e.status ~= "queued" then e.status = "queued"; inbox.changed(e) end
       end
     end)
+  end)
+end
+
+-- all of swarm e's tasks landed: its check once on them together, in a throwaway worktree of your
+-- work tree, prepared like a task's (see check for its end)
+function M.check_swarm(e)
+  if not e.check or M.running(e) then return end
+  jobs[e.id] = { btw = true } -- no agent: it doesn't take a slot
+  e.status, e.why, e.check_out = "checking", nil, nil
+  inbox.changed(e)
+  local wt = wtdir(e)
+  if vim.uv.fs_stat(wt) then git.remove_worktree(e.root, wt) end
+  git.snapshot(e.root, { ref(e, "base") }, function(base)
+    local j = jobs[e.id]
+    if not j or j.stopped then return finish(e, nil, "stopped") end
+    if not base then return finish(e, nil, "error", { error = "could not save your work tree (git add / write-tree failed)" }) end
+    local ok, job = pcall(git.add_worktree, e.root, wt, base, function(made, err)
+      if not jobs[e.id] or jobs[e.id].stopped then return finish(e, wt, "stopped") end
+      if not made then return finish(e, wt, "error", { error = "could not make a worktree: " .. err }) end
+      M._prepare(e, nil, wt)
+    end)
+    if not ok then return finish(e, nil, "error", { error = "could not make a worktree: " .. tostring(job):match("[^\n]*") }) end
+    j.job = job
   end)
 end
 

@@ -322,7 +322,7 @@ local function details(e)
   local d = {}
   if e.why then d[#d + 1] = e.why end
   if e.error then d[#d + 1] = e.error end
-  if e.status == "failed" and e.check_out then
+  if (e.status == "failed" or e.status == "needs") and e.check_out then
     for _, l in ipairs(vim.list_slice(vim.split(vim.trim(e.check_out), "\n"), 1, 3)) do d[#d + 1] = "│ " .. l end
   end
   if e.status == "swarmed" then d[#d + 1] = ("→ swarmed into %d task%s, above in the inbox"):format(#(e.swarm or {}), #(e.swarm or {}) == 1 and "" or "s") end

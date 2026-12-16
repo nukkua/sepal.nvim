@@ -244,6 +244,9 @@ as `planned`, its plan unfolded:
   dropping items with `:w` renumbers them, and a task is never after a later one. The planner keeps
   tasks separable when it can (one task does both halves rather than two chained) and uses `"after"`
   only when a task can't do without another's changes.
+- Once all of a swarm's tasks have landed, sepal runs the swarm's `Done when:` once on them together
+  (a throwaway worktree of your work tree, with `prepare`): `✔` on the swarm when it passes; when it
+  fails the swarm `needs` you, with the end of the output. No agent runs and nothing is taken back.
 - `o` (or `:Sepal graph`) on a swarm with a plan shows the plan as a graph in a tab of its own: the planner's box on top
   (its logo, model and status) with arrows down to the tasks it can start at once, then a column per
   step, the tasks side by side in one are separable, each box with what its agent will do, its logo,

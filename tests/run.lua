@@ -3322,6 +3322,23 @@ test("a swarm task after another starts once that one lands, from your work tree
   clean()
 end)
 
+test("once all of a swarm's tasks land, its check runs once on them together: a failure needs you", function()
+  clean(); reset()
+  local e = agent._entry("Goal: two outs", work, "auto", "orchestrate")
+  -- each task adds a file to out/: alone each passes, together they don't
+  e.status, e.check = "planned", [[n=$(ls out | wc -l); echo "$n in out"; test $n -le 1]]
+  e.plan = { { title = "one", task = "Goal: one" }, { title = "two", task = "Goal: two" } }
+  vim.env.SEPAL_EDIT = [[mkdir -p out && touch "out/$(basename "$PWD")"]]
+  notified(function() agent.swarm(e); idle() end)
+  local a, b = inbox.find(work, e.swarm[1]), inbox.find(work, e.swarm[2])
+  eq({ a.status, a.checked, b.status, b.checked }, { "landed", true, "landed", true })
+  eq({ e.status, e.checked, vim.trim(e.check_out) }, { "needs", false, "2 in out" })
+  assert(e.why:find("fails on all its tasks together", 1, true), e.why)
+  eq(#inbox.list(work), 3) -- no agent to fix it
+  eq(#vim.fn.readdir(vim.fs.joinpath(work, "out")), 2) -- nothing undone
+  clean()
+end)
+
 test("o shows a swarm's plan as a graph: a column per step, separable tasks side by side", function()
   clean(); reset()
   local e = agent._entry("Goal: a graph", work, "manual", "orchestrate")

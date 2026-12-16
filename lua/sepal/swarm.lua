@@ -118,10 +118,11 @@ function M.swarm(e)
 end
 
 -- t landed: in the swarm it's part of, each task waiting for it starts once all it's after have
--- landed, from your work tree (their changes in it), landing like the swarm was sent
+-- landed, from your work tree (their changes in it), landing like the swarm was sent; once all
+-- have landed, the swarm's check runs on them together (session.check_swarm)
 function M.cascade(t)
   for _, e in ipairs(inbox.list(t.root)) do
-    if e.status == "swarmed" and vim.tbl_contains(e.swarm or {}, t.id) then
+    if (e.status == "swarmed" or e.status == "needs") and vim.tbl_contains(e.swarm or {}, t.id) then
       local idx = {}
       for i, p in ipairs(e.plan or {}) do
         local ready = e.swarm[i] == false and vim.iter(p.after or {}):all(function(k)
@@ -130,7 +131,13 @@ function M.cascade(t)
         end)
         if ready then idx[#idx + 1] = i end
       end
-      if #idx == 0 then return end
+      if #idx == 0 then
+        local all = vim.iter(e.swarm):all(function(id)
+          local x = id and inbox.find(e.root, id)
+          return x and x.status == "landed" or false
+        end)
+        return all and session().check_swarm(e)
+      end
       local es, why = session().start_many(vim.tbl_map(function(i) return spec(e, i) end, idx), e.root, e.land, function(why)
         for _, i in ipairs(idx) do e.swarm[i] = false end
         inbox.changed(e)
@@ -318,7 +325,7 @@ function M.verify(e)
     if v then return run(v) end
     return require("sepal").pick_model(e.title .. " verify model", e.verify_model, run)
   end
-  if e.kind ~= "orchestrate" or e.status ~= "swarmed" then return notify("only a swarmed plan or a ready or landed task verifies") end
+  if e.kind ~= "orchestrate" or e.status ~= "swarmed" and e.status ~= "needs" then return notify("only a swarmed plan or a ready or landed task verifies") end
   local p = { "Verify the tasks your plan was swarmed into: did each do what you asked of it, and do they fit together?",
     "Read each one's changes with the git diff under it; change nothing. For each task, say ok or what's wrong or missing,"
       .. " then what to ask of it to fix that.", "" }

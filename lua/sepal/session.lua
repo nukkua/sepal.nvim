@@ -991,11 +991,12 @@ show = function(b, e)
 end
 
 
--- o: the task's agent: a term agent's terminal while it runs (type to it if you like; q in normal
+-- o: a swarm's plan as a graph, else the task's agent: a term agent's terminal while it runs (type to it if you like; q in normal
 -- mode hides it, it keeps going), else the chat sepal keeps of its runs
 function M.open(e)
   local j = jobs[e.id]
   if j and j.asking and j.asking.respond then return M.answer(e) end -- its chat is read-only: answer here
+  if e.kind == "orchestrate" and #(e.plan or {}) > 0 then return require("sepal.swarm").graph(e) end -- a swarm's plan says more than its planner's chat
   if j and j.buf and vim.api.nvim_buf_is_valid(j.buf) then return show(j.buf, e) end
   if queued(e) then return notify("it's queued, it starts when a running task is done") end
   local chat = require("sepal.chat")

@@ -129,7 +129,7 @@ function M.cascade(t)
   end
 end
 
--- gG (:Sepal graph): e's plan as a graph in a tab of its own, centered: the planner's box on top (its
+-- o on a swarm (:Sepal graph): e's plan as a graph in a tab of its own, centered: the planner's box on top (its
 -- logo, model and status), a rail from it to each task of the first column, then a column per step,
 -- each task after the ones it needs; side by side in a column they're separable. A box says what its
 -- agent will do, with its logo, model and status. Redrawn as its tasks move and on resize, q closes.

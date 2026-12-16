@@ -3279,14 +3279,14 @@ test("a swarm task after another starts once that one lands, from your work tree
   clean()
 end)
 
-test("gG shows a swarm's plan as a graph: a column per step, separable tasks side by side", function()
+test("o shows a swarm's plan as a graph: a column per step, separable tasks side by side", function()
   clean(); reset()
   local e = agent._entry("Goal: a graph", work, "manual", "orchestrate")
   e.status, e.model = "planned", "sonnet"
   e.plan = { { title = "add b", task = "Goal: add b" }, { title = "add d", model = "opus", task = "Goal: add d" },
     { title = "add c", task = "Goal: add c from a and b", after = { 1, 2 } } }
   local tabs = #vim.api.nvim_list_tabpages()
-  local b = agent.graph(e)
+  local b = agent.open(e) -- o: not the planner's chat
   local text = table.concat(vim.api.nvim_buf_get_lines(b, 0, -1, false), "\n")
   assert(text:find("2 separable, 1 after others", 1, true), text)
   local row = vim.iter(vim.api.nvim_buf_get_lines(b, 0, -1, false)):find(function(l) return l:find("default · planned", 1, true) and l:find("──▶", 1, true) end)

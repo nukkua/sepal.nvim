@@ -526,7 +526,7 @@ function M.toggle(root)
       local id = rows[vim.api.nvim_win_get_cursor(0)[1]]
       local e = id and inbox.find(vim.b[b].sepal_panel, id)
       if e then require("sepal.agent").open(e) end
-    end, o("Watch the agent, or open the task's chat"))
+    end, o("Watch the agent, open the task's chat, or a swarm's graph"))
     local g = vim.api.nvim_create_augroup("sepal.panel", {})
     vim.api.nvim_create_autocmd("WinResized", { group = g, callback = function()
       local pw = win()

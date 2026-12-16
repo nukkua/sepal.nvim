@@ -117,7 +117,7 @@ buffers for affected files before landing or undoing.
 **6. When something needs you,** you get a warning instead. Open `<leader>ai`:
 
 ```
-<CR> diff  L land  U undo  r reply  c continue  o watch/chat  a answer  x stop  s swarm  gG graph  v verify  m model  M models  C clean  · a buffer: dd, yyp, :w
+<CR> diff  L land  U undo  r reply  c continue  o watch/chat/graph  a answer  x stop  s swarm  v verify  m model  M models  C clean  · a buffer: dd, yyp, :w
 
 ✔ landed       2m   Finish queued tasks…   2 files +31 −4  make test ✔
     · shutdown() blocks until the queue is empty
@@ -242,7 +242,7 @@ as `planned`, its plan unfolded:
   dropping items with `:w` renumbers them, and a task is never after a later one. The planner keeps
   tasks separable when it can (one task does both halves rather than two chained) and uses `"after"`
   only when a task can't do without another's changes.
-- `gG` (or `:Sepal graph`; `G` stays vim's, to the bottom) shows the plan as a graph in a tab of its own: the planner's box on top
+- `o` (or `:Sepal graph`) on a swarm with a plan shows the plan as a graph in a tab of its own: the planner's box on top
   (its logo, model and status) with arrows down to the tasks it can start at once, then a column per
   step, the tasks side by side in one are separable, each box with what its agent will do, its logo,
   model and status, centered and redrawn as they move.
@@ -408,7 +408,7 @@ vim.o.statusline = "%f %= %{v:lua.require'sepal'.status()}"
 | `:Sepal stop`        | stop running and queued tasks, and close their chats                    |
 | `:Sepal models`      | edit the `agents` as a buffer: one line per agent, `:w` saves and keeps them (agents.json) |
 | `:Sepal qf`          | the quickfix list as a planned swarm: one task per file, with its lines (`s` swarms it) |
-| `:Sepal graph`       | the newest swarm's plan as a graph, full screen (`gG` in the inbox) |
+| `:Sepal graph`       | the newest swarm's plan as a graph, full screen (`o` on it in the inbox) |
 | `:Sepal weigh`       | in a task review, weigh the hunks against its check (again to cancel) |
 | `:Sepal clean`       | drop landed, no changes, undone, stopped, interrupted, answered and swarmed tasks |
 | `:Sepal status`      | say how many tasks are running, ready and need you (the statusline's counts) |

@@ -3302,6 +3302,12 @@ test("an ACP agent's model is its model config option's: one it offers is set, a
   eq({ e.status, e.model }, { "ready", "devin/fusion" }) -- the one value that is provider/fusion
   eq(acp(), "initialize\nsession/new\nsession/set_config_option devin/fusion\nsession/prompt\n")
   for _, m in ipairs(got) do assert(not m:find("no model", 1, true), m) end
+  reset()
+  vim.env.SEPAL_EDIT = "echo i > a.txt"
+  got = msgs(notified(function() e = start("Goal: by its id", nil, vim.tbl_extend("force", ACP, { model = "claude-haiku-5-5" })) end))
+  eq({ e.status, e.model }, { "ready", "Haiku 5.5" }) -- the value named so
+  eq(acp(), "initialize\nsession/new\nsession/set_config_option haiku\nsession/prompt\n")
+  for _, m in ipairs(got) do assert(not m:find("no model", 1, true), m) end
   clean()
 end)
 
@@ -3677,6 +3683,8 @@ test("mcp definition: a node that starts on the line, misses, a call's cap", fun
   mcp.TOTAL = was
   eq(r:match("([^\n]+)$"), "… the answer is full: ask again for: greet")
   eq(r:find("function M.status()", 1, true) ~= nil, true)
+  -- always loaded: Claude Code doesn't hide them behind a ToolSearch turn
+  for _, t in ipairs(mcp.handle({ id = 2, method = "tools/list" }).result.tools) do eq(t._meta["anthropic/alwaysLoad"], true) end
   sh("git rm -qf d.lua j.lua")
 end)
 

@@ -172,7 +172,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              bar, and `o` opens a read-only chat of the run (kept while
              Neovim runs). `model` is set through the session's model
              option when the adapter offers it (or one provider/`model`
-             of it: fusion is devin/fusion); one it doesn't warns and
+             of it: fusion is devin/fusion, or the one it names so:
+             claude-haiku-5-5 is Haiku 5.5); one it doesn't warns and
              the run uses the agent's own model. A next turn (retry, r, c) loads its session when the
              adapter can, else starts one with the task again.
              `mode`: the agent's mode for feats (set_mode), so it asks
@@ -182,7 +183,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              mode it doesn't have warns.
              `options`: the session's other config options, id -> value
              (claude-agent-acp: `{ effort = "low" }` answers
-             sooner); one it doesn't offer warns. A `cmd = "claude"`
+             sooner, `{ fast = "on" }` is its fast mode: the same model
+             sooner at a higher price); one it doesn't offer warns. A `cmd = "claude"`
              from before transports keeps its `--permission-mode` as
              `mode` and its `--effort` as the `effort` option.
              `transport = "term"`: any CLI in a hidden terminal (`o` shows

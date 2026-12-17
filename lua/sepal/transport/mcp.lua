@@ -340,7 +340,10 @@ function M.handle(msg)
       instructions = "Cheaper than grep and reading whole files: symbols finds where a name is defined and used,"
         .. " definition reads its full source, outline maps a long file before you read only the lines you need." })
   elseif msg.method == "tools/list" then
-    return ok({ tools = vim.tbl_map(function(t) return { name = t.name, description = t.description, inputSchema = t.inputSchema } end, TOOLS) })
+    -- alwaysLoad: Claude Code defers MCP tools behind its ToolSearch otherwise, a model turn (~2s) before their first call
+    return ok({ tools = vim.tbl_map(function(t)
+      return { name = t.name, description = t.description, inputSchema = t.inputSchema, _meta = { ["anthropic/alwaysLoad"] = true } }
+    end, TOOLS) })
   elseif msg.method == "tools/call" then
     for _, t in ipairs(TOOLS) do
       if t.name == p.name then

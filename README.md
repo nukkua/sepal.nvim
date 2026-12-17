@@ -342,7 +342,8 @@ agents = {
 string or argv), `transport` (`"acp"` when unset), `model`, `name` (picker label), `key`, `env`
 (the agent's environment), `mode`, `readonly_mode` and `options` (an ACP session's other config
 options, id -> value, e.g. `{ effort = "low" }` for `claude-agent-acp`: lower effort
-answers sooner; one it doesn't offer warns). A config from before transports, with
+answers sooner, `{ fast = "on" }` its fast mode, the same model sooner at a higher price; one it
+doesn't offer warns). A config from before transports, with
 `cmd = "claude"` or `"pi"`, runs `claude-agent-acp` or `pi-acp` instead (claude's
 `--permission-mode` becomes `mode` and its `--effort` the `effort` option; other `args` are
 dropped).
@@ -360,7 +361,7 @@ dropped).
   The panel shows its tool calls, its `usage_update`s fill
   the context bar, and `o` opens a read-only chat of the run (kept while Neovim runs). A model is
   set through the session's model option when the adapter offers that model (`claude-agent-acp`
-  takes `opus`, `sonnet`, `haiku` or a full id; `pi-acp` its `provider/model` ids, or the id alone when one provider has it: `fusion`); one it doesn't
+  takes `opus`, `sonnet`, `haiku` or a full id, `claude-haiku-5-5` being the one it names Haiku 5.5; `pi-acp` its `provider/model` ids, or the id alone when one provider has it: `fusion`); one it doesn't
   offer warns `▲ …: the agent has no model sonnet: it runs on devin/fusion` and the task runs on
   the agent's own. Each turn is a
   session; the next one (a retry, `r`, `c`) loads it when the adapter can, else starts a new one

@@ -263,29 +263,38 @@ local function next_age_change(t, now)
   return t + 60
 end
 local fit_c, fit_n = {}, 0 -- render calls it per entry per column: memoized by w.."\0"..s
+local function take_cells(s, w)
+  if w <= 0 then return "" end
+  if not s:find("[^\32-\126]") then return s:sub(1, w) end
+  local lo, hi, best = 1, vim.fn.strchars(s, true), ""
+  while lo <= hi do
+    local mid = math.floor((lo + hi) / 2)
+    local part = vim.fn.strcharpart(s, 0, mid, true)
+    if strwidth(part) <= w then best, lo = part, mid + 1 else hi = mid - 1 end
+  end
+  return best
+end
+
 local function fit(s, w)
+  if w <= 0 then return "" end
   local k = w .. "\0" .. s
   local v = fit_c[k]
   if not v then
     if fit_n > 4096 then fit_c, fit_n = {}, 0 end
     s = s:gsub("\n", " ")
-    if not s:find("[^\32-\126]") then
-      if #s > w then v = w >= 1 and (s:sub(1, w - 1) .. "…") or "…"
-      else v = s .. string.rep(" ", w - #s) end
-    else
-      local sw = vim.api.nvim_strwidth(s)
-      if sw > w then
-        s = vim.fn.strcharpart(s, 0, w - 1) .. "…"
-        sw = vim.api.nvim_strwidth(s)
-      end
-      v = s .. string.rep(" ", math.max(0, w - sw))
+    local sw = strwidth(s)
+    if sw > w then
+      local ellipsis = strwidth("…") <= w and "…" or "."
+      s = take_cells(s, w - strwidth(ellipsis)) .. ellipsis
+      sw = strwidth(s)
     end
+    v = s .. string.rep(" ", w - sw)
     fit_c[k], fit_n = v, fit_n + 1
   end
   return v
 end
 
-M.ago, M.fit = ago, fit
+M.ago, M.fit, M.take_cells = ago, fit, take_cells
 
 -- the colored parts of a line's facts (with checks: also ✔ ✘), byte spans { from, to, hl }: memoized
 -- like fit, render runs on every tool call

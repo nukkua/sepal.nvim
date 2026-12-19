@@ -173,7 +173,8 @@ running task shows what its agent is on (`Edit src/pool.cpp`).
   in a location list (it looks like the quickfix one) with their `+`/`−` counts (`]q` `[q` or `]l` `[l` next file, `]c` next change, `gf` the file in
   your work tree, `q` closes). A decision that ends in `(path:line)` shows above that line.
   `gc` comments on the line under the cursor, `gC` sends the comments to the task's chat as a reply
-  (`path:line: comment` each), like `r`: the agent addresses them and the check runs again.
+  (`path:line: comment` each, with `(before)` on base-side comments), like `r`: the agent addresses
+  them and the check runs again.
   With [diff-ribbons.nvim](https://github.com/nukkua/diff-ribbons.nvim), ribbons connect matching
   changes across the panes. With hunk actions supported, `:DiffRibbonsApply` applies the current hunk and
   `:DiffRibbonsRevert` reverses it in your local buffer (`gf` opens it; write to save). These

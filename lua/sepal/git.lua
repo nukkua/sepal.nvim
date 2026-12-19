@@ -74,9 +74,15 @@ end
 -- branch name at one commit of result's tree with msg, on top of the HEAD base was saved on (its
 -- parent), off the main loop, to cb(err or nil)
 function M.branch_bg(root, name, base, result, msg, cb)
-  bg(root, { "commit-tree", result .. "^{tree}", "-p", base .. "^", "-m", msg }, { env = ENV }, function(r)
-    if r.code ~= 0 then return cb(vim.trim(r.stderr)) end
-    bg(root, { "branch", name, vim.trim(r.stdout) }, nil, function(b) cb(b.code ~= 0 and vim.trim(b.stderr) or nil) end)
+  -- base's parent is the HEAD it started from; a repo with no commits yet has none: a root commit
+  bg(root, { "rev-parse", base .. "^@" }, nil, function(p)
+    if p.code ~= 0 then return cb(vim.trim(p.stderr)) end
+    local args = { "commit-tree", result .. "^{tree}", "-m", msg }
+    for _, oid in ipairs(vim.split(vim.trim(p.stdout), "\n", { trimempty = true })) do vim.list_extend(args, { "-p", oid }) end
+    bg(root, args, { env = ENV }, function(r)
+      if r.code ~= 0 then return cb(vim.trim(r.stderr)) end
+      bg(root, { "branch", name, vim.trim(r.stdout) }, nil, function(b) cb(b.code ~= 0 and vim.trim(b.stderr) or nil) end)
+    end)
   end)
 end
 

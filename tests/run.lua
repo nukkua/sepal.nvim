@@ -992,6 +992,26 @@ test("B makes a branch of a task's result: one commit on the HEAD it started fro
   sh("git branch -qD sepal/" .. e.id)
 end)
 
+test("B in a repo with no commits yet makes a root commit", function()
+  local git = require("sepal.git")
+  local root = vim.fs.joinpath(T, "no commits")
+  vim.fn.mkdir(root, "p")
+  eq(git.run(root, { "init", "-q" }).code, 0)
+  put(root .. "/a.txt", "a\n")
+  local function wait(f)
+    local done, out
+    f(function(x) done, out = true, x end)
+    assert(vim.wait(10000, function() return done end, 10), "git never came back")
+    return out
+  end
+  local base = assert(wait(function(cb) git.snapshot(root, nil, cb) end))
+  put(root .. "/b.txt", "b\n")
+  local result = assert(wait(function(cb) git.snapshot(root, nil, cb) end))
+  eq(wait(function(cb) git.branch_bg(root, "sepal/x", base, result, "the task", cb) end), nil)
+  eq(vim.trim(git.run(root, { "rev-list", "--count", "sepal/x" }).stdout), "1")
+  eq(vim.trim(git.run(root, { "ls-tree", "--name-only", "sepal/x" }).stdout), "a.txt\nb.txt")
+end)
+
 test("without prepare, your ignored deps are linked into the worktree and aren't the agent's work", function()
   reset()
   clean()

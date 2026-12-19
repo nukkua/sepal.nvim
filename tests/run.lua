@@ -1633,6 +1633,23 @@ end)
 
 test("checkhealth runs", function() require("sepal.health").check() end)
 
+test("checkhealth reports malformed agent entries and still probes valid agents", function()
+  reset()
+  local health, agents = vim.health, sepal.config().agents
+  local errors, oks = {}, {}
+  sepal.setup({ agents = { 42, { cmd = FAKE, name = "working" } } })
+  vim.health = vim.tbl_extend("force", health, {
+    error = function(msg) errors[#errors + 1] = msg end,
+    ok = function(msg) oks[#oks + 1] = msg end,
+  })
+  local ok, err = pcall(require("sepal.health").check)
+  vim.health, sepal.config().agents = health, agents
+  assert(ok, err)
+  eq(errors, { "agents: each one is a table with a cmd" })
+  assert(table.concat(oks, "\n"):find("agent working: ", 1, true))
+  eq(acp(), "initialize\ninitialize\n")
+end)
+
 local suggest = { "sh", "-c", [[sleep 0.2; printf '```\nScope: from the idea\n'; sed 's/^/- got: /'; printf '```\n']] }
 
 test("with task_sharpen a feat keeps its fields; a swarm starts as the idea", function()

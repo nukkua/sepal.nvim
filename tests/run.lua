@@ -7,6 +7,8 @@ vim.cmd.runtime("plugin/sepal.lua")
 local sepal = require("sepal")
 local agent = require("sepal.agent")
 local inbox = require("sepal.inbox")
+-- SEPAL_PROFILE=<file>: LuaJIT's sampling profile of the run (the main loop's hot functions, by line) written there
+if vim.env.SEPAL_PROFILE then require("jit.p").start("Fl2m1", vim.env.SEPAL_PROFILE) end
 
 -- everything runs in a fresh git repo; worktrees and the inbox go to a temp dir too
 local T = vim.fn.tempname()
@@ -3704,6 +3706,9 @@ test("mcp: definitions name where they're used, capped lists rank, an unchanged 
   local same = mcp.SAME
   mcp.SAME = 0
   local answers = { call(), call(), call() }
+  local function outline(p) return mcp.handle({ id = 1, method = "tools/call", params = { name = "outline_file", arguments = { path = p } } }).result.content[1].text end
+  outline("c.lua src/z.lua")
+  eq(outline("c.lua"), "c.lua: unchanged since your last outline_file of it, the same answer: ask again for it in full") -- asked among others: the same answer
   mcp.SAME = same
   eq(answers[2], "helper: unchanged since your last get_definition of it, the same answer: ask again for it in full")
   eq({ answers[1] == answers[3], answers[1]:find("used in", 1, true) ~= nil }, { true, true })
@@ -3762,6 +3767,11 @@ test("mcp tools/list: every listed tool called, its filters, strict arguments, c
   local narrowed, only = serve(work, { SEPAL_MCP_TOOLS = "find_symbol" }, calls({ "find_symbol", "outline_file" }, {}))
   eq({ only, narrowed[0].result.instructions:find("outline", 1, true), narrowed[12].error.message }, { { "find_symbol" }, nil, "no such tool: outline_file" })
   eq(narrowed[11].result.content[1].text:sub(1, #CASES.find_symbol[2]), CASES.find_symbol[2])
+  -- $SEPAL_MCP_PROFILE: a line per call there; names past 8 a call are named, not dropped
+  local nine = serve(work, { SEPAL_MCP_PROFILE = T .. "/profile" }, { { jsonrpc = "2.0", id = 5, method = "tools/call",
+    params = { name = "find_symbol", arguments = { name = "a b c d e f g h greet" } } } })
+  eq(nine[5].result.content[1].text:match("[^\n]+$"), "… the answer is full: ask again for: greet")
+  eq((read(T .. "/profile") or ""):match('^%s*[%d.]+ ms%s+%d+ bytes  find_symbol {"name":"a b c d e f g h greet"}\n$') ~= nil, true)
   -- outside a git repo: no git tools
   local dir = T .. "/nogit"
   vim.fn.mkdir(dir, "p")
@@ -3814,5 +3824,6 @@ test("a pi-acp run spawns pi through sepal's wrapper with the MCP's config in it
 end)
 
 print(("%d/%d passed"):format(n - fails, n))
+if vim.env.SEPAL_PROFILE then require("jit.p").stop() end
 vim.fn.delete(T, "rf")
 os.exit(fails == 0 and 0 or 1)

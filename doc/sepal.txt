@@ -171,7 +171,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              unchanged since its last time is a line, in full when
              asked once more. All are
              read-only; `$SEPAL_MCP_TOOLS` (names, comma-separated)
-             narrows them. pi never starts a
+             narrows them; `$SEPAL_MCP_PROFILE` (a file) gets a line
+             per call: its time, its answer's bytes and what was
+             asked. pi never starts a
              session's servers, so sepal runs pi through its own
              wrapper (pi/pi) whose extension registers it;
              its tool calls reach the panel, its usage the context

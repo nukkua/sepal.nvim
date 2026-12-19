@@ -4,7 +4,8 @@
 -- file: all of it). find_symbol:
 -- where a name is defined and used, definitions first. get_definition: a name's full source. Run as
 -- `nvim --clean -l mcp.lua <cwd>`, its process the agent's: it blocks on purpose. $SEPAL_RTP: your
--- 'runtimepath', for its parsers.
+-- 'runtimepath', for its parsers. $SEPAL_MCP_PROFILE: a file that gets a line per call (its time, its
+-- answer's bytes, about 4 a token, and what was asked): what to tune the tools by.
 
 local M = {}
 M.MAX = 60 -- lines of an answer: past it, a count of the rest
@@ -109,7 +110,8 @@ function M.outline(path)
   end
   local entries = c.outline
   if not entries then
-    local top = root(c, file)
+    local doc = file:match("%.md$") or file:match("%.txt$") -- no definitions in their trees: no parse (most of the answer's time)
+    local top = not doc and root(c, file)
     if top then
       entries = {}
       local seen = {}
@@ -143,7 +145,7 @@ function M.outline(path)
         end
       end
       if #entries == 0 then
-        if not top then return nil, "no treesitter parser for " .. base .. ": read it instead" end
+        if not top and not doc then return nil, "no treesitter parser for " .. base .. ": read it instead" end
         return ("%s: %d lines, no definitions found: read it"):format(base, #lines)
       end
     end
@@ -458,8 +460,9 @@ function M.handle(msg)
         local a = p.arguments[t.arg]
         -- several at once: a model turn costs more than any answer here
         -- shortcut: a path with spaces splits too, quote-aware splitting if one ever needs outlining
-        local each = vim.list_slice(vim.split(type(a) == "string" and a or "", "[%s,]+", { trimempty = true }), 1, 8)
-        local texts, failed, used, left = {}, 0, 0, nil
+        local all = vim.split(type(a) == "string" and a or "", "[%s,]+", { trimempty = true })
+        local each = vim.list_slice(all, 1, 8)
+        local texts, failed, used, left = {}, 0, 0, vim.list_slice(all, 9) -- past 8: named, not dropped
         if t.arg == "name" and #each > 1 then
           local words = {}
           for _, x in ipairs(each) do words[#words + 1] = x:match("^[%w_.:$-]+$") and x:match("[%w_$-]+$") or nil end
@@ -469,19 +472,19 @@ function M.handle(msg)
         for i, x in ipairs(list) do
           local done, text, err = pcall(M[t.fn], x, p.arguments)
           if not done then text, err = nil, tostring(text) end
-          if text then text = again(("%s %s%s"):format(t.name, x, p.arguments.path and " in " .. p.arguments.path or ""), text) end
+          if text then text = again(("%s %s%s"):format(t.name, x, t.arg ~= "path" and p.arguments.path and " in " .. p.arguments.path or ""), text) end
           local body = text or err or ""
           local n = select(2, body:gsub("\n", "")) + 1
           failed = failed + (text and 0 or 1)
           if i > 1 and used + 1 + n > M.TOTAL then -- the first item always shows
-            left = vim.list_slice(list, i)
+            left = vim.list_extend(vim.list_slice(list, i), left)
             break
           end
           texts[#texts + 1] = body
           used = used + (i > 1 and 1 or 0) + n
         end
         ahead = nil
-        if left then texts[#texts + 1] = "… the answer is full: ask again for: " .. table.concat(left, " ") end
+        if #left > 0 then texts[#texts + 1] = "… the answer is full: ask again for: " .. table.concat(left, " ") end
         local text = table.concat(texts, "\n\n")
         if #text > M.BYTES then
           local n = M.BYTES
@@ -499,9 +502,17 @@ end
 if script then -- run as the server, not required
   if vim.env.SEPAL_RTP then vim.o.runtimepath = vim.env.SEPAL_RTP end
   local stdin, stdout = io.stdin, io.stdout
+  local prof = vim.env.SEPAL_MCP_PROFILE and io.open(vim.env.SEPAL_MCP_PROFILE, "a")
   for line in stdin:lines() do
+    local t = vim.uv.hrtime()
     local ok, msg = pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
     local reply = ok and type(msg) == "table" and M.handle(msg)
+    if prof and reply and reply.result and reply.result.content then
+      local r = reply.result
+      prof:write(("%8.1f ms %6d bytes%s  %s %s\n"):format((vim.uv.hrtime() - t) / 1e6, #r.content[1].text, r.isError and " error" or "",
+        msg.params.name, vim.json.encode(msg.params.arguments)))
+      prof:flush()
+    end
     if reply then
       stdout:write(vim.json.encode(reply), "\n")
       stdout:flush()

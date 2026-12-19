@@ -10,6 +10,7 @@ local M = {}
 M.MAX = 60 -- lines of an answer: past it, a count of the rest
 M.SHORT = 120 -- lines of a file outline answers with its source: about an outline and a read of it, a turn less
 M.OUTLINE = 200 -- entries of an outline: past it, the line to continue from
+M.SAME = 200 -- bytes of an answer worth a line instead when it's unchanged since its last time
 
 local script = arg and arg[0] and arg[0]:match("mcp%.lua$")
 M.cwd = script and arg[1] or vim.uv.cwd()
@@ -17,6 +18,12 @@ M.cwd = script and arg[1] or vim.uv.cwd()
 local function cut(s, n)
   s = vim.trim(s)
   return #s > n and s:sub(1, n - 1) .. "…" or s
+end
+-- the repo-relative paths this session asked about or was shown: a capped list puts them first
+local seen = {}
+local function rel(p)
+  local pre = M.cwd .. "/"
+  return p:sub(1, #pre) == pre and p:sub(#pre + 1) or p
 end
 local function capped(lines, what)
   if #lines <= M.MAX then return table.concat(lines, "\n") end
@@ -93,6 +100,7 @@ function M.outline(path)
     if not c then return nil, "no such file: " .. path end
     file, from, base = f, tonumber(n), p
   end
+  seen[rel(base)] = true
   local lines = c.lines
   if #lines <= M.SHORT then -- the outline and the read that follows it in one answer
     local out = {}
@@ -181,6 +189,20 @@ end
 -- a call's words grepped ahead, together (M.handle): a git grep per name is most of a several-name call
 local ahead
 
+-- a capped list's order: the session's files, a definition's directory, other code, tests, docs (the end
+-- of a long answer is what an agent uses least, Liu et al. 2023 "Lost in the Middle")
+local function rank(p, dirs)
+  if seen[p] then return 0 end
+  if p:find("%f[%w]tests?%f[%W]") or p:find("%f[%w]spec%f[%W]") or p:find("_test%.") or p:find("_spec%.") then return 3 end
+  if p:match("%.md$") or p:match("%.txt$") or p:find("^docs?/") then return 4 end
+  return dirs[vim.fs.dirname(p)] and 1 or 2
+end
+local function ranked(rows, dirs)
+  local key = {}
+  for i, x in ipairs(rows) do key[x] = rank(x.path, dirs) * 1e9 + i end -- i: a stable sort, a path's rows together
+  table.sort(rows, function(a, b) return key[a] < key[b] end)
+end
+
 -- where word is defined and used, as git grep sees it: two lists of path:lnum:text
 local function grep(word)
   local by, err = ahead and ahead[word] and ahead or git_grep({ word })
@@ -202,6 +224,12 @@ function M.symbols(name)
   local defs, uses = grep(word)
   if not defs then return nil, uses end
   if #defs + #uses == 0 then return word .. ": not found in tracked files" end
+  if #defs + 2 * #uses + 2 > M.MAX then -- it may be cut (a path line per use at most): the rows most needed first
+    local dirs = {}
+    for _, d in ipairs(defs) do dirs[vim.fs.dirname(d.path)] = true end
+    ranked(defs, dirs)
+    ranked(uses, dirs)
+  end
   local out = {}
   local function row(x) return ("%s:%d: %s"):format(x.path, x.lnum, cut(x.text, 160)) end
   if #defs > 0 then out[#out + 1] = "defined:"; vim.list_extend(out, vim.tbl_map(row, defs)) end
@@ -232,7 +260,7 @@ local function range(c, file, row)
       local child = node:named_child(i)
       local sr, sc, er = child:range()
       if sr <= row and row <= er and definition(child:type()) then
-        if not best or er - sr < best[2] - best[1] then best = { sr, er, sc } end
+        if not best or er - sr < best[2] - best[1] then best = { sr, er, sc, child } end
         walk(child)
         return
       end
@@ -241,6 +269,36 @@ local function range(c, file, row)
   end
   walk(top)
   return best
+end
+
+-- the definitions word is used in, outside the ones shown: the def/ref graph's next hop (Ouyang et al. 2024,
+-- RepoGraph), the agent's next question answered in a line. Parses capped: most files are cached by then.
+M.CALLERS = 8
+local function used_in(word, uses, shown)
+  local names, have, parsed, more = {}, {}, 0, false
+  for i, u in ipairs(uses) do
+    if i > 40 or #names >= M.CALLERS then more = true; break end
+    local inside = false
+    for _, s in ipairs(shown) do inside = inside or (s[1] == u.path and s[2] <= u.lnum and u.lnum <= s[3]) end
+    local file = vim.fs.joinpath(M.cwd, u.path)
+    local fresh = not (files[file] and files[file].root ~= nil)
+    if not inside and fresh and parsed >= 6 then more = true
+    elseif not inside then
+      parsed = parsed + (fresh and 1 or 0)
+      local c = load(file)
+      local r = c and range(c, file, u.lnum - 1)
+      if r then
+        local n = r[4]:field("name")[1]
+        local name = n and cut(vim.treesitter.get_node_text(n, c.src):gsub("%s+", " "), 60) or cut(c.lines[r[1] + 1] or "", 60)
+        if not have[u.path .. r[1]] then
+          have[u.path .. r[1]] = true
+          names[#names + 1] = ("%s (%s:%d)"):format(name, u.path, r[1] + 1)
+        end
+      end
+    end
+  end
+  if #names == 0 then return nil end
+  return "used in: " .. table.concat(names, ", ") .. (more and " … more: find_symbol " .. word or "")
 end
 
 -- the full source of name's definitions: each as path:start-end, then its lines
@@ -285,7 +343,7 @@ function M.definition(name, args)
     end
   end
   vim.list_extend(starts, others)
-  local out = {}
+  local out, shown = {}, {}
   for i = 1, math.min(#starts, 5) do
     local it = starts[i]
     local d, lines, r, row = it.d, it.lines, it.r, it.row
@@ -302,8 +360,11 @@ function M.definition(name, args)
     end
     if #body > M.MAX then body = vim.list_slice(body, 1, M.MAX); body[#body + 1] = ("… %d more lines, read %s:%d-"):format(last - first - M.MAX + 1, d.path, first + M.MAX) end
     out[#out + 1] = ("%s:%d-%d\n%s"):format(d.path, first, last, table.concat(body, "\n"))
+    shown[#shown + 1] = { d.path, first, last }
+    seen[d.path] = true
   end
   if #out == 0 then return word .. (only and ": no definition in " .. only or ": not found in tracked files") end
+  out[#out + 1] = used_in(word, uses, shown)
   return table.concat(out, "\n")
 end
 
@@ -360,6 +421,20 @@ function M.instructions()
   return "Cheaper than grep and reading whole files: " .. table.concat(parts, ", ") .. "; then read only the lines you need."
 end
 
+-- each tool and item's last answer this session: the same again is a line, not its text (an observation it
+-- still has: Lindenbauer et al. 2025, observation masking); asked once more, it lost it (compaction): in full
+local sent = {}
+local function again(key, text)
+  if #text < M.SAME then return text end
+  local h = vim.fn.sha256(text)
+  if sent[key] and sent[key].hash == h and not sent[key].noted then
+    sent[key].noted = true
+    return ("%s: unchanged since your last %s of it, the same answer: ask again for it in full"):format(key:match("^%S+ (.*)$"), key:match("^%S+"))
+  end
+  sent[key] = { hash = h }
+  return text
+end
+
 -- an answer to msg, or nil for a notification
 function M.handle(msg)
   if msg.id == nil then return nil end
@@ -393,6 +468,7 @@ function M.handle(msg)
         for i, x in ipairs(list) do
           local done, text, err = pcall(M[t.fn], x, p.arguments)
           if not done then text, err = nil, tostring(text) end
+          if text then text = again(("%s %s%s"):format(t.name, x, p.arguments.path and " in " .. p.arguments.path or ""), text) end
           local body = text or err or ""
           local n = select(2, body:gsub("\n", "")) + 1
           failed = failed + (text and 0 or 1)

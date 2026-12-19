@@ -3688,6 +3688,28 @@ test("mcp definition: a node that starts on the line, misses, a call's cap", fun
   sh("git rm -qf d.lua j.lua")
 end)
 
+test("mcp: definitions name where they're used, capped lists rank, an unchanged answer is a line once", function()
+  clean(); reset()
+  local mcp = require("sepal.transport.mcp")
+  mcp.cwd = work
+  sh("printf 'local function helper()\\n  return helper\\nend\\nlocal function user()\\n  return helper()\\nend\\nlocal y = helper\\n' > c.lua && git add c.lua")
+  sh("mkdir -p doc src && echo zed > doc/z.md && echo 'zed()' > src/z.lua && git add doc src")
+  -- itself (recursion) and a top-level use aren't callers
+  eq(mcp.definition("helper"), "c.lua:1-3\nlocal function helper()\n  return helper\nend\nused in: user (c.lua:4)")
+  local max = mcp.MAX
+  mcp.MAX = 3
+  local ranked, fits = mcp.symbols("zed"), (function() mcp.MAX = max; return mcp.symbols("zed") end)()
+  eq({ ranked:match("^[^\n]*\n[^\n]*"), fits }, { "used (2):\nsrc/z.lua:1: zed()", "used (2):\ndoc/z.md:1: zed\nsrc/z.lua:1: zed()" })
+  local function call() return mcp.handle({ id = 1, method = "tools/call", params = { name = "get_definition", arguments = { name = "helper" } } }).result.content[1].text end
+  local same = mcp.SAME
+  mcp.SAME = 0
+  local answers = { call(), call(), call() }
+  mcp.SAME = same
+  eq(answers[2], "helper: unchanged since your last get_definition of it, the same answer: ask again for it in full")
+  eq({ answers[1] == answers[3], answers[1]:find("used in", 1, true) ~= nil }, { true, true })
+  sh("git rm -qrf c.lua doc src")
+end)
+
 test("mcp tools/list: every listed tool called, its filters, strict arguments, capped answers", function()
   clean(); reset()
   sh("printf 'local M = {}\\nfunction M.greet(name)\\n  return name\\nend\\nreturn M\\n' > g.lua && git add g.lua")

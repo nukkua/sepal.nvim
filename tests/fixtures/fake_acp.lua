@@ -2,7 +2,7 @@
 -- modelId or config value) to $SEPAL_T/acp, each session's cwd to $SEPAL_T/cwd and each prompt to $SEPAL_T/prompts.
 -- A turn: a tool call on a.txt, $SEPAL_EDIT run in its cwd ($SEPAL_FIX instead in a loaded
 -- session), usage, then its reply in two chunks: "Did it." and its assumptions.
--- $SEPAL_FAIL=start: "boom" and exit 1 before answering; =quit: exit 1 mid-turn.
+-- $SEPAL_FAIL=start: "boom" and exit 1 before answering; =quit: exit 1 mid-turn; =after-edit: exit after editing.
 -- $SEPAL_HOLD: after its tool call it waits for $SEPAL_T/go-<worktree basename>, or a session/cancel.
 -- $SEPAL_ASK: asks to run a command outside its worktree first (needs you under "worktree").
 -- $SEPAL_REPLY: a file whose text is its reply instead. $SEPAL_USAGE: a usage_update's JSON (none without it).
@@ -121,6 +121,7 @@ local function turn(m)
   if env("SEPAL_ACP_ROGUE") then put(cwd .. "/" .. env("SEPAL_ACP_ROGUE"), "rogue\n") end
   local edit = loaded and env("SEPAL_FIX") or env("SEPAL_EDIT")
   if edit then os.execute("cd '" .. cwd .. "' && " .. edit) end
+  if env("SEPAL_FAIL") == "after-edit" then os.exit(1) end
   if env("SEPAL_ACP_RESULT") then put(cwd .. "/.sepal/result.md", "Did it, from the file.\n- kept the old API\n- no new deps (a.txt:2)\n") end
   if env("SEPAL_ACP_PLAN") then put(cwd .. "/.sepal/plan.json", env("SEPAL_ACP_PLAN")) end
   if env("SEPAL_ACP_VERDICT") then put(cwd .. "/.sepal/verdict.json", env("SEPAL_ACP_VERDICT")) end

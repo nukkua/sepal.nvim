@@ -205,7 +205,8 @@ end
 local function check(e, wt)
   e.status, e.in_check = "checking", true
   inbox.changed(e)
-  local ok, job = pcall(vim.system, { "sh", "-c", e.check }, { cwd = wt, text = true }, vim.schedule_wrap(function(out)
+  local group = vim.fn.has("win32") == 0
+  local ok, job = pcall(vim.system, { "sh", "-c", e.check }, { cwd = wt, text = true, detach = group }, vim.schedule_wrap(function(out)
     if not jobs[e.id] or jobs[e.id].stopped then return finish(e, wt, "stopped") end
     e.in_check = nil
     e.checked = out.code == 0
@@ -248,7 +249,11 @@ local function check(e, wt)
       :format(e.check, out.code, e.check_out, note, e.attempts, C().retries), wt)
   end))
   if not ok then return finish(e, wt, "error", { error = "could not run the check: " .. tostring(job):match("[^\n]*") }) end
-  jobs[e.id].job = job
+  jobs[e.id].job = { kill = function(_, signal)
+    if job:is_closing() then return end
+    if group and vim.uv.kill(-job.pid, signal) == 0 then return end
+    job:kill(signal)
+  end }
 end
 
 -- an agent's turn is over (reply: its last reply, nil if none): what it did is kept even when its

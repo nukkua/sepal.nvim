@@ -3692,9 +3692,9 @@ test("mcp: definitions name where they're used, capped lists rank, an unchanged 
   clean(); reset()
   local mcp = require("sepal.transport.mcp")
   mcp.cwd = work
-  sh("printf 'local function helper()\\n  return helper\\nend\\nlocal function user()\\n  return helper()\\nend\\nlocal y = helper\\n' > c.lua && git add c.lua")
+  sh("printf 'local function helper()\\n  return helper\\nend\\nlocal function user()\\n  return helper()\\nend\\nlocal y = helper\\nlocal function other()\\n  return \"helper\" -- helper\\nend\\n' > c.lua && git add c.lua")
   sh("mkdir -p doc src && echo zed > doc/z.md && echo 'zed()' > src/z.lua && git add doc src")
-  -- itself (recursion) and a top-level use aren't callers
+  -- itself (recursion), a top-level use, a string and a comment aren't callers
   eq(mcp.definition("helper"), "c.lua:1-3\nlocal function helper()\n  return helper\nend\nused in: user (c.lua:4)")
   local max = mcp.MAX
   mcp.MAX = 3

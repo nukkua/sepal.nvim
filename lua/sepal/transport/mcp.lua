@@ -272,28 +272,29 @@ local function range(c, file, row)
 end
 
 -- the definitions word is used in, outside the ones shown: the def/ref graph's next hop (Ouyang et al. 2024,
--- RepoGraph), the agent's next question answered in a line. Parses capped: most files are cached by then.
+-- RepoGraph), the agent's next question answered in a line.
 M.CALLERS = 8
-local function used_in(word, uses, shown)
-  local names, have, parsed, more = {}, {}, 0, false
+local function used_in(word, uses, shown, member)
+  local names, have, more = {}, {}, false
+  local pat = (member and "[.:]" or "%f[%w_$]") .. vim.pesc(word) .. "%f[^%w_$-]" -- M.handle: x.handle, not any handle
   for i, u in ipairs(uses) do
-    if i > 40 or #names >= M.CALLERS then more = true; break end
-    local inside = false
-    for _, s in ipairs(shown) do inside = inside or (s[1] == u.path and s[2] <= u.lnum and u.lnum <= s[3]) end
+    if i > 20 or #names >= M.CALLERS then more = true; break end
+    local skip = not u.text:find(pat)
+    for _, s in ipairs(shown) do skip = skip or (s[1] == u.path and s[2] <= u.lnum and u.lnum <= s[3]) end
     local file = vim.fs.joinpath(M.cwd, u.path)
-    local fresh = not (files[file] and files[file].root ~= nil)
-    if not inside and fresh and parsed >= 6 then more = true
-    elseif not inside then
-      parsed = parsed + (fresh and 1 or 0)
-      local c = load(file)
-      local r = c and range(c, file, u.lnum - 1)
-      if r then
-        local n = r[4]:field("name")[1]
-        local name = n and cut(vim.treesitter.get_node_text(n, c.src):gsub("%s+", " "), 60) or cut(c.lines[r[1] + 1] or "", 60)
-        if not have[u.path .. r[1]] then
-          have[u.path .. r[1]] = true
-          names[#names + 1] = ("%s (%s:%d)"):format(name, u.path, r[1] + 1)
-        end
+    local c = not skip and load(file)
+    -- a parse is most of the cost: none past 100 KB (a 5000-line test file is ~50 ms). Not a count of new
+    -- parses: the answer would follow the cache, and an unchanged one would no longer repeat as a line
+    if c and #c.src > 100000 then more = true
+    elseif c then
+      local r = range(c, file, u.lnum - 1)
+      local col = u.text:find(pat) - 1 + (member and 1 or 0)
+      local at = r and root(c, file):named_descendant_for_range(u.lnum - 1, col, u.lnum - 1, col)
+      if at and not at:type():find("string") and not at:type():find("comment") and not have[u.path .. r[1]] then
+        have[u.path .. r[1]] = true
+        local n = r[4]:field("name")[1] -- an anonymous function: its path:line alone
+        local at_line = ("%s:%d"):format(u.path, r[1] + 1)
+        names[#names + 1] = n and ("%s (%s)"):format(cut(vim.treesitter.get_node_text(n, c.src):gsub("%s+", " "), 60), at_line) or at_line
       end
     end
   end
@@ -364,7 +365,7 @@ function M.definition(name, args)
     seen[d.path] = true
   end
   if #out == 0 then return word .. (only and ": no definition in " .. only or ": not found in tracked files") end
-  out[#out + 1] = used_in(word, uses, shown)
+  out[#out + 1] = used_in(word, uses, shown, word ~= name)
   return table.concat(out, "\n")
 end
 

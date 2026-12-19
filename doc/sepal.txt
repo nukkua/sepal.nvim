@@ -436,7 +436,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                           are over: the planner checks each task against
                           its instructions, with its status, check outcome
                           and git diff command when available. It runs
-                          read-only in your repo; <CR> reads the verdict. On
+                          read-only in your repo; <CR> reads the verdict.
+                          If verification fails, the swarm stays swarmed;
+                          v retries it. Verification runs on
                           `models.verify` (|sepal-models|) or the one m
                           picks on it. On a ready or landed task:
                           `models.verify`, else pick a model (an agent's model runs on that agent); a

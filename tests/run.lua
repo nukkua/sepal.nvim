@@ -3100,6 +3100,31 @@ test("ACP warm start: the agent boots while its worktree is made, and one stoppe
   clean()
 end)
 
+test("a crashed ACP swarm verifier leaves the plan swarmed and can be retried", function()
+  reset()
+  vim.env.SEPAL_ACP_PLAN = '[{"goal":"one"},{"goal":"two"}]'
+  local e = start("Goal: plan a swarm", "orchestrate")
+  reset()
+  eq(e.status, "planned", e.error)
+  agent.swarm(e)
+  idle()
+  eq(e.status, "swarmed", e.error)
+  agent.verify(e)
+  idle()
+  local verdict = assert(e.verdict)
+  vim.env.SEPAL_FAIL = "quit"
+  agent.verify(e)
+  idle()
+  local after_crash = { e.status, e.verifying == true, e.verdict, e.error }
+  reset()
+  agent.verify(e)
+  idle()
+  local after_retry = { e.status, e.verifying == true, e.verdict and e.verdict:match("^Did it%."), e.error }
+  clean()
+  eq(after_crash, { "swarmed", false, verdict, "the agent quit before it was done (exit 1)" })
+  eq(after_retry, { "swarmed", false, "Did it." })
+end)
+
 test("stopping an ACP agent before its first prompt does not run the task", function()
   reset()
   vim.env.SEPAL_EDIT = "echo should-not-run > a.txt"

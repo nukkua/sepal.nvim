@@ -58,9 +58,9 @@ local function env(agent)
     SEPAL_MCP = vim.json.encode({ command = vim.v.progpath, args = { "--clean", "-l", MCP }, env = { SEPAL_RTP = vim.o.runtimepath } }),
   }, agent.env or {})
 end
--- a call of its tools (titled "sepal: outline" by claude-agent-acp, mcp__sepal__outline by its
+-- a call of its tools (titled "sepal: outline_file" by claude-agent-acp, mcp__sepal__outline_file by its
 -- name): a search of the worktree, allowed like one
-local function ours(title) return type(title) == "string" and (title:match("^sepal: %w+$") or title:match("^mcp__sepal__%w+$")) end
+local function ours(title) return type(title) == "string" and (title:match("^sepal: [%w_]+$") or title:match("^mcp__sepal__[%w_]+$")) end
 
 function M.start(o)
   local emit, agent = o.on_event, o.agent

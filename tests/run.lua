@@ -3599,7 +3599,7 @@ test("mcp outline: caps long files and maps docs without definitions", function(
   eq(out:find(lua .. ": 250 lines\n", 1, true), 1)
   eq(out:find("\n200: local function f200() return 200 end\n", 1, true) ~= nil, true)
   eq(out:find("\n201: ", 1, true), nil)
-  eq(out:find("\n… 50 more definitions: outline " .. lua .. ":201 for them", 1, true) ~= nil, true)
+  eq(out:find("\n… 50 more definitions: outline_file " .. lua .. ":201 for them", 1, true) ~= nil, true)
   local rest = mcp.outline(lua .. ":201")
   eq(rest:find(lua .. ": 250 lines\n201: local function f201() return 201 end\n", 1, true), 1)
   eq(rest:find("\n250: local function f250() return 250 end", 1, true) ~= nil, true)
@@ -3627,7 +3627,7 @@ end)
 
 test("every ACP session gets sepal's MCP server: outline and symbols", function()
   clean(); reset()
-  vim.env.SEPAL_ACP_TOOL = "sepal: outline" -- no paths, kind other: still allowed, a search of its worktree
+  vim.env.SEPAL_ACP_TOOL = "sepal: outline_file" -- no paths, kind other: still allowed, a search of its worktree
   run({ "Goal: anything" })
   eq(vim.trim(read(T .. "/mcp") or ""), "sepal")
   eq(vim.trim(read(T .. "/outcomes") or ""), "ok")
@@ -3640,12 +3640,12 @@ test("every ACP session gets sepal's MCP server: outline and symbols", function(
   local msgs = {
     { jsonrpc = "2.0", id = 1, method = "initialize", params = { protocolVersion = "2025-06-18" } },
     { jsonrpc = "2.0", method = "notifications/initialized" },
-    { jsonrpc = "2.0", id = 2, method = "tools/call", params = { name = "outline", arguments = { path = "g.lua" } } },
-    { jsonrpc = "2.0", id = 3, method = "tools/call", params = { name = "symbols", arguments = { name = "greet" } } },
-    { jsonrpc = "2.0", id = 4, method = "tools/call", params = { name = "outline", arguments = { path = "nope.lua" } } },
-    { jsonrpc = "2.0", id = 5, method = "tools/call", params = { name = "definition", arguments = { name = "greet" } } },
-    { jsonrpc = "2.0", id = 6, method = "tools/call", params = { name = "definition", arguments = { name = "greet", path = "nope.lua" } } },
-    { jsonrpc = "2.0", id = 7, method = "tools/call", params = { name = "symbols", arguments = { name = "M.nope M" } } }, -- several at once
+    { jsonrpc = "2.0", id = 2, method = "tools/call", params = { name = "outline_file", arguments = { path = "g.lua" } } },
+    { jsonrpc = "2.0", id = 3, method = "tools/call", params = { name = "find_symbol", arguments = { name = "greet" } } },
+    { jsonrpc = "2.0", id = 4, method = "tools/call", params = { name = "outline_file", arguments = { path = "nope.lua" } } },
+    { jsonrpc = "2.0", id = 5, method = "tools/call", params = { name = "get_definition", arguments = { name = "greet" } } },
+    { jsonrpc = "2.0", id = 6, method = "tools/call", params = { name = "get_definition", arguments = { name = "greet", path = "nope.lua" } } },
+    { jsonrpc = "2.0", id = 7, method = "tools/call", params = { name = "find_symbol", arguments = { name = "M.nope M" } } }, -- several at once
   }
   local out = vim.system({ s.command, unpack(s.args) }, { stdin = table.concat(vim.tbl_map(vim.json.encode, msgs), "\n") .. "\n", text = true }):wait()
   local got = {}
@@ -3679,13 +3679,94 @@ test("mcp definition: a node that starts on the line, misses, a call's cap", fun
   eq(mcp.definition("greet"), "j.lua:2-4\nreturn { greet = function(name)\n  return name\nend }")
   local was = mcp.TOTAL
   mcp.TOTAL = 7
-  local r = mcp.handle({ id = 1, method = "tools/call", params = { name = "definition", arguments = { name = "status greet" } } }).result.content[1].text
+  local r = mcp.handle({ id = 1, method = "tools/call", params = { name = "get_definition", arguments = { name = "status greet" } } }).result.content[1].text
   mcp.TOTAL = was
   eq(r:match("([^\n]+)$"), "… the answer is full: ask again for: greet")
   eq(r:find("function M.status()", 1, true) ~= nil, true)
   -- always loaded: Claude Code doesn't hide them behind a ToolSearch turn
   for _, t in ipairs(mcp.handle({ id = 2, method = "tools/list" }).result.tools) do eq(t._meta["anthropic/alwaysLoad"], true) end
   sh("git rm -qf d.lua j.lua")
+end)
+
+test("mcp tools/list: every listed tool called, its filters, strict arguments, capped answers", function()
+  clean(); reset()
+  sh("printf 'local M = {}\\nfunction M.greet(name)\\n  return name\\nend\\nreturn M\\n' > g.lua && git add g.lua")
+  local s = require("sepal.transport.acp").servers(work)[1]
+  -- the server as an agent runs it, in cwd with env: its answers by id
+  local function serve(cwd, env, msgs)
+    table.insert(msgs, 1, { jsonrpc = "2.0", id = 0, method = "initialize", params = { protocolVersion = "2025-06-18" } })
+    table.insert(msgs, 2, { jsonrpc = "2.0", id = 1, method = "tools/list" })
+    local args = vim.list_slice(s.args, 1, #s.args - 1)
+    args[#args + 1] = cwd
+    local out = vim.system({ s.command, unpack(args) }, { env = env, text = true,
+      stdin = table.concat(vim.tbl_map(vim.json.encode, msgs), "\n") .. "\n" }):wait()
+    local got = {}
+    for l in out.stdout:gmatch("[^\n]+") do local m = vim.json.decode(l); got[m.id] = m end
+    return got, vim.tbl_map(function(t) return t.name end, got[1].result.tools)
+  end
+  local CASES = { -- a call per tool, and what its answer starts with
+    outline_file = { { path = "g.lua" }, "g.lua: 5 lines, short: all of it" },
+    find_symbol = { { name = "greet" }, "defined:\ng.lua:2: function M.greet(name)" },
+    get_definition = { { name = "greet", path = "g.lua" }, "g.lua:2-4\nfunction M.greet(name)" },
+  }
+  local function calls(names, extra)
+    local msgs = {}
+    for i, n in ipairs(names) do
+      msgs[#msgs + 1] = { jsonrpc = "2.0", id = 10 + i, method = "tools/call", params = { name = n, arguments = CASES[n] and CASES[n][1] } }
+      msgs[#msgs + 1] = { jsonrpc = "2.0", id = 20 + i, method = "tools/call",
+        params = { name = n, arguments = vim.tbl_extend("force", CASES[n] and CASES[n][1] or {}, extra) } }
+    end
+    return msgs
+  end
+  local _, listed = serve(work, nil, {})
+  local got
+  got, listed = serve(work, nil, calls(listed, { force = true }))
+  eq(#vim.json.encode(got[1].result) / 4 < 6000, true)
+  local described = {}
+  for _, t in ipairs(got[1].result.tools) do
+    eq({ t.inputSchema.type, t.inputSchema.additionalProperties, t.inputSchema.anyOf, t.inputSchema.oneOf, #t.description < 250 },
+      { "object", false, nil, nil, true }, t.name)
+    eq(t.annotations, { readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false }, t.name)
+    described[t.name] = true
+  end
+  eq(vim.tbl_keys(CASES), vim.tbl_keys(described), "a tool listed without a case here, or a case for none")
+  for i, n in ipairs(listed) do
+    local r = got[10 + i].result
+    eq({ r.isError, r.content[1].text:sub(1, #CASES[n][2]) }, { false, CASES[n][2] }, n)
+    eq({ got[20 + i].result.isError, got[20 + i].result.content[1].text:match("^unknown argument force") ~= nil }, { true, true }, n)
+    eq(got[0].result.instructions:find(n, 1, true) ~= nil, true, n)
+  end
+  -- narrowed: only the tools named, the instructions naming only them, the others unknown
+  local narrowed, only = serve(work, { SEPAL_MCP_TOOLS = "find_symbol" }, calls({ "find_symbol", "outline_file" }, {}))
+  eq({ only, narrowed[0].result.instructions:find("outline", 1, true), narrowed[12].error.message }, { { "find_symbol" }, nil, "no such tool: outline_file" })
+  eq(narrowed[11].result.content[1].text:sub(1, #CASES.find_symbol[2]), CASES.find_symbol[2])
+  -- outside a git repo: no git tools
+  local dir = T .. "/nogit"
+  vim.fn.mkdir(dir, "p")
+  put(dir .. "/g.lua", "return 1\n")
+  local nogit, there = serve(dir, nil, calls({ "outline_file", "get_definition" }, {}))
+  eq({ there, nogit[0].result.instructions:find("definition", 1, true), nogit[12].error.message }, { { "outline_file" }, nil, "no such tool: get_definition" })
+  eq(nogit[11].result.content[1].text, "g.lua: 1 lines, short: all of it\n1: return 1")
+  -- bad arguments fail before any work: the tool's function never runs
+  local mcp = require("sepal.transport.mcp")
+  mcp.cwd = work
+  local ran, was = 0, mcp.definition
+  mcp.definition = function() ran = ran + 1; return "" end
+  local function call(a) return mcp.handle({ id = 1, method = "tools/call", params = { name = "get_definition", arguments = a } }).result end
+  local bad = { call({ name = "greet", force = true }), call({ path = "g.lua" }), call({ name = 3 }), call("greet") }
+  mcp.definition = was
+  eq({ ran, vim.tbl_map(function(r) return { r.isError, r.content[1].text } end, bad) }, { 0, {
+    { true, "unknown argument force: get_definition takes name, path" }, { true, "missing argument name" },
+    { true, "name: a string" }, { true, "arguments: an object" } } })
+  -- an answer of long lines: cut at whole characters, saying so
+  sh("printf 'é%.0s' $(seq 300) > long.txt && git add long.txt")
+  local bytes = mcp.BYTES
+  mcp.BYTES = 100
+  local text = mcp.handle({ id = 1, method = "tools/call", params = { name = "outline_file", arguments = { path = "long.txt" } } }).result.content[1].text
+  mcp.BYTES = bytes
+  eq({ text:find("é\n…", 1, true) ~= nil, text:match("[^\n]+$") }, -- 100 would split an é
+    { true, "… cut at 99 bytes: ask for fewer names or paths, or read the lines" })
+  sh("git rm -qf g.lua long.txt")
 end)
 
 test("a pi-acp run spawns pi through sepal's wrapper with the MCP's config in its environment", function()

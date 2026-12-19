@@ -1,8 +1,8 @@
 -- sepal.transport.mcp — an MCP server (stdio, a JSON object per line) sepal gives every ACP session
 -- (session/new's mcpServers): tools whose answers are a fraction of what the agent would read
--- otherwise. outline: a file's definitions (treesitter), to read only the part it needs (a short
--- file: all of it). symbols:
--- where a name is defined and used, definitions first. definition: a name's full source. Run as
+-- otherwise. outline_file: a file's definitions (treesitter), to read only the part it needs (a short
+-- file: all of it). find_symbol:
+-- where a name is defined and used, definitions first. get_definition: a name's full source. Run as
 -- `nvim --clean -l mcp.lua <cwd>`, its process the agent's: it blocks on purpose. $SEPAL_RTP: your
 -- 'runtimepath', for its parsers.
 
@@ -79,7 +79,7 @@ local function outline(base, nlines, entries, from)
   if #shown <= M.OUTLINE then return head .. "\n" .. table.concat(shown, "\n") end
   local nextrow = shown[M.OUTLINE + 1]:match("^%s*(%d+):")
   return head .. "\n" .. table.concat(vim.list_slice(shown, 1, M.OUTLINE), "\n")
-    .. ("\n… %d more definitions: outline %s:%s for them"):format(#shown - M.OUTLINE, base, nextrow)
+    .. ("\n… %d more definitions: outline_file %s:%s for them"):format(#shown - M.OUTLINE, base, nextrow)
 end
 
 function M.outline(path)
@@ -307,27 +307,58 @@ function M.definition(name, args)
   return table.concat(out, "\n")
 end
 
+-- every tool reads the repo, nothing else: clients may run them unasked
+local READ = { readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false }
+local function schema(props, required)
+  return { type = "object", properties = props, required = required, additionalProperties = false }
+end
 local TOOLS = {
-  { name = "outline", fn = M.outline, arg = "path",
-    description = "A file's functions, classes and methods with their line numbers, nested, without their bodies;"
-      .. " without a parser or definitions it lists markdown headings or vimdoc tags instead."
-      .. " Use it before reading a long file, then read only the lines you need. A short file (" .. M.SHORT .. " lines or fewer) comes"
-      .. " whole, numbered: no read after it. Past " .. M.OUTLINE .. " entries it says which path:<line> to outline for the rest."
-      .. " Several paths, space-separated, in one call.",
-    inputSchema = { type = "object", properties = { path = { type = "string", description = "relative to the repo" } }, required = { "path" } } },
-  { name = "symbols", fn = M.symbols, arg = "name",
-    description = "Where a name (function, variable, type) is defined and used in the repo's tracked files: definitions"
-      .. " first, then each use as path:line: text. One call instead of a grep and opening files to find the definition."
-      .. " Several names, space-separated, in one call.",
-    inputSchema = { type = "object", properties = { name = { type = "string" } }, required = { "name" } } },
-  { name = "definition", fn = M.definition, arg = "name",
-    description = "The full source of a name's definitions in the repo (functions, types), each as path:start-end then"
-      .. " its lines. One call instead of finding it and reading the file around it; pass path to pick one file, M.name"
-      .. " to pick M's. Several names, space-separated, in one call: all you'll need at once.",
-    inputSchema = { type = "object", properties = { name = { type = "string" }, path = { type = "string", description = "relative to the repo" } }, required = { "name" } } },
+  { name = "outline_file", fn = "outline", arg = "path",
+    description = "A file's functions, classes and methods with line numbers, no bodies (docs: headings or vimdoc tags)."
+      .. " Use before reading a long file; one of " .. M.SHORT .. " lines or fewer comes whole, numbered.",
+    inputSchema = schema({ path = { type = "string", description = "paths relative to the repo, space-separated; path:<line> continues a long outline" } }, { "path" }) },
+  { name = "find_symbol", fn = "symbols", arg = "name", git = true,
+    description = "Where names are defined and used in tracked files, definitions first, as path:line: text."
+      .. " Pick it over get_definition to see the callers.",
+    inputSchema = schema({ name = { type = "string", description = "names, space-separated" } }, { "name" }) },
+  { name = "get_definition", fn = "definition", arg = "name", git = true,
+    description = "The full source of names' definitions in tracked files, each as path:start-end then its lines."
+      .. " Pick it over find_symbol to read the code; M.name picks M's.",
+    inputSchema = schema({ name = { type = "string", description = "names, space-separated" },
+      path = { type = "string", description = "only this file's, relative to the repo" } }, { "name" }) },
 }
 
+-- the tools this server offers: git's need a repo, $SEPAL_MCP_TOOLS (names, comma-separated) narrows them
+local function offered()
+  local only = vim.env.SEPAL_MCP_TOOLS and vim.split(vim.env.SEPAL_MCP_TOOLS, "[%s,]+", { trimempty = true })
+  local repo = vim.fs.root(M.cwd, ".git") ~= nil
+  return vim.tbl_filter(function(t) return (repo or not t.git) and (not only or vim.tbl_contains(only, t.name)) end, TOOLS)
+end
+
+-- why args don't fit t's schema, or nil: checked before any work
+local function invalid(t, args)
+  if args ~= nil and type(args) ~= "table" then return "arguments: an object" end
+  local s = t.inputSchema
+  for k, v in pairs(args or {}) do
+    if not s.properties[k] then return ("unknown argument %s: %s takes %s"):format(k, t.name, table.concat(vim.fn.sort(vim.tbl_keys(s.properties)), ", ")) end
+    if type(v) ~= s.properties[k].type then return k .. ": a " .. s.properties[k].type end
+  end
+  for _, k in ipairs(s.required) do
+    if (args or {})[k] == nil then return "missing argument " .. k end
+  end
+end
+
 M.TOTAL = 300 -- lines of a whole call's answer: past it, the rest of the names or paths are listed
+M.BYTES = 24000 -- bytes of a whole call's answer: long lines (minified files) cap it before lines do
+
+-- the server's instructions, naming only the tools it offers
+function M.instructions()
+  local say = { outline_file = "outline_file maps a long file", find_symbol = "find_symbol finds where a name is defined and used",
+    get_definition = "get_definition reads its full source" }
+  local parts = vim.tbl_map(function(t) return say[t.name] end, offered())
+  if #parts == 0 then return nil end
+  return "Cheaper than grep and reading whole files: " .. table.concat(parts, ", ") .. "; then read only the lines you need."
+end
 
 -- an answer to msg, or nil for a notification
 function M.handle(msg)
@@ -336,18 +367,19 @@ function M.handle(msg)
   local p = type(msg.params) == "table" and msg.params or {}
   if msg.method == "initialize" then
     return ok({ protocolVersion = p.protocolVersion or "2025-06-18", capabilities = { tools = vim.empty_dict() },
-      serverInfo = { name = "sepal", version = "1" },
-      instructions = "Cheaper than grep and reading whole files: symbols finds where a name is defined and used,"
-        .. " definition reads its full source, outline maps a long file before you read only the lines you need." })
+      serverInfo = { name = "sepal", version = "1" }, instructions = M.instructions() })
   elseif msg.method == "tools/list" then
     -- alwaysLoad: Claude Code defers MCP tools behind its ToolSearch otherwise, a model turn (~2s) before their first call
     return ok({ tools = vim.tbl_map(function(t)
-      return { name = t.name, description = t.description, inputSchema = t.inputSchema, _meta = { ["anthropic/alwaysLoad"] = true } }
-    end, TOOLS) })
+      return { name = t.name, description = t.description, inputSchema = t.inputSchema, annotations = READ,
+        _meta = { ["anthropic/alwaysLoad"] = true } }
+    end, offered()) })
   elseif msg.method == "tools/call" then
-    for _, t in ipairs(TOOLS) do
+    for _, t in ipairs(offered()) do
       if t.name == p.name then
-        local a = type(p.arguments) == "table" and p.arguments[t.arg]
+        local bad = invalid(t, p.arguments)
+        if bad then return ok({ content = { { type = "text", text = bad } }, isError = true }) end
+        local a = p.arguments[t.arg]
         -- several at once: a model turn costs more than any answer here
         -- shortcut: a path with spaces splits too, quote-aware splitting if one ever needs outlining
         local each = vim.list_slice(vim.split(type(a) == "string" and a or "", "[%s,]+", { trimempty = true }), 1, 8)
@@ -359,7 +391,7 @@ function M.handle(msg)
         end
         local list = #each > 0 and each or { "" }
         for i, x in ipairs(list) do
-          local done, text, err = pcall(t.fn, x, p.arguments)
+          local done, text, err = pcall(M[t.fn], x, p.arguments)
           if not done then text, err = nil, tostring(text) end
           local body = text or err or ""
           local n = select(2, body:gsub("\n", "")) + 1
@@ -373,7 +405,13 @@ function M.handle(msg)
         end
         ahead = nil
         if left then texts[#texts + 1] = "… the answer is full: ask again for: " .. table.concat(left, " ") end
-        return ok({ content = { { type = "text", text = table.concat(texts, "\n\n") } }, isError = failed == math.max(#each, 1) })
+        local text = table.concat(texts, "\n\n")
+        if #text > M.BYTES then
+          local n = M.BYTES
+          while text:byte(n + 1) and text:byte(n + 1) >= 0x80 and text:byte(n + 1) < 0xC0 do n = n - 1 end -- whole characters
+          text = text:sub(1, n) .. ("\n… cut at %d bytes: ask for fewer names or paths, or read the lines"):format(n)
+        end
+        return ok({ content = { { type = "text", text = text } }, isError = failed == math.max(#each, 1) })
       end
     end
     return { jsonrpc = "2.0", id = msg.id, error = { code = -32602, message = "no such tool: " .. tostring(p.name) } }

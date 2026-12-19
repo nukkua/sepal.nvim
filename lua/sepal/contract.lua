@@ -167,8 +167,8 @@ Answer in exactly this form (markdown):
 -- an ACP agent has sepal's MCP tools (sepal.transport.mcp); unasked, it never calls them (haiku, 2026-12)
 local function tools(e)
   return require("sepal.session").transport(e) == "acp"
-    and " Prefer the sepal tools to a grep and reading whole files: symbols/definition find and read a name's"
-      .. " definition, outline maps a long file; then read only the lines you need." or ""
+    and " Prefer the sepal tools to a grep and reading whole files: find_symbol/get_definition find and read a"
+      .. " name's definition, outline_file maps a long file; then read only the lines you need." or ""
 end
 
 -- what sepal tells the agent besides the task; again: its chat already has them (a reply, a resume)

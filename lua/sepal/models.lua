@@ -36,14 +36,14 @@ local function render(b)
   local rows = {}
   for _, a in ipairs(cfg().agents or {}) do rows[#rows + 1] = row(a) end
   local wid = {}
-  for c = 1, 6 do wid[c] = #COLS[c] end
+  for c = 1, #COLS - 1 do wid[c] = #COLS[c] end
   for _, r in ipairs(rows) do
-    for c = 1, 6 do wid[c] = math.max(wid[c], vim.api.nvim_strwidth(r[c])) end
+    for c = 1, #COLS - 1 do wid[c] = math.max(wid[c], vim.api.nvim_strwidth(r[c])) end
   end
   local function fmt(r)
     local parts = {}
-    for c = 1, 6 do
-      parts[c] = r[c] .. (c < 6 and (" "):rep(wid[c] - vim.api.nvim_strwidth(r[c])) or "")
+    for c = 1, #COLS do
+      parts[c] = r[c] .. (c < #COLS and (" "):rep(wid[c] - vim.api.nvim_strwidth(r[c])) or "")
     end
     return table.concat(parts, " ")
   end

@@ -77,8 +77,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              pi-acp instead.
 `check`      the check for tasks without a "Done when:" line, e.g.
              "make test". nil: those tasks aren't checked.
-`retries`    when the check fails, the agent gets its last 40 lines (all
-             of it in .sepal/check.log) and this many more tries; a retry
+`retries`    when the check fails, the agent gets 40 lines of its output
+             (cut, its first failures, then its end; all of it in
+             .sepal/check.log) and this many more tries; a retry
              that fails the same way ends them early.
                                                          *sepal-tournament*
 `tournament` models for a best of n, e.g. { "opus", "sonnet" }
@@ -158,18 +159,24 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              `transport = "acp"` (default): an Agent Client Protocol adapter
              (protocol version 1). It works in the worktree with its own
              tools and sepal's MCP server's (allowed like a search):
-             `outline_file` lists a file's functions with their lines
-             (treesitter; a file of 120 lines or fewer comes whole; a
-             doc without definitions lists its markdown headings or
-             vimdoc tags; past 200 entries it gives the `path:<line>`
-             to continue from),
+             `outline_file` lists a file's functions as
+             `start-end: signature` (treesitter, or keywords and
+             indentation without a parser for it; a file of 120
+             lines or fewer comes whole; a doc without definitions
+             lists its markdown headings or vimdoc tags; past 200
+             entries it gives the `path:<line>` to continue from)
+             and maps a directory: its files with their line counts
+             and top-level names,
              `find_symbol` where a name is defined and used,
              `get_definition` a name's full source and the
-             definitions using it (both need a git repo), each
+             definitions using it (both need a git repo; a long
+             class comes as its members' signatures; past 5 of a
+             name, 3 and the rest's lines to pick from), each
              several names or paths a call. A cut list puts the
              session's files first, tests and docs last; an answer
              unchanged since its last time is a line, in full when
-             asked once more. All are
+             asked once more; a miss names what is near it (the
+             file elsewhere, the names like it). All are
              read-only; `$SEPAL_MCP_TOOLS` (names, comma-separated)
              narrows them; `$SEPAL_MCP_PROFILE` (a file) gets a line
              per call: its time, its answer's bytes and what was

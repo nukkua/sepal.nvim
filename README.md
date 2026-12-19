@@ -77,8 +77,8 @@ Files:
 ```
 
 `Done when:` is the check: a shell command that has to pass. sepal tells the agent to run only
-narrower tests, then runs the check itself after the agent's turn. On failure it sends the output's
-last 40 lines (all of it in `.sepal/check.log`) to the agent for up to `retries` more tries; a retry
+narrower tests, then runs the check itself after the agent's turn. On failure it sends 40 lines of the output
+(cut, its first lines saying what failed, then its end; all of it in `.sepal/check.log`) to the agent for up to `retries` more tries; a retry
 that fails the same way ends the retries early. Leave the line empty or delete it to use the `check`
 option (unset by default: no check).
 
@@ -351,12 +351,15 @@ dropped).
 - `transport = "acp"`: any agent with an [Agent Client Protocol](https://agentclientprotocol.com)
   adapter (protocol version 1). sepal offers it no file system or terminal of its own: it works in
   the task's worktree with its own tools, and sepal's MCP server's (allowed like a search, told of in
-  sepal's notes; read-only tools, so a client may run them unasked; `$SEPAL_MCP_TOOLS`, names comma-separated, narrows them; `$SEPAL_MCP_PROFILE`, a file, gets a line per call: its time, its answer's bytes and what was asked): `outline_file` lists a file's functions with their lines (treesitter; a file of 120 lines or fewer comes whole;
+  sepal's notes; read-only tools, so a client may run them unasked; `$SEPAL_MCP_TOOLS`, names comma-separated, narrows them; `$SEPAL_MCP_PROFILE`, a file, gets a line per call: its time, its answer's bytes and what was asked): `outline_file` lists a file's functions as `start-end: signature` (treesitter, or keywords and indentation without a
+  parser for it; a file of 120 lines or fewer comes whole;
   a doc without definitions lists its markdown headings or vimdoc tags; past 200 entries it gives the `path:<line>` to
-  continue from), `find_symbol` where
-  a name is defined and used, `get_definition` a name's full source (both need a git repo) (`M.name` picks `M`'s) and the definitions using it, so it reads less of a long file; each
+  continue from) and maps a directory: its files with their line counts and top-level names, `find_symbol` where
+  a name is defined and used, `get_definition` a name's full source (both need a git repo) (`M.name` picks `M`'s; a long
+  class comes as its members' signatures; past 5 of a name, 3 and the rest's lines to pick from) and the definitions using it, so it reads less of a long file; each
   takes several names or paths in one call. A cut list puts the files the session asked about first, tests and docs
-  last; an answer unchanged since its last time is a line instead, and in full when asked once more.
+  last; an answer unchanged since its last time is a line instead, and in full when asked once more; a miss names
+  what is near it (the file elsewhere, the names like it).
   pi never starts a session's servers (`pi-acp` passes them on unread), so sepal runs pi through its
   own wrapper (`pi/pi`, a shim around `$PI_ACP_PI_COMMAND` or `pi`) whose extension registers it.
   The panel shows its tool calls, its `usage_update`s fill
@@ -452,8 +455,8 @@ comes from `check` or the detected test command; landing follows `land`.
    should make the smallest complete change that follows the codebase's conventions and cover new
    non-trivial logic with a small test. It shouldn't commit, push, switch branches or run the full
    check itself. It reports anything left undone or unchecked and the decisions it made.
-3. **Check**: sepal runs `Done when:` in the worktree itself. If it fails, the agent gets the output's
-   last 40 lines (all of it in `.sepal/check.log`) and `retries` more tries (a retry that fails the
+3. **Check**: sepal runs `Done when:` in the worktree itself. If it fails, the agent gets 40 lines of the output
+   (cut, its first failures, then its end; all of it in `.sepal/check.log`) and `retries` more tries (a retry that fails the
    same way ends them early).
 4. **Land**: the change is applied to your work tree as unstaged changes, a three-way merge per file
    (`git merge-file` for overlapping text edits), so cleanly merging edits are kept. In auto mode

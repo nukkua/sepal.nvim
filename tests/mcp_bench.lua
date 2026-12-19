@@ -1,0 +1,58 @@
+-- nvim -l tests/mcp_bench.lua [repo] [files]  (from the repo root)
+-- sepal's MCP tools over a repo's tracked files (yours: its languages and sizes), called as an agent calls them.
+-- Prints what breaks (errors, answers over the cap, slow calls, outlined functions get_definition doesn't find)
+-- and what an answer costs (bytes, about 4 a token) against the files it stands for. Exits 1 on an error or
+-- an answer over the cap: measure with it before and after a change to the tools.
+vim.opt.rtp:prepend(vim.fn.getcwd())
+local mcp = require("sepal.transport.mcp")
+local repo, max = vim.fs.normalize(arg[1] or "."), tonumber(arg[2]) or 150
+mcp.cwd = vim.fn.fnamemodify(repo, ":p"):gsub("/$", "")
+local n, errors, over, slow, id = 0, {}, {}, {}, 0
+local function call(name, args)
+  id, n = id + 1, n + 1
+  local t = vim.uv.hrtime()
+  local ok, r = pcall(mcp.handle, { id = id, method = "tools/call", params = { name = name, arguments = args } })
+  local ms, what = (vim.uv.hrtime() - t) / 1e6, name .. " " .. vim.json.encode(args)
+  local text = ok and r.result and r.result.content[1].text
+  if not text then errors[#errors + 1] = what .. ": " .. (ok and vim.json.encode(r) or tostring(r)); return "" end
+  if r.result.isError and text:match("^[^\n]*%.lua:%d+: ") then errors[#errors + 1] = what .. ": " .. text:sub(1, 200) end -- a Lua error, not a miss
+  if #text > mcp.BYTES + 100 then over[#over + 1] = ("%d bytes: %s"):format(#text, what) end
+  if ms > 150 then slow[#slow + 1] = ("%4.0f ms %s"):format(ms, what:sub(1, 120)) end
+  return text
+end
+
+local files = vim.split(vim.system({ "git", "ls-files" }, { cwd = mcp.cwd, text = true }):wait().stdout or "", "\n", { trimempty = true })
+math.randomseed(1) -- the same files every run: a change to the tools is what moves the numbers
+while #files > max do table.remove(files, math.random(#files)) end
+local outlined, of, names = 0, 0, {}
+for _, f in ipairs(files) do
+  local st = vim.uv.fs_stat(mcp.cwd .. "/" .. f)
+  local text = call("outline_file", { path = f })
+  if st and st.type == "file" and text:match("^[^\n]*: %d+ lines\n") then -- an outline, not a short file whole
+    outlined, of = outlined + #text, of + st.size
+    for row, name in text:gmatch("\n%s*(%d+)[%d-]*: [%a ]-%f[%a]f[unctio]+ ([%a_][%w_.:]*)%(") do names[#names + 1] = { name, f, row } end
+    for row, name in text:gmatch("\n%s*(%d+)[%d-]*: ([%a_][%w_.]*) = function%(") do names[#names + 1] = { name, f, row } end
+  end
+end
+local found, asked, bytes, missed = 0, 0, 0, {}
+for i = 1, #names, math.max(1, math.floor(#names / 400)) do
+  local name, f, row = unpack(names[i])
+  local text = call("get_definition", { name = name, path = f })
+  if not text:find("\n") and text:find("unchanged since your last", 1, true) then text = call("get_definition", { name = name, path = f }) end
+  asked, bytes = asked + 1, bytes + #text
+  if text:find(("%s:%s-"):format(f, row), 1, true) or text:find(("  %s: "):format(row), 1, true) then found = found + 1
+  else missed[#missed + 1] = ("%s %s:%s"):format(name, f, row) end
+  if i % 5 == 0 then call("find_symbol", { name = name }) end
+end
+call("outline_file", { path = "." })
+for _, junk in ipairs({ "", " ", "..", "/etc/passwd", "a b c d e f g h i j", ("x"):rep(5000), "%s%d(", "[", "é", "-e", "-", "M.", "$", ":", files[1] and files[1] .. ":999999" or ":1" }) do
+  call("outline_file", { path = junk }); call("find_symbol", { name = junk }); call("get_definition", { name = junk, path = junk })
+end
+
+print(("%s: %d files, %d calls, %d errors, %d over the cap, %d slower than 150 ms"):format(vim.fs.basename(mcp.cwd), #files, n, #errors, #over, #slow))
+print(("outline_file    %.1f%% of its files' bytes (%d of %d)"):format(100 * outlined / math.max(1, of), outlined, of))
+print(("get_definition  %d of %d outlined functions found at their line, %d bytes each"):format(found, asked, bytes / math.max(1, asked)))
+for what, list in pairs({ error = errors, ["over the cap"] = over, slow = slow, ["not found"] = missed }) do
+  for i = 1, math.min(#list, 10) do print(("  %s: %s"):format(what, list[i])) end
+end
+os.exit(#errors + #over == 0 and 0 or 1)

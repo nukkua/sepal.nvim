@@ -869,6 +869,14 @@ test("a long check output goes to .sepal/check.log", function()
   assert(prompts():find(".sepal/check.log", 1, true), prompts())
   local log = vim.trim(read(T .. "/log") or "")
   eq({ #vim.split(log, "\n"), log:match("[^\n]*$") }, { 100, "100" })
+  -- cut, it starts with the first lines that say what failed and the two after each, then its end: 40 lines in all
+  reset()
+  vim.env.SEPAL_EDIT = [[echo broken > a.txt]]
+  sepal.config().retries = 0
+  send({ "Goal: failures first", "Done when: echo start; echo 'FAIL one'; echo '  expected 1'; seq 1 100; echo 'Error: two'; seq 201 300; exit 1" }); idle()
+  sepal.config().retries = 1
+  local out = vim.split(newest().check_out, "\n")
+  eq({ vim.list_slice(out, 1, 9), #out, out[#out] }, { { "FAIL one", "  expected 1", "1", "…", "Error: two", "201", "202", "…", "267" }, 42, "300" })
   clean()
 end)
 
@@ -3664,11 +3672,11 @@ test("every ACP session gets sepal's MCP server: outline and symbols", function(
   mcp.SHORT = was
   sh("git rm -qf g.lua")
   eq({ short:match("^[^\n]*\n[^\n]*\n[^\n]*"), long, edited }, { work .. "/g.lua: 6 lines, short: all of it\n1: local M = {}\n2: function M.greet(name)",
-    work .. "/g.lua: 6 lines\n2: function M.greet(name)", work .. "/g.lua: 3 lines\n2: local function hi()" })
+    work .. "/g.lua: 6 lines\n2-4: function M.greet(name)", work .. "/g.lua: 3 lines\n2-3: local function hi()" })
   eq(got, { "sepal", "g.lua: 6 lines, short: all of it\n1: local M = {}\n2: function M.greet(name)\n3:   return name\n4: end\n5: local x = M.greet(1)\n6: return M",
     "defined:\ng.lua:2: function M.greet(name)\nused (1):\ng.lua:5: local x = M.greet(1)", "no such file: nope.lua",
-    "g.lua:2-4\nfunction M.greet(name)\n  return name\nend", "greet: no definition in nope.lua",
-    "nope: not found in tracked files\n\ndefined:\ng.lua:1: local M = {}\ng.lua:2: function M.greet(name)\nused (2):\ng.lua:\n  5: local x = M.greet(1)\n  6: return M" })
+    "g.lua:2-4\nfunction M.greet(name)\n  return name\nend", "greet: no definition in nope.lua; defined at: g.lua:2",
+    "nope: not found in tracked files\n\ndefined:\ng.lua:\n  1: local M = {}\n  2: function M.greet(name)\nused (2):\ng.lua:\n  5: local x = M.greet(1)\n  6: return M" })
 end)
 
 test("mcp definition: a node that starts on the line, misses, a call's cap", function()
@@ -3713,6 +3721,84 @@ test("mcp: definitions name where they're used, capped lists rank, an unchanged 
   eq(answers[2], "helper: unchanged since your last get_definition of it, the same answer: ask again for it in full")
   eq({ answers[1] == answers[3], answers[1]:find("used in", 1, true) ~= nil }, { true, true })
   sh("git rm -qrf c.lua doc src")
+end)
+
+test("mcp across languages: ranges, signatures, C by its tree, no parser by keywords and indentation, a directory's map", function()
+  clean(); reset()
+  local mcp = require("sepal.transport.mcp")
+  mcp.cwd = work
+  local short = mcp.SHORT
+  mcp.SHORT = 0
+  put("m.lua", table.concat({ "local M = {}", "function M.run(a,", "    b)", "  vim.schedule(function()", "    return a", "  end)",
+    "  local function inner() return b end", '  vim.keymap.set("n", "q", function() end)', "  return inner", "end", "M.stop = function() end", "return M", "" }, "\n"))
+  put("m.c", "struct item { struct item *next; };\nstatic int add(int a,\n               int b)\n{\n  return a + b;\n}\nint main(void) { return add(1, 2); }\n")
+  put("m.zzz", "class A:\n    def m(self,\n          x):\n        return x\n\ndef f(x):\n    return x\n")
+  sh("mkdir -p sub/deep && echo x > sub/deep/x.txt && echo y > sub/y.txt && git add m.lua m.c m.zzz sub")
+  -- a signature over lines is one; a callback inside a function isn't listed, one a string tells apart is
+  eq(mcp.outline("m.lua"), 'm.lua: 12 lines\n2-10: function M.run(a, b)\n  7: local function inner() return b end\n  8: vim.keymap.set("n", "q", function() end)\n11: M.stop = function() end')
+  -- C: the function, not its declarator; a field's struct type isn't a definition
+  eq(mcp.outline("m.c"), "m.c: 7 lines\n1: struct item { struct item *next; };\n2-6: static int add(int a, int b)\n7: int main(void) { return add(1, 2); }")
+  eq(mcp.definition("add"), "m.c:2-6\nstatic int add(int a,\n               int b)\n{\n  return a + b;\n}\nused in: main (m.c:7)")
+  -- no parser for it: keywords and indentation
+  eq(mcp.outline("m.zzz"), "m.zzz: 7 lines\n1-4: class A:\n  2-4: def m(self, x):\n6-7: def f(x):")
+  eq(mcp.definition("f"), "m.zzz:6-7\ndef f(x):\n    return x")
+  mcp.SHORT = short
+  -- a directory: its directories' file counts, its files' lines and top-level names
+  eq(mcp.outline("."), "./ (file lines: top-level names)\nsub/ 2 files\na.txt 3\nm.c 7: item add main\nm.lua 12: M.run M.stop\nm.zzz 7: A f")
+  eq(mcp.outline("sub/"), "sub/ (file lines: top-level names)\ndeep/ 1 file\ny.txt 1")
+  local dir = T .. "/plain"
+  vim.fn.mkdir(dir .. "/d", "p")
+  put(dir .. "/p.lua", "local function p() end\n")
+  eq(mcp.outline(dir), dir .. "/ (file lines: top-level names)\nd/\np.lua 1: p")
+  -- a miss says what to ask next
+  eq({ mcp.outline("lua/m.lua") }, { nil, "no such file: lua/m.lua; there is: m.lua" })
+  put("b.bin", "a\0b")
+  eq(mcp.outline("b.bin"), "b.bin: binary, 1 KB")
+  os.remove(work .. "/b.bin")
+  eq(mcp.symbols("inne"), "inne: not found in tracked files; near it: inner")
+  eq({ mcp.symbols("-") }, { nil, "a name: letters, digits, _ . : $ - (one identifier, not a pattern)" })
+  eq(mcp.definition("schedule"), "schedule: no definition found, 1 lines with it: find_symbol schedule") -- a call with a callback isn't one
+  -- a long definition made of definitions: their signatures; one inside one shown in full: not again; past 5: by their place
+  local big = { "local function big()" }
+  for _, n in ipairs({ "one", "two" }) do
+    big[#big + 1] = "  local function " .. n .. "()"
+    for i = 1, 33 do big[#big + 1] = "    print(" .. i .. ")" end
+    big[#big + 1] = "  end"
+  end
+  big[#big + 1] = "end"
+  put("big.lua", table.concat(big, "\n") .. "\nfunction M.same()\n  local same = 1\nend\n")
+  local dup = {}
+  for i = 1, 7 do dup[i] = "local function dup() return " .. i .. " end" end
+  put("dup.lua", table.concat(dup, "\n") .. "\n")
+  sh("git add big.lua dup.lua")
+  eq(mcp.definition("big"), "big.lua:1-72: 72 lines, its definitions (get_definition one, or read its lines)\nlocal function big()\n  2-36: local function one()\n  37-71: local function two()")
+  eq(mcp.definition("same"), "big.lua:73-75\nfunction M.same()\n  local same = 1\nend")
+  eq(mcp.definition("dup"):match("\n(4 more.*)$"), "4 more (path picks one):\ndup.lua:\n  4: local function dup() return 4 end\n  5: local function dup() return 5 end\n"
+    .. "  6: local function dup() return 6 end\n  7: local function dup() return 7 end")
+  -- a file that isn't UTF-8 reads as latin1 (the answer's JSON stays valid); a long line is cut around the name, at whole characters
+  put("l1.lua", "local function latin() return '\233' end\n")
+  put("wide.lua", "local wide = { " .. ("é"):rep(150) .. ", needle }\n")
+  sh("git add l1.lua wide.lua")
+  eq(mcp.symbols("latin"), "defined:\nl1.lua:1: local function latin() return 'é' end")
+  local wide = mcp.symbols("needle")
+  eq({ wide:match("^used %(1%):\nwide.lua:1: …é") ~= nil, wide:match(", needle }$") ~= nil, #wide < 160, wide:gsub("…", ""):gsub("é", ""):find("[\128-\255]") }, { true, true, true, nil })
+  sh("git rm -qrf m.lua m.c m.zzz sub big.lua dup.lua l1.lua wide.lua")
+end)
+
+test("mcp: every function this repo's outlines list is found by get_definition at its line", function()
+  local mcp = require("sepal.transport.mcp")
+  local cwd, short = mcp.cwd, mcp.SHORT
+  mcp.cwd, mcp.SHORT = REPO, 0
+  local missed, n = {}, 0
+  for _, f in ipairs(vim.fn.glob(REPO .. "/lua/sepal/**/*.lua", false, true)) do
+    local rel = f:sub(#REPO + 2)
+    for row, name in (mcp.outline(rel) or ""):gmatch("\n(%d+)[%d-]*: [%a ]-function ([%a_][%w_.:]*)%(") do
+      n = n + 1
+      if not (mcp.definition(name, { path = rel }) or ""):find(("%s:%d-"):format(rel, row), 1, true) then missed[#missed + 1] = ("%s %s:%s"):format(name, rel, row) end
+    end
+  end
+  mcp.cwd, mcp.SHORT = cwd, short
+  eq({ missed, n > 100 }, { {}, true })
 end)
 
 test("mcp tools/list: every listed tool called, its filters, strict arguments, capped answers", function()

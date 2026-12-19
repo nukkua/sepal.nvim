@@ -71,7 +71,10 @@ local function first(s, n)
   return l
 end
 local function plural(n, word) return ("%d %s%s"):format(n, word, n == 1 and "" or "s") end
--- the last n lines of a check's output, without color codes, at most 4000 bytes: it goes in the agent's prompt; true if cut
+-- the last n lines of a check's output, without color codes, at most 4000 bytes: it goes in the agent's prompt; true if cut.
+-- Cut, half of them are the first lines saying what failed (a test's FAIL before the other tests' output, a compiler's
+-- first error) with the two after each: the agent fixes from them instead of searching the log
+local FAILS = { "fail", "error", "panic", "exception", "traceback", "assert", "not ok", "✘", "✗" }
 local function tail(s, n)
   s = vim.trim((s or ""):gsub("\27%[[%d;?]*%a", ""))
   local folded, prev, run_count = {}, nil, 0 -- a run of the same line (noise, a progress bar) is one line: "line (×N)"
@@ -83,14 +86,24 @@ local function tail(s, n)
     end
   end
   if prev then folded[#folded + 1] = run_count > 1 and ("%s (×%d)"):format(prev, run_count) or prev end
-  s = table.concat(folded, "\n")
-  local cut = false
-  for i = #s, 1, -1 do
-    if s:byte(i) == 10 then
-      n = n - 1
-      if n == 0 then s = s:sub(i + 1); cut = true; break end
+  local cut = #folded > n
+  if cut then
+    local out, kept, last = {}, 0, 0
+    for i = 1, #folded - n do
+      if kept >= n / 2 then break end
+      local l = folded[i]:lower()
+      if vim.iter(FAILS):any(function(w) return l:find(w, 1, true) end) then
+        for k = math.max(i, last + 1), math.min(i + 2, #folded - n) do
+          if k > last + 1 and last > 0 then out[#out + 1] = "…" end
+          out[#out + 1], kept, last = folded[k], kept + 1, k
+        end
+      end
     end
+    if kept > 0 then out[#out + 1] = "…" end
+    vim.list_extend(out, folded, #folded - (n - kept) + 1)
+    folded = out
   end
+  s = table.concat(folded, "\n")
   if #s <= 4000 then return s, cut end
   local i = #s - 3999 -- a long line (minified, a progress bar): its end, cut at a character
   return "…" .. s:sub(i + vim.str_utf_start(s, i)), true
@@ -243,7 +256,7 @@ local function check(e, wt)
     else
       os.remove(wt .. "/.sepal/check.log")
     end
-    local note = cut and "That is its end: all of it is in .sepal/check.log, search that instead of running the check again.\n" or ""
+    local note = cut and "That is its first failures and its end: all of it is in .sepal/check.log, search that instead of running the check again.\n" or ""
     run(e, ("`%s` failed (exit %d):\n```\n%s\n```\n%sFix it so it passes (fix %d of %d, then it fails); same rules as before, and end the same way.")
       :format(e.check, out.code, e.check_out, note, e.attempts, C().retries), wt)
   end))

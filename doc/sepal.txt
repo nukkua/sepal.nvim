@@ -479,6 +479,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                     C     drop the tasks that are over (:Sepal clean)
                     za    expand/collapse a task's fold (zM/zR: all)
                     q     close the inbox
+                  Write or undo your edits before opening another repo's inbox.
                                                              *:Sepal-models*
 :Sepal models     The |sepal-agents| as a buffer, edited like the inbox
                   (also `M` there): one line per agent, as

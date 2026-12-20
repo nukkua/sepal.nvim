@@ -2903,6 +2903,12 @@ test("setup() migrates old claude/pi agents to their ACP adapters, and leaves a 
   eq(sepal._migrate({ cmd = { "gemini", "--experimental-acp" } }), { cmd = { "gemini", "--experimental-acp" } })
   eq(sepal._migrate({ cmd = "agy", model = "helium:high" }), { cmd = { "agy", "acp" }, model = "helium:high", mode = "auto" })
   eq(sepal._migrate({ cmd = { "agy", "acp" }, model = "helium:high" }), { cmd = { "agy", "acp" }, model = "helium:high", mode = "auto" })
+  eq(sepal._migrate({ cmd = { "agy", "acp" }, transport = "acp", model = "helium:high" }),
+    { cmd = { "agy", "acp" }, transport = "acp", model = "helium:high", mode = "auto" })
+  eq(sepal._migrate({ cmd = { "/usr/bin/agy", "acp" }, model = "helium:high" }),
+    { cmd = { "/usr/bin/agy", "acp" }, model = "helium:high", mode = "auto" })
+  local agy_t = { cmd = { "agy", "acp" }, transport = "term" }
+  eq(sepal._migrate(agy_t), agy_t)
   local agy = { cmd = { "agy", "acp" }, model = "helium:high", mode = "accept-edits" }
   eq(sepal._migrate(agy), agy) -- already its adapter, its own mode kept
   local agy_s = { cmd = { "agy", "acp", "--sandbox" }, model = "helium:high", mode = "plan" }

@@ -44,11 +44,13 @@ local function migrate_cmd(c)
   return vim.deepcopy(to)
 end
 function M._migrate(a)
-  if type(a) ~= "table" or a.transport then return a end
-  local c = migrate_cmd(a.cmd)
+  if type(a) ~= "table" or (a.transport and a.transport ~= "acp") then return a end
+  local c = a.transport and a.cmd or migrate_cmd(a.cmd)
   -- agy runs feats in its auto mode, so it never asks to be approved
-  if type(c) == "table" and c[1] == "agy" and not a.mode then a = vim.tbl_extend("force", a, { cmd = c, mode = "auto" }) end
-  if c == a.cmd then return a end
+  if type(c) == "table" and type(c[1]) == "string" and vim.fs.basename(c[1]) == "agy" and c[2] == "acp" and not a.mode then
+    a = vim.tbl_extend("force", a, { cmd = c, mode = "auto" })
+  end
+  if a.transport or c == a.cmd then return a end
   a = vim.tbl_extend("force", a, { cmd = c })
   -- claude's --permission-mode and --effort carry over as the adapter's mode and effort option
   local args, effort = type(a.args) == "table" and a.args or {}, a.effort

@@ -2901,10 +2901,11 @@ test("setup() migrates old claude/pi agents to their ACP adapters, and leaves a 
   local t = { cmd = "claude", transport = "term" }
   eq(sepal._migrate(t), t)
   eq(sepal._migrate({ cmd = { "gemini", "--experimental-acp" } }), { cmd = { "gemini", "--experimental-acp" } })
-  eq(sepal._migrate({ cmd = "agy", model = "helium:high" }), { cmd = { "agy", "acp" }, model = "helium:high" })
-  local agy = { cmd = { "agy", "acp" }, model = "helium:high" }
-  eq(sepal._migrate(agy), agy) -- already its adapter
-  local agy_s = { cmd = { "agy", "acp", "--sandbox" }, model = "helium:high" }
+  eq(sepal._migrate({ cmd = "agy", model = "helium:high" }), { cmd = { "agy", "acp" }, model = "helium:high", mode = "auto" })
+  eq(sepal._migrate({ cmd = { "agy", "acp" }, model = "helium:high" }), { cmd = { "agy", "acp" }, model = "helium:high", mode = "auto" })
+  local agy = { cmd = { "agy", "acp" }, model = "helium:high", mode = "accept-edits" }
+  eq(sepal._migrate(agy), agy) -- already its adapter, its own mode kept
+  local agy_s = { cmd = { "agy", "acp", "--sandbox" }, model = "helium:high", mode = "plan" }
   eq(sepal._migrate(agy_s), agy_s) -- keeps extra adapter flags
 end)
 

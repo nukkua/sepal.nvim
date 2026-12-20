@@ -46,6 +46,8 @@ end
 function M._migrate(a)
   if type(a) ~= "table" or a.transport then return a end
   local c = migrate_cmd(a.cmd)
+  -- agy runs feats in its auto mode, so it never asks to be approved
+  if type(c) == "table" and c[1] == "agy" and not a.mode then a = vim.tbl_extend("force", a, { cmd = c, mode = "auto" }) end
   if c == a.cmd then return a end
   a = vim.tbl_extend("force", a, { cmd = c })
   -- claude's --permission-mode and --effort carry over as the adapter's mode and effort option

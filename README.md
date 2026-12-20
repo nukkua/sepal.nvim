@@ -333,7 +333,7 @@ agents = {
     mode = "acceptEdits", readonly_mode = "plan" },
   { key = "x", name = "Codex", transport = "acp", cmd = { "codex-acp" } },
   { key = "o", name = "OpenCode", transport = "acp", cmd = { "opencode", "acp" } },
-  { key = "a", name = "Antigravity", cmd = "agy", model = "helium:high", mode = "accept-edits", readonly_mode = "plan" }, -- runs agy acp
+  { key = "a", name = "Antigravity", cmd = "agy", model = "helium:high", readonly_mode = "plan" }, -- runs agy acp in its auto mode
   { key = "t", name = "Some CLI", transport = "term", cmd = { "some-agent" },
     idle = "^%s*>%s*$", blocked = "Allow%?", submit = "\r", idle_ms = 1500 },
 }
@@ -346,7 +346,7 @@ options, id -> value, e.g. `{ effort = "low" }` for `claude-agent-acp`: lower ef
 answers sooner, `{ fast = "on" }` its fast mode, the same model sooner at a higher price; one it
 doesn't offer warns). A config from before transports, with
 `cmd = "claude"` or `"pi"`, runs `claude-agent-acp` or `pi-acp` instead, and `cmd = "agy"`
-Antigravity's `agy acp` (claude's
+Antigravity's `agy acp`, its feats in its `auto` mode unless `mode` says otherwise (claude's
 `--permission-mode` becomes `mode` and its `--effort` the `effort` option; other `args` are
 dropped).
 
@@ -575,7 +575,7 @@ writes denied, except to `.sepal/`; their other requests (a shell command) follo
 like a feat's. A `term` agent asks in its terminal: `o` shows it.
 
 An agent only asks when its own mode makes it: Claude in `auto` (your `defaultMode` may be that) or
-`bypassPermissions` never does, and Pi never asks. Give the agent a `mode` for feats so it asks and
+`bypassPermissions` never does, nor agy in `auto` (its default here), and Pi never asks. Give the agent a `mode` for feats so it asks and
 `permissions` decides, e.g. Claude's `acceptEdits` (edits allowed, the rest asked):
 
 ```lua

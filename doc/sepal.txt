@@ -187,8 +187,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              session's servers, so sepal runs pi through its own
              wrapper (pi/pi) whose extension registers it;
              its tool calls reach the panel, its usage the context
-             bar, and `o` opens a read-only chat of the run (kept while
-             Neovim runs). `model` is set through the session's model
+             bar, and `o` opens a read-only chat of the run (its
+             thinking quoted as it streams, kept while Neovim runs). `model` is set through the session's model
              option when the adapter offers it (or one provider/`model`
              of it: fusion is devin/fusion, or the one it names so:
              claude-haiku-5-5 is Haiku 5.5, or a unique `-model` suffix

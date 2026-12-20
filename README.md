@@ -365,7 +365,7 @@ dropped).
   pi never starts a session's servers (`pi-acp` passes them on unread), so sepal runs pi through its
   own wrapper (`pi/pi`, a shim around `$PI_ACP_PI_COMMAND` or `pi`) whose extension registers it.
   The panel shows its tool calls, its `usage_update`s fill
-  the context bar, and `o` opens a read-only chat of the run (kept while Neovim runs). A model is
+  the context bar, and `o` opens a read-only chat of the run (its thinking quoted as it streams, kept while Neovim runs). A model is
   set through the session's model option when the adapter offers that model (`claude-agent-acp`
   takes `opus`, `sonnet`, `haiku` or a full id, `claude-haiku-5-5` being the one it names Haiku 5.5;
   `pi-acp` its `provider/model` ids, or the id alone when one provider has it: `fusion`;

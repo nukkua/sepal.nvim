@@ -127,6 +127,7 @@ local function turn(m)
   update({ sessionUpdate = "tool_call_update", toolCallId = "t1", status = "completed" })
   local reply = env("SEPAL_REPLY") and read(env("SEPAL_REPLY")) or "Did it.\n\nAssumptions:\n- kept the old API\n- no new deps"
   local cut = math.floor(#reply / 2)
+  update({ sessionUpdate = "agent_thought_chunk", content = { type = "text", text = "Thinking it\nover" } }) -- never the reply
   update({ sessionUpdate = "agent_message_chunk", content = { type = "text", text = reply:sub(1, cut) } })
   update({ sessionUpdate = "agent_message_chunk", content = { type = "text", text = reply:sub(cut + 1) } })
   send({ id = m.id, result = { stopReason = "end_turn" } })

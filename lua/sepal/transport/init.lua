@@ -7,7 +7,8 @@
 -- agent (an agents entry), model?, readonly, resume? (a session id), on_event(ev) }. handle:
 -- { open?(cwd) (its session, after a warm start), prompt(text) (one turn), cancel() (the turn, not
 -- the session), close() (the session and its process), buf()? (a terminal to watch) }.
--- Events (ev.type): started { session_id?, model? }, message { text } (a chunk), tool { id, title,
+-- Events (ev.type): started { session_id?, model? }, message { text } (a chunk), thought { text }
+-- (a chunk of its thinking: the chat's, not the reply's), tool { id, title,
 -- kind, status, paths }, permission { title, kind, paths, options, respond(kind?) },
 -- usage { used, size, cost? }, turn_end { reason, error? }, exit { code, stderr }. A transport may
 -- leave any out but turn_end and exit; the core does without the rest.

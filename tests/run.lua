@@ -3167,6 +3167,7 @@ test("an ACP agent runs a feat in its worktree: result.md over its reply, .sepal
   local b = vim.api.nvim_get_current_buf()
   local text = table.concat(vim.api.nvim_buf_get_lines(b, 0, -1, false), "\n")
   assert(text:find("● Edit a.txt", 1, true) and text:find("no new deps", 1, true), text)
+  assert(text:find("\n> Thinking it\n> over\n\nDid it.", 1, true), text) -- its thinking, quoted, then its reply
   sepal.close()
   clean()
 end)

@@ -343,6 +343,12 @@ run = function(e, prompt, wt)
   chat.add(e.id, (chat.get(e.id) and "\n\n" or "") .. "› " .. (first(prompt, 200) or "") .. "\n\n")
   e.model = leveled(e, model_name(e)) or e.model -- till it says
   local text, seen, over, sent = {}, {}, false, false
+  local thinking = false -- its thought chunks so far are a quote in the chat, ended by what comes next
+  local function said(t)
+    if thinking then chat.add(e.id, "\n\n") end
+    thinking = false
+    chat.add(e.id, t)
+  end
   local h = j.handle -- a warm start (see warm): its session opens on wt, its events come here
   local timer, t0 = vim.uv.new_timer(), vim.uv.now()
   local function close()
@@ -420,7 +426,10 @@ run = function(e, prompt, wt)
       send(ev.resumed)
     elseif t == "message" then
       text[#text + 1] = ev.text
-      chat.add(e.id, ev.text)
+      said(ev.text)
+    elseif t == "thought" then
+      chat.add(e.id, (thinking and "" or "> ") .. ev.text:gsub("\n", "\n> "))
+      thinking = true
     elseif t == "tool" then
       local was, title = e.activity, tostring(ev.title):gsub(vim.pesc(wt .. "/"), ""):gsub(vim.pesc(wt), "."):gsub(vim.pesc(vim.env.HOME or "\0"), "~")
       -- a bare tool name ("Terminal", "bash") says less than what it does
@@ -428,7 +437,7 @@ run = function(e, prompt, wt)
       -- in the chat once it's over: its first title is often only the tool's name ("bash")
       if not answers and (ev.status == "completed" or ev.status == "failed") and not seen[ev.id] then
         seen[ev.id] = true
-        chat.add(e.id, "\n" .. (ev.status == "failed" and "✘ " or "● ") .. title .. "\n")
+        said("\n" .. (ev.status == "failed" and "✘ " or "● ") .. title .. "\n")
       end
       -- pi-acp sends an update per streamed argument and output chunk: redraw only when the line changes
       if e.activity ~= was then inbox.render_soon() end

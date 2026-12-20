@@ -108,6 +108,9 @@ function M.start(o)
     if k == "agent_message_chunk" and turns > 0 then
       local t = texts(u.content)
       if t then emit({ type = "message", text = t }) end
+    elseif k == "agent_thought_chunk" and turns > 0 then -- agy thinks for seconds before it replies: shown meanwhile
+      local t = texts(u.content)
+      if t then emit({ type = "thought", text = t }) end
     elseif k == "tool_call" or k == "tool_call_update" then tool(u)
     elseif k == "usage_update" and type(u.used) == "number" then
       emit({ type = "usage", used = u.used, size = u.size, cost = u.cost })

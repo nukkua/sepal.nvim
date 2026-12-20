@@ -254,7 +254,8 @@ as `planned`, its plan unfolded:
 - `v` once a swarm is swarmed and its tasks are over: the planner verifies them, in its own chat (read-only,
   in your repo). It gets each task's instructions, its status, any check outcome and the `git diff`
   command for any saved result, and says whether the task did what it was asked and what to ask of
-  it if not. `<CR>` reads the verdict under the swarm. It runs on `models.verify`
+  it if not. `<CR>` reads the verdict under the swarm. If verification fails, the swarm stays
+  swarmed; `v` retries it. Verification runs on `models.verify`
   (unset: the planner's model); `m` on the swarm picks another model. `v` on a ready or landed task: `models.verify`, or
   when unset you pick a model (an agent's model runs on that agent) and a new btw on it reviews the
   task's diff against its task, in a chat of its own; the task stays as it is.

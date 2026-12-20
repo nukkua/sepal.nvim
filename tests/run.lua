@@ -3705,6 +3705,10 @@ test("every ACP session gets sepal's MCP server: outline and symbols", function(
   run({ "Goal: anything" })
   eq(vim.trim(read(T .. "/mcp") or ""), "sepal")
   eq(vim.trim(read(T .. "/outcomes") or ""), "ok")
+  clean(); reset()
+  vim.env.SEPAL_ACP_TOOL = "MCP Tool outline_file" -- agy's title: no server named
+  run({ "Goal: anything" })
+  eq(vim.trim(read(T .. "/outcomes") or ""), "ok")
   local notes = require("sepal.contract").notes
   eq(notes({ kind = "implement", agent = { cmd = { "claude-agent-acp" } } }):find("outline", 1, true) ~= nil, true)
   eq(notes({ kind = "implement", agent = { cmd = { "pi-acp" } } }):find("definition", 1, true) ~= nil, true) -- pi/pi wires it

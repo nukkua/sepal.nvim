@@ -60,7 +60,11 @@ local function env(agent)
 end
 -- a call of its tools (titled "sepal: outline_file" by claude-agent-acp, mcp__sepal__outline_file by its
 -- name): a search of the worktree, allowed like one
-local function ours(title) return type(title) == "string" and (title:match("^sepal: [%w_]+$") or title:match("^mcp__sepal__[%w_]+$")) end
+-- agy names no server ("MCP Tool outline_file"): only our tools' names count there
+local MINE = { outline_file = true, find_symbol = true, get_definition = true }
+local function ours(title)
+  return type(title) == "string" and (title:match("^sepal: [%w_]+$") or title:match("^mcp__sepal__[%w_]+$") or MINE[title:match("^MCP Tool ([%w_]+)$")])
+end
 
 function M.start(o)
   local emit, agent = o.on_event, o.agent

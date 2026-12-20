@@ -39,10 +39,14 @@ M.transport = transport
 local function model_name(e)
   return e.verifying and (e.verify_model or (C().models or {}).verify) or e.agent and e.agent.model or (C().models or {})[e.kind or "implement"]
 end
--- m with e's reasoning level, as the panel shows it: its agent's effort option, else its model's ":high"
+-- m with e's reasoning level, as the panel shows it: its agent's effort or thought_level option, else its model's ":high"
 local function leveled(e, m)
   local o = e.agent and e.agent.options
-  local th = type(o) == "table" and type(o.effort) == "string" and o.effort or (model_name(e) or ""):match(":(%a+)$")
+  local th = type(o) == "table" and (type(o.effort) == "string" and o.effort or type(o.thought_level) == "string" and o.thought_level)
+  if not th then
+    local s = (model_name(e) or ""):match(":(%a+)$")
+    if s and require("sepal.panel").THINKING[s:lower()] then th = s end
+  end
   return m and th and not m:find(":%a+$") and m .. ":" .. th or m
 end
 local readonly = contract.readonly

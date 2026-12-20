@@ -40,7 +40,8 @@ local ADAPTERS = { claude = { "claude-agent-acp" }, pi = { "pi-acp" }, agy = { "
 local function migrate_cmd(c)
   local c1 = type(c) == "table" and c[1] or c
   local to = type(c1) == "string" and ADAPTERS[vim.fs.basename(c1)]
-  return to and not vim.deep_equal(to, c) and vim.deepcopy(to) or c
+  if not to or (to[2] and type(c) == "table" and c[2] == to[2]) then return c end
+  return vim.deepcopy(to)
 end
 function M._migrate(a)
   if type(a) ~= "table" or a.transport then return a end

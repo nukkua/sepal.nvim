@@ -153,7 +153,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                    mode = "acceptEdits", readonly_mode = "plan" },
                  { cmd = { "pi-acp" }, model = "devin/fusion", key = "p" },
                  { cmd = { "codex-acp" }, key = "x" },
-                 { cmd = "agy", model = "helium:high", key = "a" },
+                 { cmd = "agy", model = "helium:high", key = "a",
+                   mode = "accept-edits", readonly_mode = "plan" },
                }
 <            Nothing in sepal is agent-specific: it talks to each through
              its `transport`.
@@ -189,7 +190,10 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              Neovim runs). `model` is set through the session's model
              option when the adapter offers it (or one provider/`model`
              of it: fusion is devin/fusion, or the one it names so:
-             claude-haiku-5-5 is Haiku 5.5); one it doesn't warns and
+             claude-haiku-5-5 is Haiku 5.5, or a unique `-model` suffix
+             and `thought_level` as `model:level` or a listed
+             `availableModels` id: helium:high or gemini-helium-low on
+             `agy acp`); one it doesn't warns and
              the run uses the agent's own model. A next turn (retry, r, c) loads its session when the
              adapter can, else starts one with the task again.
              `mode`: the agent's mode for feats (set_mode), so it asks

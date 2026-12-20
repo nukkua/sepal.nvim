@@ -134,7 +134,25 @@ end
 local function session_result()
   local r = { sessionId = sid, modes = { currentModeId = "default",
     availableModes = { { id = "default", name = "Default" }, { id = "acceptEdits", name = "Accept edits" }, { id = "plan", name = "Plan" } } } }
-  if not env("SEPAL_ACP_NOMODELS") then -- the model as a config option, like claude-agent-acp and pi-acp
+  if env("SEPAL_ACP_SPLIT") then -- agy acp's split model + thought_level config options and full availableModels ids
+    r.models = { currentModelId = "gemini-helium-high", availableModels = {
+      { modelId = "gemini-helium-high", name = "Gemini Helium (High)" },
+      { modelId = "gemini-helium-low", name = "Gemini Helium (Low)" },
+      { modelId = "gemini-4-hydrogen-low", name = "Gemini Hydrogen (Low)" },
+      { modelId = "gemini-4-hydrogen-xhigh", name = "Gemini Hydrogen (XHigh)" },
+    } }
+    r.modes = { currentModeId = "default", availableModes = {
+      { id = "default", name = "Default" },
+      { id = "accept-edits", name = "Accept edits" },
+      { id = "plan", name = "Plan" },
+    } }
+    r.configOptions = {
+      { id = "model", category = "model", type = "select", currentValue = "gemini-helium",
+        options = { { value = "gemini-helium", name = "Gemini Helium" }, { value = "gemini-4-hydrogen", name = "Gemini Hydrogen" } } },
+      { id = "thought_level", category = "thought_level", type = "select", currentValue = "high",
+        options = { { value = "low" }, { value = "medium" }, { value = "high" }, { value = "xhigh" } } },
+    }
+  elseif not env("SEPAL_ACP_NOMODELS") then -- the model as a config option, like claude-agent-acp and pi-acp
     r.configOptions = { { id = "model", category = "model", type = "select", currentValue = "claude-opus-5-5[1m]",
       options = { { value = "claude-opus-5-5[1m]", name = "Opus" }, { group = "aliases", name = "Aliases",
         options = { { value = "opus" }, { value = "sonnet" }, { value = "haiku", name = "Haiku 5.5" }, { value = "devin/fusion" } } } } }, -- pi-acp's provider/id
@@ -177,7 +195,8 @@ while true do
       send({ id = m.id, result = r })
     end
   elseif m.method == "session/set_mode" or m.method == "session/set_config_option" or m.method == "session/set_model" then
-    if m.method == env("SEPAL_ACP_REFUSE") then send({ id = m.id, error = { code = -32000, message = "refused" } })
+    if m.method == env("SEPAL_ACP_REFUSE") or (env("SEPAL_ACP_REFUSE_OPT") and (m.params or {}).configId == env("SEPAL_ACP_REFUSE_OPT")) then
+      send({ id = m.id, error = { code = -32000, message = "refused" } })
     else send({ id = m.id, result = vim.empty_dict() }) end
   elseif m.method == "session/prompt" then turn(m)
   elseif m.id and m.method then send({ id = m.id, error = { code = -32601, message = "no " .. m.method } })

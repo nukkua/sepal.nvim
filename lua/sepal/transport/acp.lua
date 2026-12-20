@@ -139,30 +139,65 @@ function M.start(o)
     if type(r) == "table" and r.sessionId then sid = r.sessionId end
     r = type(r) == "table" and r or {}
     local models = type(r.models) == "table" and r.models or nil
-    local opt
+    local opt, think
     for _, c in ipairs(type(r.configOptions) == "table" and r.configOptions or {}) do
-      if type(c) == "table" and (c.category == "model" or c.id == "model") then opt = c break end
+      if type(c) == "table" then
+        if not opt and (c.category == "model" or c.id == "model") then opt = c end
+        if not think and (c.category == "thought_level" or c.id == "thought_level") then think = c end
+      end
     end
     -- its model: set through the config option it lists ours in, else the unstable set_model (asked
     -- only for a listed modelId); a request it refuses leaves it on its current one, warned of in started
     local after, model = {}, opt and opt.currentValue or models and models.currentModelId
-    local want, as = o.model, nil -- as: the name of the one meant, what it then runs on and was asked for
-    if want and opt then -- only one it offers: another would fail or be a different model
-      local vals = values(opt)
-      if not vim.tbl_contains(vals, want) then -- pi-acp lists "devin/fusion": "fusion" is it when only one ends so
-        local hits = vim.tbl_filter(function(v) return type(v) == "string" and vim.endswith(v, "/" .. want) end, vals)
-        want = #hits == 1 and hits[1] or want
+    local want, as, want_think = o.model, nil, nil -- as: the name of the one meant, what it then runs on and was asked for
+    local vals = opt and values(opt) or {}
+    local think_vals = think and values(think) or {}
+    local agent_opts = type(agent.options) == "table" and agent.options or {}
+    local model_changed = false
+    local function match_model(w)
+      if vim.tbl_contains(vals, w) then return w end
+      -- pi-acp lists "devin/fusion": "fusion" is it when only one ends so
+      local hits = vim.tbl_filter(function(v) return type(v) == "string" and vim.endswith(v, "/" .. w) end, vals)
+      if #hits == 1 then return hits[1] end
+      -- claude-agent-acp lists "haiku", named "Haiku 5.5": "claude-haiku-5-5" is it
+      local id = w:lower():gsub("^claude%-", "")
+      for _, v in ipairs(vals) do
+        local x = entry(opt, v)
+        if type(x.name) == "string" and x.name:lower():gsub("[ .]", "-") == id then return v, x.name end
       end
-      if not vim.tbl_contains(vals, want) then -- claude-agent-acp lists "haiku", named "Haiku 5.5": "claude-haiku-5-5" is it
-        local id = want:lower():gsub("^claude%-", "")
-        for _, v in ipairs(vals) do
-          local x = entry(opt, v)
-          if type(x.name) == "string" and x.name:lower():gsub("[ .]", "-") == id then want, as = v, x.name break end
+      -- agy lists "gemini-helium" / "gemini-4-hydrogen": "helium" / "hydrogen" is it when only one ends so
+      local tail = "-" .. w:lower()
+      hits = vim.tbl_filter(function(v) return type(v) == "string" and vim.endswith(v:lower(), tail) end, vals)
+      if #hits == 1 then return hits[1] end
+    end
+    if want and opt then -- only one it offers: another would fail or be a different model
+      local matched, name = match_model(want)
+      -- split model + thought_level adapters (agy): "helium:high" or a listed models.availableModels id like "gemini-helium-low"
+      if not matched and think then
+        local base, lv = want:match("^(.-):([%a]+)$")
+        if not base and models then
+          for _, m in ipairs(type(models.availableModels) == "table" and models.availableModels or {}) do
+            if type(m) == "table" and m.modelId == want then
+              base, lv = want:match("^(.-)%-([%a]+)$")
+              break
+            end
+          end
+        end
+        lv = lv and lv:lower()
+        if base and lv and vim.tbl_contains(think_vals, lv) then
+          matched, name = match_model(base)
+          if matched then want_think = lv end
         end
       end
-      if vim.tbl_contains(vals, want) then
-        after[#after + 1] = { "session/set_config_option", { sessionId = sid, configId = opt.id, value = want },
-          function(err) if not err then model = as or want end end }
+      if matched then
+        want, as = matched, name
+        model_changed = opt.currentValue ~= want
+        if model_changed then
+          after[#after + 1] = { "session/set_config_option", { sessionId = sid, configId = opt.id, value = want },
+            function(err) if not err then model = as or want end end }
+        else
+          model = as or want
+        end
       end
     elseif o.model and models then
       local avail = type(models.availableModels) == "table" and models.availableModels or nil
@@ -170,9 +205,11 @@ function M.start(o)
       for _, m in ipairs(avail or {}) do
         if type(m) == "table" and m.modelId == o.model then listed = true end
       end
-      if listed then
+      if listed and models.currentModelId ~= o.model then
         after[#after + 1] = { "session/set_model", { sessionId = sid, modelId = o.model },
           function(err) if not err then model = o.model end end }
+      elseif listed then
+        model = o.model
       end
     end
     -- its mode: readonly_mode for read-only runs, mode for the others (e.g. Claude's acceptEdits, so
@@ -183,22 +220,37 @@ function M.start(o)
       if type(m) == "table" and m.id == mode then has = true end
     end
     local no_mode = mode and not has and mode or nil
-    if has then
+    if has and r.modes.currentModeId ~= mode then
       after[#after + 1] = { "session/set_mode", { sessionId = sid, modeId = mode },
         function(err) if err then no_mode = mode end end } -- refused: on its default, warned of
     end
-    -- its other config options (Claude's effort…): id -> value, set when it offers that value
-    local no_opts = {}
-    local ids = vim.tbl_keys(type(agent.options) == "table" and agent.options or {})
+    -- its other config options (Claude's effort, agy's thought_level…): id -> value, set when it offers that value
+    local no_opts, applied_think = {}, nil
+    if want_think and think then
+      if agent_opts[think.id] ~= nil then
+        want_think = nil -- explicit agent.options wins
+      elseif model_changed or think.currentValue ~= want_think then
+        after[#after + 1] = { "session/set_config_option", { sessionId = sid, configId = think.id, value = want_think },
+          function(err)
+            if err then no_opts[#no_opts + 1] = think.id .. "=" .. want_think
+            else applied_think = want_think end
+          end }
+      else
+        applied_think = want_think
+      end
+    end
+    local ids = vim.tbl_keys(agent_opts)
     table.sort(ids) -- one order every run
     for _, id in ipairs(ids) do
-      local v, c = agent.options[id], nil
+      local v, c = agent_opts[id], nil
       for _, x in ipairs(type(r.configOptions) == "table" and r.configOptions or {}) do
         if type(x) == "table" and x.id == id then c = x break end
       end
       if c and vim.tbl_contains(values(c), v) then
-        after[#after + 1] = { "session/set_config_option", { sessionId = sid, configId = id, value = v },
-          function(err) if err then no_opts[#no_opts + 1] = id .. "=" .. tostring(v) end end }
+        if c.currentValue ~= v or (think and id == think.id and model_changed) then
+          after[#after + 1] = { "session/set_config_option", { sessionId = sid, configId = id, value = v },
+            function(err) if err then no_opts[#no_opts + 1] = id .. "=" .. tostring(v) end end }
+        end
       else no_opts[#no_opts + 1] = id .. "=" .. tostring(v) end
     end
     local function flush()
@@ -212,8 +264,13 @@ function M.start(o)
       -- claude-agent-acp runs "default": its entry's description names the model it is (e.g. "Opus 5.5")
       local d = model == "default" and opt and entry(opt, model)
       if d and type(d.description) == "string" and d.description ~= "" then model = d.description end
+      local wanted = as or want
+      if want_think and applied_think then
+        if type(model) == "string" and not model:find(":%a+$") then model = model .. ":" .. applied_think end
+        if type(wanted) == "string" and not wanted:find(":%a+$") then wanted = wanted .. ":" .. applied_think end
+      end
       emit({ type = "started", session_id = sid, resumed = resumed, model = type(model) == "string" and model or nil,
-        wanted = as or want, no_mode = no_mode, no_options = #no_opts > 0 and table.concat(no_opts, ", ") or nil })
+        wanted = wanted, no_mode = no_mode, no_options = #no_opts > 0 and table.concat(no_opts, ", ") or nil })
       if resumed then return flush() end
       -- pi-acp sends a banner as message text right after session/new: prompt once it's quiet
       -- (50ms without an update, 500ms at most), so the banner falls outside the turn

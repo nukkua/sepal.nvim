@@ -56,7 +56,7 @@ local PROVIDERS = {
   { "deepseek", "🐋", { "deepseek" }, "SepalDeepseek" },
   { "opencode", "⌬", { "opencode" } },
   { "devin", "❖", { "devin" } }, -- devin provider fallback (e.g. devin/kimi-…)
-  { "antigravity", "⋀", { "antigravity", "helium", "^agy$" } }, -- after the models it runs: agy's gemini shows gemini's
+  { "antigravity", "⋀", { "antigravity", "helium", "hydrogen", "^agy$" } }, -- after the models it runs: agy's gemini shows gemini's
   { "pi", "π", { "^pi$", "^pi[%-%._]" } },
 }
 -- the logo and its color (claude orange, openai green, deepseek blue, swe gray), and that color alone: nil for the uncolored
@@ -87,7 +87,7 @@ local function model(m, effort) -- effort: the reasoning level when m has none (
   end
   return th and (m .. " " .. th:lower()) or m
 end
-M.logo, M.model = logo, model -- :Sepal task's picker and draft show them too
+M.logo, M.model, M.THINKING = logo, model, THINKING -- :Sepal task's picker and draft show them too
 
 local panel_buf
 local drawn -- true once drawn: the timer may move its spinners

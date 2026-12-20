@@ -1298,6 +1298,7 @@ test(":Sepal panel shows each task as a card at the right, and redraws with the 
     { "devin/gpt-5", " ▎ ֎ gpt 5" },
     { "devin/deepseek-v4-pro", " ▎ 🐋 deepseek-v4-pro" },
     { "helium:high", " ▎ ⋀ helium high" }, -- Antigravity's
+    { "hydrogen:low", " ▎ ⋀ hydrogen low" },
     { "fusion-claude-opus-5-5-medium-sidekick-swe-2-high", " ▎ ❖ opus 5.5 medium + swe 2 high" },
     { "devin/fusion-claude-opus-5-5-medium-sidekick-swe-2-high", " ▎ ❖ opus 5.5 medium + swe 2 high" },
   }) do
@@ -2903,6 +2904,8 @@ test("setup() migrates old claude/pi agents to their ACP adapters, and leaves a 
   eq(sepal._migrate({ cmd = "agy", model = "helium:high" }), { cmd = { "agy", "acp" }, model = "helium:high" })
   local agy = { cmd = { "agy", "acp" }, model = "helium:high" }
   eq(sepal._migrate(agy), agy) -- already its adapter
+  local agy_s = { cmd = { "agy", "acp", "--sandbox" }, model = "helium:high" }
+  eq(sepal._migrate(agy_s), agy_s) -- keeps extra adapter flags
 end)
 
 test("an inbox entry saved before transports is migrated to its ACP adapter on load", function()
@@ -3395,6 +3398,53 @@ test("an ACP agent that refuses a model or mode request keeps its own and warns"
     eq(acp(), "initialize\nsession/new\nsession/set_mode acceptEdits\nsession/prompt\n")
   end))
   assert(vim.tbl_contains(got, "▲ refused mode: the agent has no mode acceptEdits: it runs in its own"), vim.inspect(got))
+  clean()
+end)
+
+test("a split model + thought_level ACP agent (agy) matches aliases, :level, and availableModels ids", function()
+  reset()
+  vim.env.SEPAL_ACP_SPLIT = "1"
+  vim.env.SEPAL_EDIT = "echo s > a.txt"
+  -- helium:high already matches currentValue (gemini-helium / high): no redundant set_config_option
+  local e
+  local got = msgs(notified(function() e = start("Goal: current split", nil, vim.tbl_extend("force", ACP, { model = "helium:high" })) end))
+  eq({ e.status, e.model }, { "ready", "gemini-helium:high" })
+  eq(acp(), "initialize\nsession/new\nsession/prompt\n")
+  eq(vim.tbl_filter(function(m) return m:find("no model", 1, true) end, got), {})
+  -- full availableModels id switches model and thought_level
+  reset()
+  vim.env.SEPAL_ACP_SPLIT, vim.env.SEPAL_EDIT = "1", "echo s2 > a.txt"
+  got = msgs(notified(function() e = start("Goal: hydrogen id", nil, vim.tbl_extend("force", ACP, { model = "gemini-4-hydrogen-low" })) end))
+  eq({ e.status, e.model }, { "ready", "gemini-4-hydrogen:low" })
+  eq(acp(), "initialize\nsession/new\nsession/set_config_option gemini-4-hydrogen\nsession/set_config_option low\nsession/prompt\n")
+  eq(vim.tbl_filter(function(m) return m:find("no model", 1, true) end, got), {})
+  -- explicit options.thought_level overrides :level and avoids a duplicate request
+  reset()
+  vim.env.SEPAL_ACP_SPLIT, vim.env.SEPAL_EDIT = "1", "echo s3 > a.txt"
+  got = msgs(notified(function()
+    e = start("Goal: override think", nil, vim.tbl_extend("force", ACP, { model = "hydrogen:xhigh", options = { thought_level = "low" } }))
+  end))
+  eq({ e.status, e.model }, { "ready", "gemini-4-hydrogen:low" })
+  eq(acp(), "initialize\nsession/new\nsession/set_config_option gemini-4-hydrogen\nsession/set_config_option low\nsession/prompt\n")
+  eq(vim.tbl_filter(function(m) return m:find("no model", 1, true) end, got), {})
+  -- refused thought_level warns about the option, not the model
+  reset()
+  vim.env.SEPAL_ACP_SPLIT, vim.env.SEPAL_ACP_REFUSE_OPT, vim.env.SEPAL_EDIT = "1", "thought_level", "echo s4 > a.txt"
+  got = msgs(notified(function() e = start("Goal: refused think", nil, vim.tbl_extend("force", ACP, { model = "gemini-helium-low" })) end))
+  eq({ e.status, e.model }, { "ready", "gemini-helium" })
+  eq(acp(), "initialize\nsession/new\nsession/set_config_option low\nsession/prompt\n")
+  assert(vim.tbl_contains(got, "▲ refused think: the agent doesn't take thought_level=low: it runs on its own"), vim.inspect(got))
+  eq(vim.tbl_filter(function(m) return m:find("no model", 1, true) end, got), {})
+  -- mode = accept-edits skips nothing when currentModeId is default; unknown :level warns
+  reset()
+  vim.env.SEPAL_ACP_SPLIT, vim.env.SEPAL_ACP_REFUSE_OPT, vim.env.SEPAL_EDIT = "1", nil, "echo s5 > a.txt"
+  got = msgs(notified(function()
+    e = start("Goal: bad think", nil, vim.tbl_extend("force", ACP, { model = "helium:bogus", mode = "accept-edits" }))
+  end))
+  eq({ e.status, e.model }, { "ready", "gemini-helium" })
+  eq(acp(), "initialize\nsession/new\nsession/set_mode accept-edits\nsession/prompt\n")
+  assert(vim.tbl_contains(got, "▲ bad think: the agent has no model helium:bogus: it runs on gemini-helium"), vim.inspect(got))
+  vim.env.SEPAL_ACP_SPLIT = nil
   clean()
 end)
 

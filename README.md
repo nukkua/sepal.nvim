@@ -333,7 +333,7 @@ agents = {
     mode = "acceptEdits", readonly_mode = "plan" },
   { key = "x", name = "Codex", transport = "acp", cmd = { "codex-acp" } },
   { key = "o", name = "OpenCode", transport = "acp", cmd = { "opencode", "acp" } },
-  { key = "a", name = "Antigravity", cmd = "agy", model = "helium:high" }, -- runs agy acp
+  { key = "a", name = "Antigravity", cmd = "agy", model = "helium:high", mode = "accept-edits", readonly_mode = "plan" }, -- runs agy acp
   { key = "t", name = "Some CLI", transport = "term", cmd = { "some-agent" },
     idle = "^%s*>%s*$", blocked = "Allow%?", submit = "\r", idle_ms = 1500 },
 }
@@ -367,7 +367,10 @@ dropped).
   The panel shows its tool calls, its `usage_update`s fill
   the context bar, and `o` opens a read-only chat of the run (kept while Neovim runs). A model is
   set through the session's model option when the adapter offers that model (`claude-agent-acp`
-  takes `opus`, `sonnet`, `haiku` or a full id, `claude-haiku-5-5` being the one it names Haiku 5.5; `pi-acp` its `provider/model` ids, or the id alone when one provider has it: `fusion`); one it doesn't
+  takes `opus`, `sonnet`, `haiku` or a full id, `claude-haiku-5-5` being the one it names Haiku 5.5;
+  `pi-acp` its `provider/model` ids, or the id alone when one provider has it: `fusion`;
+  `agy acp` its `model` and `thought_level` options: `helium:high`, `hydrogen:low`, or a listed id
+  like `gemini-helium-low`); one it doesn't
   offer warns `▲ …: the agent has no model sonnet: it runs on devin/fusion` and the task runs on
   the agent's own. Each turn is a
   session; the next one (a retry, `r`, `c`) loads it when the adapter can, else starts a new one

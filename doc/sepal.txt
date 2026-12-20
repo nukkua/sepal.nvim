@@ -74,7 +74,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              claude-agent-acp), run in each task's worktree; see
              |sepal-agents| for other agents and transports. A `cmd` of
              "claude" or "pi" from an older config runs claude-agent-acp or
-             pi-acp instead.
+             pi-acp instead, and "agy" Antigravity's `agy acp`.
 `check`      the check for tasks without a "Done when:" line, e.g.
              "make test". nil: those tasks aren't checked.
 `retries`    when the check fails, the agent gets 40 lines of its output
@@ -153,6 +153,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                    mode = "acceptEdits", readonly_mode = "plan" },
                  { cmd = { "pi-acp" }, model = "devin/fusion", key = "p" },
                  { cmd = { "codex-acp" }, key = "x" },
+                 { cmd = "agy", model = "helium:high", key = "a" },
                }
 <            Nothing in sepal is agent-specific: it talks to each through
              its `transport`.
@@ -302,7 +303,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              failed, error, needs, stopped, interrupted, undone, answered,
              planned, swarmed.
              Also the model logos (panel, :Sepal task's picker and draft):
-             `devin`, `pi`, `claude`, `openai`, `gemini`, `deepseek`, `opencode`.
+             `devin`, `pi`, `claude`, `openai`, `gemini`, `deepseek`, `opencode`, `antigravity`.
 
 ==============================================================================
 4. COMMANDS                                                    *sepal-commands*

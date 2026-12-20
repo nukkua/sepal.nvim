@@ -1297,6 +1297,7 @@ test(":Sepal panel shows each task as a card at the right, and redraws with the 
     { "devin/claude-opus-5-5", " ▎ ✻ opus 5.5" },
     { "devin/gpt-5", " ▎ ֎ gpt 5" },
     { "devin/deepseek-v4-pro", " ▎ 🐋 deepseek-v4-pro" },
+    { "helium:high", " ▎ ⋀ helium high" }, -- Antigravity's
     { "fusion-claude-opus-5-5-medium-sidekick-swe-2-high", " ▎ ❖ opus 5.5 medium + swe 2 high" },
     { "devin/fusion-claude-opus-5-5-medium-sidekick-swe-2-high", " ▎ ❖ opus 5.5 medium + swe 2 high" },
   }) do
@@ -1309,6 +1310,9 @@ test(":Sepal panel shows each task as a card at the right, and redraws with the 
   inbox.changed(e)
   lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
   eq(lines[7], " ▎ π pi")
+  e.agent = { cmd = { "agy", "acp" } } -- Antigravity's ACP server, by its CLI
+  inbox.changed(e)
+  eq(vim.api.nvim_buf_get_lines(b, 6, 7, false)[1], " ▎ ⋀ agy")
   e.model, e.agent = m0, a0
   inbox.changed(e)
   e.status, e.activity, e.summary = "running", "Edit a.txt", nil
@@ -2896,6 +2900,9 @@ test("setup() migrates old claude/pi agents to their ACP adapters, and leaves a 
   local t = { cmd = "claude", transport = "term" }
   eq(sepal._migrate(t), t)
   eq(sepal._migrate({ cmd = { "gemini", "--experimental-acp" } }), { cmd = { "gemini", "--experimental-acp" } })
+  eq(sepal._migrate({ cmd = "agy", model = "helium:high" }), { cmd = { "agy", "acp" }, model = "helium:high" })
+  local agy = { cmd = { "agy", "acp" }, model = "helium:high" }
+  eq(sepal._migrate(agy), agy) -- already its adapter
 end)
 
 test("an inbox entry saved before transports is migrated to its ACP adapter on load", function()

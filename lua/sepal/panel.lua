@@ -56,6 +56,7 @@ local PROVIDERS = {
   { "deepseek", "🐋", { "deepseek" }, "SepalDeepseek" },
   { "opencode", "⌬", { "opencode" } },
   { "devin", "❖", { "devin" } }, -- devin provider fallback (e.g. devin/kimi-…)
+  { "antigravity", "⋀", { "antigravity", "helium", "^agy$" } }, -- after the models it runs: agy's gemini shows gemini's
   { "pi", "π", { "^pi$", "^pi[%-%._]" } },
 }
 -- the logo and its color (claude orange, openai green, deepseek blue, swe gray), and that color alone: nil for the uncolored

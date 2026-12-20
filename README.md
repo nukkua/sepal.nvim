@@ -19,7 +19,7 @@ or use the Git tools you already use.
 ## Requirements
 
 - Neovim 0.12+
-- an agent: Claude's [ACP](https://agentclientprotocol.com) adapter (`claude-agent-acp`, the default), any other agent with an ACP adapter (`pi-acp`, `codex-acp`, `opencode acp`…), or any CLI agent in a terminal (see Agents)
+- an agent: Claude's [ACP](https://agentclientprotocol.com) adapter (`claude-agent-acp`, the default), any other agent with an ACP adapter (`pi-acp`, `codex-acp`, `opencode acp`, Antigravity's `agy acp`…), or any CLI agent in a terminal (see Agents)
 - Git with `git cat-file --batch -Z` support, and a Git repo to work in
 - `sh` for checks and worktree preparation
 - optional: [fff.nvim](https://github.com/dmtrKovalenko/fff.nvim) to pick files for a task
@@ -333,6 +333,7 @@ agents = {
     mode = "acceptEdits", readonly_mode = "plan" },
   { key = "x", name = "Codex", transport = "acp", cmd = { "codex-acp" } },
   { key = "o", name = "OpenCode", transport = "acp", cmd = { "opencode", "acp" } },
+  { key = "a", name = "Antigravity", cmd = "agy", model = "helium:high" }, -- runs agy acp
   { key = "t", name = "Some CLI", transport = "term", cmd = { "some-agent" },
     idle = "^%s*>%s*$", blocked = "Allow%?", submit = "\r", idle_ms = 1500 },
 }
@@ -344,7 +345,8 @@ string or argv), `transport` (`"acp"` when unset), `model`, `name` (picker label
 options, id -> value, e.g. `{ effort = "low" }` for `claude-agent-acp`: lower effort
 answers sooner, `{ fast = "on" }` its fast mode, the same model sooner at a higher price; one it
 doesn't offer warns). A config from before transports, with
-`cmd = "claude"` or `"pi"`, runs `claude-agent-acp` or `pi-acp` instead (claude's
+`cmd = "claude"` or `"pi"`, runs `claude-agent-acp` or `pi-acp` instead, and `cmd = "agy"`
+Antigravity's `agy acp` (claude's
 `--permission-mode` becomes `mode` and its `--effort` the `effort` option; other `args` are
 dropped).
 
@@ -415,7 +417,7 @@ missed notification still shows there. sepal fires `User SepalChanged` and redra
 when the counts move.
 Running includes queued and checking tasks; ready includes planned swarms; needing you
 includes check failures and agent errors. `icons` overrides status icons and the provider logos
-(`devin`, `pi`, `claude`, `openai`, `gemini`, `deepseek`, `opencode`).
+(`devin`, `pi`, `claude`, `openai`, `gemini`, `deepseek`, `opencode`, `antigravity`).
 
 ```lua
 -- lualine

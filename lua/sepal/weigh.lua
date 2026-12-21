@@ -279,7 +279,7 @@ function M.unneeded(e, cb)
     local at = {}
     for i, p in ipairs(view.paths) do at[p] = i end
     view.blobs = function(path) return all[2 * at[path] - 1], all[2 * at[path]] end
-    weigh(view, "", function() end, function(result, err) if not result then io.stderr:write("WEIGHDBG ", e.id, " ", tostring(err), "\n") end cb(result and result.count) end)
+    weigh(view, "", function() end, function(result) cb(result and result.count) end)
   end)
 end
 

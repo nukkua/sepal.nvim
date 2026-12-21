@@ -220,6 +220,12 @@ local function done(e, wt)
   notify(with_assumptions("● ready to land: " .. e.title .. facts(e) .. " · :Sepal inbox", e))
 end
 
+-- all of swarm e's tasks landed and its check (if any) passes: another agent reads them too, when a verify
+-- model is set (none: v asks for it, no agent runs unasked)
+local function second_look(e)
+  if e.verify_model or (C().models or {}).verify then swarm().verify(e) end
+end
+
 -- sepal runs the check itself; on a failure the agent gets the output and `retries` more tries
 -- e.in_check (saved): cut short in it, c reruns it on e.result (see M.resume)
 local function check(e, wt)
@@ -232,8 +238,10 @@ local function check(e, wt)
     if e.kind == "orchestrate" then -- its tasks together (see check_swarm): no agent to retry, nothing undone
       e.check_out = not e.checked and tail((out.stdout or "") .. "\n" .. (out.stderr or ""), 40) or nil
       if e.checked then notify(("✔ %s: `%s` passes on all its tasks together"):format(e.title, e.check)) end
-      return finish(e, wt, e.checked and "swarmed" or "needs",
+      finish(e, wt, e.checked and "swarmed" or "needs",
         { why = not e.checked and ("`%s` fails on all its tasks together (exit %d)"):format(e.check, out.code) or nil })
+      if e.checked then second_look(e) end
+      return
     end
     if e.checked then e.check_out, e.same_way = nil, nil; return done(e, wt) end
     local raw = (out.stdout or "") .. "\n" .. (out.stderr or "")
@@ -275,11 +283,16 @@ end
 -- check fails. c: what a transport agent wrote in .sepal/ (contract), over its reply when there
 local function turn_over(e, wt, j, reply, c)
   c = c or {}
-  if e.verifying then -- the swarm stays swarmed: its verdict is kept beside its reply
+  if e.verifying then -- its verdict is kept beside its reply; the swarm stays swarmed only if check and verdict both pass
     reply = c.verdict or reply
     e.verifying, e.verdict = nil, reply or e.verdict
-    if reply then notify("✔ verified: " .. e.title .. ": " .. (first(reply, 100) or "") .. " · <CR> in :Sepal inbox reads it") end
-    return finish(e, wt, "swarmed", not reply and not j.stopped and { error = "the agent ended its turn without a verdict" } or nil)
+    if c.verdict then
+      e.why = c.rejected and ("verify: not ok: task %s · <CR> reads what to ask of it"):format(table.concat(c.rejected, ", "))
+        or e.checked == false and ("`%s` fails on all its tasks together"):format(e.check) or nil
+    end
+    if c.rejected then notify("▲ " .. e.title .. ": " .. e.why, WARN)
+    elseif reply then notify("✔ verified: " .. e.title .. ": " .. (first(reply, 100) or "") .. " · <CR> in :Sepal inbox reads it") end
+    return finish(e, wt, e.why and "needs" or "swarmed", not reply and not j.stopped and { error = "the agent ended its turn without a verdict" } or nil)
   end
   if readonly(e.kind) then -- its answer is what it did: kept whole, nothing to land
     e.answer, e.summary = reply or e.answer, first(reply, 100) or e.summary
@@ -363,7 +376,7 @@ run = function(e, prompt, wt)
     if reason == "error" and not j.stopped then return finish(e, wt, "error", { error = "the agent failed: " .. tostring(err) }) end
     local c = {}
     c.summary, c.decisions = contract.read_result(wt)
-    if e.verifying then c.verdict = contract.read_verdict(wt)
+    if e.verifying then c.verdict, c.rejected = contract.read_verdict(wt)
     elseif e.kind == "orchestrate" then c.plan, c.plan_error = contract.read_plan(wt) end
     local reply = table.concat(text)
     turn_over(e, wt, j, vim.trim(reply) ~= "" and reply or nil, c)
@@ -683,7 +696,8 @@ end
 -- all of swarm e's tasks landed: its check once on them together, in a throwaway worktree of your
 -- work tree, prepared like a task's (see check for its end)
 function M.check_swarm(e)
-  if not e.check or M.running(e) then return end
+  if M.running(e) then return end
+  if not e.check then return second_look(e) end
   jobs[e.id] = { btw = true } -- no agent: it doesn't take a slot
   e.status, e.why, e.check_out = "checking", nil, nil
   inbox.changed(e)

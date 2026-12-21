@@ -20,7 +20,7 @@ local C = {
   max_running = 3,     -- tasks running at once, the rest wait in a queue; nil: no limit
   timeout = nil,       -- minutes an agent's turn may run before sepal stops it (what it did is kept); nil: no limit
   budget = nil,        -- US dollars an agent's turn may spend before sepal stops it (when it reports its cost); nil: no limit
-  models = {},         -- task kind -> its model id: implement (nil: the agent's default), btw, guide, orchestrate (the swarm planner), verify (v on a swarm, nil: the planner's; v on a ready or landed task uses it, nil: asks)
+  models = {},         -- task kind -> its model id: implement (nil: the agent's default), btw, guide, orchestrate (the swarm planner), verify (v on a swarm, by itself once it lands; nil: only on v, the planner's; v on a ready or landed task uses it, nil: asks)
   agents = nil,        -- the agents :Sepal task asks you to pick from, { cmd = { "pi-acp" }, model = "devin/fusion", name = "pi", key = "p" }; nil: cmd.
                        -- transport = "acp" (default: any ACP adapter) or "term" (any CLI in a terminal), see sepal.transport
   permissions = "worktree", -- an ACP agent's permission requests: "worktree" allows those inside the task's worktree, asks the rest; "ask"; "allow"

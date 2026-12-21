@@ -104,18 +104,22 @@ function M.known_models(plan)
   return why
 end
 
--- verdict.json, as text for the inbox: "1. ok" / "2. ✘ <what to ask of it>"
+-- verdict.json, as text for the inbox: "1. ok" / "2. ✘ <what to ask of it>", and the numbers of the
+-- tasks it doesn't pass (only a literal true does), nil when it passes all
 function M.read_verdict(wt)
   local s = read(path(wt, "verdict.json"))
   local ok, t = pcall(vim.json.decode, s or "", { luanil = { object = true, array = true } })
   if not ok or type(t) ~= "table" or type(t.tasks) ~= "table" then return nil end
-  local out = {}
+  local out, bad = {}, {}
   for i, x in ipairs(t.tasks) do
     if type(x) == "table" then
-      out[#out + 1] = ("%s. %s"):format(tostring(x.id or i), x.ok and "ok" or "✘ " .. tostring(x.ask or "not ok"))
+      local ok_, id = x.ok == true, tostring(x.id or i)
+      out[#out + 1] = ("%s. %s"):format(id, ok_ and "ok" or "✘ " .. tostring(x.ask or "not ok"))
+      if not ok_ then bad[#bad + 1] = id end
     end
   end
-  return #out > 0 and table.concat(out, "\n") or nil
+  if #out == 0 then return nil end
+  return table.concat(out, "\n"), #bad > 0 and bad or nil
 end
 
 -- the files the prompt asks for, by kind (feat, orchestrate, verify); a reply in the form after it is the fallback

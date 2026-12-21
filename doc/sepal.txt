@@ -138,7 +138,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              a guide's model; `orchestrate`: a swarm planner's model.
              `verify`: the model `v` verifies a swarm or a ready or landed
              task on (unset: the planner's; on a ready or landed task `v`
-             asks which model, set it to skip the question).
+             asks which model, set it to skip the question). Set, a swarm
+             is also verified by itself once its tasks have landed.
                                                              *sepal-agents*
 `agents`     the agents :Sepal task asks you to pick from after the kind
              by its `key` (unset: 1, 2… its place in the list), each
@@ -345,7 +346,11 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   swarm's check runs once on them together (a throwaway
                   worktree of your work tree, with `prepare`): ✔ when it
                   passes, else the swarm needs you, with the end of its
-                  output; no agent runs, nothing is taken back. Each task also gets the lines the
+                  output; nothing is taken back. With `models.verify`
+                  set (or a verify model picked with `m`), once that
+                  check passes (or there is none) the tasks are verified
+                  by themselves, like |:Sepal-inbox| `v`; unset, no agent
+                  runs until you press it. Each task also gets the lines the
                   planner read for it ("context" in plan.json) to start
                   from, the signatures, names and formats it shares with
                   the others ("shared", optional), and your request as
@@ -449,7 +454,10 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                           are over: the planner checks each task against
                           its instructions, with its status, check outcome
                           and git diff command when available. It runs
-                          read-only in your repo; <CR> reads the verdict. On
+                          read-only in your repo; <CR> reads the verdict.
+                          A task it rejects (in verdict.json; a plain
+                          reply is only shown) makes the swarm need you,
+                          and an ok doesn't outvote a failed check. On
                           `models.verify` (|sepal-models|) or the one m
                           picks on it. On a ready or landed task:
                           `models.verify`, else pick a model (an agent's model runs on that agent); a

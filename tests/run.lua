@@ -3074,7 +3074,11 @@ test("contract: plan.json and result.md are read, a bad plan says why", function
   -- verdict.json: the task list as text; an empty or unparseable one is nil, not an empty verdict
   eq(contract.read_verdict(wt), nil)
   put(wt .. "/.sepal/verdict.json", '{"tasks":[{"id":1,"ok":true},{"id":2,"ok":false,"ask":"redo it"}]}')
-  eq(contract.read_verdict(wt), "1. ok\n2. ✘ redo it")
+  eq({ contract.read_verdict(wt) }, { "1. ok\n2. ✘ redo it", { "2" } })
+  put(wt .. "/.sepal/verdict.json", '{"tasks":[{"id":1,"ok":true},{"id":2,"ok":"false"}]}') -- only true passes
+  eq({ contract.read_verdict(wt) }, { "1. ok\n2. ✘ not ok", { "2" } })
+  put(wt .. "/.sepal/verdict.json", '{"tasks":[{"id":1,"ok":true}]}')
+  eq({ contract.read_verdict(wt) }, { "1. ok" })
   put(wt .. "/.sepal/verdict.json", '{"tasks":[]}')
   eq(contract.read_verdict(wt), nil)
   put(wt .. "/.sepal/verdict.json", "not json")
@@ -3533,6 +3537,36 @@ test("once all of a swarm's tasks land, its check runs once on them together: a 
   assert(e.why:find("fails on all its tasks together", 1, true), e.why)
   eq(#inbox.list(work), 3) -- no agent to fix it
   eq(#vim.fn.readdir(vim.fs.joinpath(work, "out")), 2) -- nothing undone
+  clean()
+end)
+
+test("with models.verify a landed swarm is verified by itself: a rejected task needs you, an ok doesn't outvote a failed check", function()
+  clean(); reset()
+  local C = sepal.config()
+  local models = C.models
+  C.models = vim.tbl_extend("force", models or {}, { verify = "haiku" })
+  local e = agent._entry("Goal: two files", work, "auto", "orchestrate")
+  e.status, e.check = "planned", "true"
+  e.plan = { { title = "one", task = "Goal: one" }, { title = "two", task = "Goal: two" } }
+  vim.env.SEPAL_EDIT = [[echo x > "$(basename "$PWD").txt"]]
+  vim.env.SEPAL_ACP_VERDICT = '{"tasks":[{"id":1,"ok":true},{"id":2,"ok":false,"ask":"redo it"}]}'
+  notified(function() agent.swarm(e); idle() end)
+  eq({ e.status, e.checked, e.verifying, e.verdict }, { "needs", true, nil, "1. ok\n2. ✘ redo it" })
+  assert(e.why:find("not ok: task 2", 1, true), e.why)
+  assert(prompts():find("weakened a test or a check", 1, true), prompts())
+  -- v again: now it passes both, so the swarm is over
+  vim.env.SEPAL_ACP_VERDICT = '{"tasks":[{"id":1,"ok":true},{"id":2,"ok":true}]}'
+  notified(function() agent.verify(e); idle() end)
+  eq({ e.status, e.why }, { "swarmed", nil })
+  e.checked = false
+  notified(function() agent.verify(e); idle() end)
+  eq(e.status, "needs")
+  assert(e.why:find("fails on all its tasks together", 1, true), e.why)
+  -- no check: the verify still looks
+  e.check, e.checked, e.verdict = nil, nil, nil
+  notified(function() agent.check_swarm(e); idle() end)
+  eq({ e.status, e.verdict }, { "swarmed", "1. ok\n2. ok" })
+  C.models = models
   clean()
 end)
 

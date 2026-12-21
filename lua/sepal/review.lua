@@ -35,11 +35,11 @@ end
 -- work tree). A btw's answer, an orchestrate's reply with its plan
 function M.show(e)
   local btw = e.kind == "btw" or e.kind == "guide" or e.kind == "orchestrate" -- read-only: an answer, no diff
-  if btw and not e.answer then return notify("no answer yet") end
+  if btw and not (e.answer or e.verdict) then return notify("no answer yet") end
   if not btw and not e.result then return notify("no changes yet") end
   if btw then
     vim.cmd.tabnew()
-    local text = e.verdict and e.answer .. "\n\n---\n\n# Verified\n\n" .. e.verdict or e.answer -- v's verdict under its plan
+    local text = e.verdict and (e.answer and e.answer .. "\n\n---\n\n" or "") .. "# Verified\n\n" .. e.verdict or e.answer -- v's verdict under its plan (:Sepal qf's has no answer)
     vim.api.nvim_win_set_buf(0, scratch(vim.split(text, "\n"), nil, "markdown"))
     vim.wo.wrap, vim.wo.linebreak = true, true -- not the inbox's nowrap (a tab copies it)
     return

@@ -301,8 +301,11 @@ function M.graph(e)
   return b
 end
 
--- v: the planner checks what each swarmed task did against what it asked of it, in its own chat
--- (read-only, in a throwaway worktree), on the verify model (see model). The plan stays swarmed.
+-- what a passing check can't tell, for every verify
+local BEYOND = "A passing check isn't proof: say so too if it weakened a test or a check to pass, or changed anything its task didn't ask for."
+
+-- v (or once all have landed, see session's second_look): the planner checks what each swarmed task did against what it asked of it, in its own chat
+-- (read-only, in a throwaway worktree), on the verify model (see model). A task it rejects: the swarm needs you.
 -- On a ready or landed feat: a btw on the model you pick (an agent's model runs on that agent) reviews
 -- its changes against its task, in a chat of its own; the feat stays as it is
 function M.verify(e)
@@ -317,6 +320,7 @@ function M.verify(e)
       local text = table.concat({ "Goal: verify " .. e.title,
         "Another agent did the task below. Did it do all the task asked, and is it right?",
         ("Read its changes with `git diff %s %s`; change nothing. Say ok or what's wrong or missing."):format(e.base0 or e.landed and e.landed.from or e.base, e.result),
+        BEYOND,
         "", "---", "", e.task }, "\n")
       local _, why = session().start(text, e.root, nil, nil, "btw", a)
       if why then notify(why, ERROR) end
@@ -328,7 +332,7 @@ function M.verify(e)
   if e.kind ~= "orchestrate" or e.status ~= "swarmed" and e.status ~= "needs" then return notify("only a swarmed plan or a ready or landed task verifies") end
   local p = { "Verify the tasks your plan was swarmed into: did each do what you asked of it, and do they fit together?",
     "Read each one's changes with the git diff under it; change nothing. For each task, say ok or what's wrong or missing,"
-      .. " then what to ask of it to fix that.", "" }
+      .. " then what to ask of it to fix that.", BEYOND, "" }
   for i, id in ipairs(e.swarm or {}) do
     local t, item = id and inbox.find(e.root, id), (e.plan or {})[i] or {}
     if t and session().running(t) then return notify("its tasks are still running: v once they're over") end

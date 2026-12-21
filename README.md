@@ -246,7 +246,10 @@ as `planned`, its plan unfolded:
   only when a task can't do without another's changes.
 - Once all of a swarm's tasks have landed, sepal runs the swarm's `Done when:` once on them together
   (a throwaway worktree of your work tree, with `prepare`): `✔` on the swarm when it passes; when it
-  fails the swarm `needs` you, with the end of the output. No agent runs and nothing is taken back.
+  fails the swarm `needs` you, with the end of the output. Nothing is taken back.
+- No single check is trusted alone: with `models.verify` set (or a verify model picked with `m`), once
+  that check passes (or there is none) the tasks are verified by themselves, like `v` below. The swarm
+  stays `swarmed` only if both pass. Unset, no agent runs until you press `v`.
 - `o` (or `:Sepal graph`) on a swarm with a plan shows the plan as a graph in a tab of its own: the planner's box on top
   (its logo, model and status) with arrows down to the tasks it can start at once, then a column per
   step, the tasks side by side in one are separable, each box with what its agent will do, its logo,
@@ -254,7 +257,9 @@ as `planned`, its plan unfolded:
 - `v` once a swarm is swarmed and its tasks are over: the planner verifies them, in its own chat (read-only,
   in your repo). It gets each task's instructions, its status, any check outcome and the `git diff`
   command for any saved result, and says whether the task did what it was asked and what to ask of
-  it if not. `<CR>` reads the verdict under the swarm. It runs on `models.verify`
+  it if not, also when it weakened a test to pass or went beyond its task. A task it rejects (in
+  `verdict.json`; a plain reply is only shown) makes the swarm `needs` you, and an ok doesn't
+  outvote a failed check. `<CR>` reads the verdict under the swarm. It runs on `models.verify`
   (unset: the planner's model); `m` on the swarm picks another model. `v` on a ready or landed task: `models.verify`, or
   when unset you pick a model (an agent's model runs on that agent) and a new btw on it reviews the
   task's diff against its task, in a chat of its own; the task stays as it is.
@@ -304,7 +309,7 @@ require("sepal").setup({
   max_running = 3,     -- concurrent feats (at least 1); the rest wait as "queued"
   timeout = nil,       -- minutes an agent's turn may run before it's stopped (what it did is kept); nil: no limit
   budget = nil,        -- US dollars a turn may spend before it's stopped (when the agent reports its cost); nil: no limit
-  models = { btw = "sonnet" }, -- each task kind's model; implement = nil: the agent's default; guide: g's; orchestrate: the swarm planner's; verify: v's (nil: the planner's; on a ready or landed task v asks which)
+  models = { btw = "sonnet" }, -- each task kind's model; implement = nil: the agent's default; guide: g's; orchestrate: the swarm planner's; verify: v's, and verifies a landed swarm by itself (nil: only on v, the planner's; on a ready or landed task v asks which)
   agents = nil,        -- agents :Sepal task asks you to pick from (see Agents)
   permissions = "worktree", -- the agent's permission requests: "worktree" allows those inside the task's worktree and asks the rest, "ask", "allow"
   panel_width = 46,    -- :Sepal panel's width: columns, or a share of the editor's: "30%" (or 0.3)

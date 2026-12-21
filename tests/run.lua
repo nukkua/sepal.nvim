@@ -3601,9 +3601,10 @@ end)
 test("tournament: a failed check runs a best of n instead of the retry; the fewest changed lines win", function()
   clean(); reset()
   sepal.config().tournament = { "opus", "sonnet" }
-  vim.fn.delete(T .. "/won", "d")
+  vim.fn.delete(T .. "/won")
   -- the first to fix it changes one line, the other four
-  vim.env.SEPAL_EDIT = [[if grep -q broken a.txt; then if mkdir "$SEPAL_T/won"; then echo fixed > a.txt; ]]
+  -- (set -C, not mkdir: uutils 0.10's, Ubuntu 26.04's, lets two at once both make it)
+  vim.env.SEPAL_EDIT = [[if grep -q broken a.txt; then if (set -C; : > "$SEPAL_T/won") 2>/dev/null; then echo fixed > a.txt; ]]
     .. [[else printf 'fixed\nand\nmore\nlines\n' > a.txt; fi; else echo broken > a.txt; fi]]
   local got = msgs(notified(function()
     send({ "Goal: fix it", "Done when: grep -q fixed a.txt" })
@@ -3619,8 +3620,8 @@ test("tournament: a failed check runs a best of n instead of the retry; the fewe
   assert(acp():find("set_config_option opus", 1, true) and acp():find("set_config_option sonnet", 1, true), acp())
   -- <c-c><c-n>: a best of n from the start; the winner lands like it was sent
   clean(); reset()
-  vim.fn.delete(T .. "/won", "d")
-  vim.env.SEPAL_EDIT = [[if mkdir "$SEPAL_T/won"; then echo x > b.txt; else printf 'x\ny\n' > b.txt; fi]]
+  vim.fn.delete(T .. "/won")
+  vim.env.SEPAL_EDIT = [[if (set -C; : > "$SEPAL_T/won") 2>/dev/null; then echo x > b.txt; else printf 'x\ny\n' > b.txt; fi]]
   got = run({ "Goal: add b" }, "<c-c><c-n>")
   eq(got[1], "best of 2: add b · the fewest changed lines win")
   eq(got[#got], "landed: add b · 1 file +1 −0\n· kept the old API\n· no new deps")
@@ -3628,8 +3629,8 @@ test("tournament: a failed check runs a best of n instead of the retry; the fewe
   eq({ #inbox.list(work), newest().bout }, { 1, nil })
   -- weighed first: fewer changed lines with a hunk the check passes without lose
   clean(); reset()
-  vim.fn.delete(T .. "/won", "d")
-  vim.env.SEPAL_EDIT = [[if mkdir "$SEPAL_T/won"; then echo x > b.txt; echo junk > c.txt; else printf 'x\ny\ny\n' > b.txt; fi]]
+  vim.fn.delete(T .. "/won")
+  vim.env.SEPAL_EDIT = [[if (set -C; : > "$SEPAL_T/won") 2>/dev/null; then echo x > b.txt; echo junk > c.txt; else printf 'x\ny\ny\n' > b.txt; fi]]
   got = msgs(notified(function()
     send({ "Goal: add b", "Done when: grep -q x b.txt" }, "<c-c><c-n>")
     assert(vim.wait(10000, function() return newest() and newest().status == "landed" end, 10), "it never landed")
@@ -3639,7 +3640,7 @@ test("tournament: a failed check runs a best of n instead of the retry; the fewe
   assert(all:find("wins with +3 −0, 0 hunks the check doesn't need", 1, true), all)
   eq({ file("b.txt"), vim.uv.fs_stat(vim.fs.joinpath(work, "c.txt")) ~= nil }, { "x\ny\ny\n", false })
   sepal.config().tournament = nil
-  vim.fn.delete(T .. "/won", "d")
+  vim.fn.delete(T .. "/won")
   clean()
 end)
 

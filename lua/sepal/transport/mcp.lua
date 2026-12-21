@@ -9,6 +9,7 @@
 
 local M = {}
 M.MAX = 60 -- lines of an answer: past it, a count of the rest
+M.BODY = 150 -- lines of a definition or a caller shown in full: a cut one costs the agent another read
 M.SHORT = 120 -- lines of a file outline answers with its source: about an outline and a read of it, a turn less
 M.OUTLINE = 200 -- entries of an outline: past it, the line to continue from
 M.SAME = 200 -- bytes of an answer worth a line instead when it's unchanged since its last time
@@ -113,7 +114,7 @@ end
 local function elsewhere(path)
   local name = vim.fs.basename((path:gsub(":%d+$", "")))
   if not name:find("%w") or name:find("[*?%[]") then return "" end
-  local r = vim.system({ "git", "ls-files", "--", "*/" .. name, name }, { cwd = M.cwd, text = true }):wait()
+  local r = vim.system({ "git", "ls-files", "-co", "--exclude-standard", "--", "*/" .. name, name }, { cwd = M.cwd, text = true }):wait()
   local found = r.code == 0 and vim.split(r.stdout or "", "\n", { trimempty = true }) or {}
   if #found == 0 then return "" end
   return "; there is: " .. table.concat(vim.list_slice(found, 1, 5), ", ") .. (#found > 5 and " …" or "")
@@ -264,10 +265,10 @@ local function entries_of(c, file)
 end
 
 -- a directory: its directories with their files' count, its files with their lines' count and top-level
--- names (a repo map: Gauthier 2023, aider), tracked ones in a repo. One answer instead of an ls and an outline per file
+-- names (a repo map: Gauthier 2023, aider), without the ignored ones in a repo. One answer instead of an ls and an outline per file
 M.NAMES = 400000 -- bytes of a directory's files parsed for their names: past it, their lines only
 local function map(base, dir)
-  local r = vim.system({ "git", "ls-files", "-z", "--", "." }, { cwd = dir, text = true }):wait()
+  local r = vim.system({ "git", "ls-files", "-zco", "--exclude-standard", "--", "." }, { cwd = dir, text = true }):wait()
   local dirs, order, here = {}, {}, {}
   if r.code == 0 then
     for p in (r.stdout or ""):gmatch("[^%z]+") do
@@ -284,7 +285,7 @@ local function map(base, dir)
     end
     table.sort(order); table.sort(here)
   end
-  if #order + #here == 0 then return ("%s/: no %sfiles"):format(base, r.code == 0 and "tracked " or "") end
+  if #order + #here == 0 then return ("%s/: no files"):format(base) end
   local out, parsed = {}, 0
   for _, d in ipairs(order) do out[#out + 1] = dirs[d] and ("%s/ %d file%s"):format(d, dirs[d], dirs[d] == 1 and "" or "s") or d .. "/" end
   for _, n in ipairs(here) do
@@ -349,7 +350,8 @@ end
 -- git grep -w's lines for words, one process for all of them: words[i] → its lines, or nil and an error
 local function git_grep(words)
   -- one pattern: several -e are a regexec each a line (a minute on 600000 lines, measured); a name's $ is no anchor
-  local args = { "git", "grep", "-n", "-I", "-w", "--full-name", #words == 1 and "-F" or "-E", "-e",
+  -- --untracked: the files the agent just made too, ignored ones out
+  local args = { "git", "grep", "--untracked", "-n", "-I", "-w", "--full-name", #words == 1 and "-F" or "-E", "-e",
     #words == 1 and words[1] or (table.concat(words, "|"):gsub("%$", "\\$")) }
   local r = vim.system(args, { cwd = M.cwd, text = true }):wait()
   if r.code > 1 then return nil, vim.trim(r.stderr or "git grep failed") end
@@ -416,7 +418,7 @@ end
 
 -- the identifiers word is part of, any case, most used first: a name it got nearly right costs a line, not a search
 local function near(word)
-  local r = vim.system({ "git", "grep", "-ohiI", "-E", "[A-Za-z0-9_]*" .. word:gsub("%$", "\\$") .. "[A-Za-z0-9_]*" }, { cwd = M.cwd, text = true }):wait()
+  local r = vim.system({ "git", "grep", "--untracked", "-ohiI", "-E", "[A-Za-z0-9_]*" .. word:gsub("%$", "\\$") .. "[A-Za-z0-9_]*" }, { cwd = M.cwd, text = true }):wait()
   local n, names = {}, {}
   for w in (r.code == 0 and r.stdout or ""):gmatch("[^\n]+") do
     if not n[w] then n[w] = 0; names[#names + 1] = w end
@@ -447,7 +449,7 @@ function M.symbols(name)
   if not word then return nil, why end
   local defs, uses = grep(word)
   if not defs then return nil, uses end
-  if #defs + #uses == 0 then return word .. ": not found in tracked files" .. near(word) end
+  if #defs + #uses == 0 then return word .. ": not found in the repo" .. near(word) end
   if #defs + 2 * #uses + 2 > M.MAX then -- it may be cut (a path line per use at most): the rows most needed first
     local dirs = {}
     for _, d in ipairs(defs) do dirs[vim.fs.dirname(d.path)] = true end
@@ -503,10 +505,10 @@ local function inside(c, node)
 end
 
 -- the definitions word is used in, outside the ones shown: the def/ref graph's next hop (Ouyang et al. 2024,
--- RepoGraph), the agent's next question answered in a line.
+-- RepoGraph), the agent's next question answered in a line. And where each is: { path, first, last, lines, the use's line }
 M.CALLERS = 8
 local function used_in(word, uses, shown, member)
-  local names, have, more = {}, {}, false
+  local names, have, more, at_of, big = {}, {}, false, {}, {}
   local pat = (member and "[.:]" or "%f[%w_$]") .. vim.pesc(word) .. "%f[^%w_$-]" -- M.handle: x.handle, not any handle
   for i, u in ipairs(uses) do
     if i > 20 or #names >= M.CALLERS then more = true; break end
@@ -516,7 +518,9 @@ local function used_in(word, uses, shown, member)
     local c = not skip and load(file)
     -- a parse is most of the cost: none past 100 KB (a 5000-line test file is ~50 ms). Not a count of new
     -- parses: the answer would follow the cache, and an unchanged one would no longer repeat as a line
-    if c and #c.src > 100000 then more = true
+    if c and #c.src > 100000 then -- where, unparsed: a "more" alone costs the agent a search
+      if not big[u.path] then big[#big + 1] = u.path; big[u.path] = { u.lnum, 0 } end
+      big[u.path][2] = big[u.path][2] + 1
     elseif c then
       local r = range(c, file, u.lnum - 1)
       local col = u.text:find(pat) - 1 + (member and 1 or 0)
@@ -533,12 +537,18 @@ local function used_in(word, uses, shown, member)
           have[u.path .. row] = true
           local at_line = ("%s:%d"):format(u.path, row + 1)
           names[#names + 1] = n and ("%s (%s)"):format(cut(vim.treesitter.get_node_text(n, c.src):gsub("%s+", " "), 60), at_line) or at_line
+          local _, _, last, lastcol = (n and node or r[4]):range()
+          at_of[#at_of + 1] = { u.path, row + 1, lastcol == 0 and last > row and last or last + 1, c.lines, u.lnum }
         end
       end
     end
   end
+  for _, p in ipairs(big) do
+    local first, n = big[p][1], big[p][2]
+    names[#names + 1] = ("%s:%d"):format(p, first) .. (n > 1 and (" and %d more there"):format(n - 1) or "")
+  end
   if #names == 0 then return nil end
-  return "used in: " .. table.concat(names, ", ") .. (more and " … more: find_symbol " .. word or "")
+  return "used in: " .. table.concat(names, ", ") .. (more and " … more: find_symbol " .. word or ""), at_of
 end
 
 -- the full source of name's definitions: each as path:start-end, then its lines
@@ -618,9 +628,9 @@ function M.definition(name, args)
         note = (": %d lines, its definitions (get_definition one, or read its lines)"):format(#body)
         body = { lines[first], capped(members, "definitions") }
         within = true -- not in full: one inside it still shows
-      else
-        body = vim.list_slice(body, 1, M.MAX)
-        body[#body + 1] = ("… %d more lines, read %s:%d-"):format(last - first - M.MAX + 1, d.path, first + M.MAX)
+      elseif #body > M.BODY then
+        body = vim.list_slice(body, 1, M.BODY)
+        body[#body + 1] = ("… %d more lines, read %s:%d-"):format(last - first - M.BODY + 1, d.path, first + M.BODY)
       end
     end
     if body then
@@ -637,14 +647,28 @@ function M.definition(name, args)
       return ("%s: no definition in %s; defined at: %s%s"):format(word, only, table.concat(at, ", "), #defs > 5 and " …" or "")
     end
     if lines_with > 0 then return ("%s: no definition found, %d lines with it: find_symbol %s"):format(word, lines_with, word) end
-    return word .. ": not found in tracked files" .. near(word)
+    return word .. ": not found in the repo" .. near(word)
   end
   if #rest > 0 then
     out[#out + 1] = ("%d more (path picks one):"):format(#rest)
     listed(out, vim.list_slice(rest, 1, 10), word)
     if #rest > 10 then out[#out + 1] = "…" end
   end
-  out[#out + 1] = used_in(word, uses, shown, word ~= name)
+  local callers, at = used_in(word, uses, shown, word ~= name)
+  out[#out + 1] = callers
+  local total = 0
+  for _, x in ipairs(type(args) == "table" and args.callers and at or {}) do
+    local p, first, last, lines, use = unpack(x)
+    if last - first >= M.BODY then -- a long one: around the use
+      first = math.max(first, use - math.floor(M.BODY / 4))
+      last = math.min(last, use + math.floor(M.BODY / 4))
+    end
+    total = total + last - first + 1
+    if total > M.TOTAL then out[#out + 1] = "… the answer is full: read the other callers' lines"; break end
+    local body = vim.list_slice(lines, first, last)
+    for k, l in ipairs(body) do if #l > 400 then body[k] = about(l, word) end end
+    out[#out + 1] = ("%s:%d-%d\n%s"):format(p, first, last, table.concat(body, "\n"))
+  end
   return table.concat(out, "\n")
 end
 
@@ -659,14 +683,15 @@ local TOOLS = {
       .. " files with their line counts and top-level names. Use it before reading: a file of " .. M.SHORT .. " lines or fewer comes whole, numbered.",
     inputSchema = schema({ path = { type = "string", description = "files or directories relative to the repo, space-separated; path:<line> continues a long outline" } }, { "path" }) },
   { name = "find_symbol", fn = "symbols", arg = "name", git = true,
-    description = "Where names are defined and used in tracked files, definitions first, as path:line: text."
+    description = "Where names are defined and used in the repo (new files too), definitions first, as path:line: text."
       .. " Pick it over get_definition to see the callers.",
     inputSchema = schema({ name = { type = "string", description = "names, space-separated" } }, { "name" }) },
   { name = "get_definition", fn = "definition", arg = "name", git = true,
-    description = "The full source of names' definitions in tracked files, each as path:start-end then its lines (a long class:"
-      .. " its members' signatures). Pick it over find_symbol to read the code; M.name picks M's.",
+    description = "The full source of names' definitions in the repo (new files too), each as path:start-end then its lines (a long class:"
+      .. " its members' signatures). Pick it over find_symbol to read the code; M.name picks M's; callers: true adds its callers' source.",
     inputSchema = schema({ name = { type = "string", description = "names, space-separated" },
-      path = { type = "string", description = "only this file's, relative to the repo" } }, { "name" }) },
+      path = { type = "string", description = "only this file's, relative to the repo" },
+      callers = { type = "boolean", description = "true: the source of the functions that use it too, in the same answer" } }, { "name" }) },
 }
 
 -- the tools this server offers: git's need a repo, $SEPAL_MCP_TOOLS (names, comma-separated) narrows them
@@ -695,7 +720,7 @@ M.BYTES = 24000 -- bytes of a whole call's answer: long lines (minified files) c
 -- the server's instructions, naming only the tools it offers
 function M.instructions()
   local say = { outline_file = "outline_file maps a directory or a long file", find_symbol = "find_symbol finds where a name is defined and used",
-    get_definition = "get_definition reads its full source" }
+    get_definition = "get_definition reads its full source (callers: true: its callers' too)" }
   local parts = vim.tbl_map(function(t) return say[t.name] end, offered())
   if #parts == 0 then return nil end
   return "Cheaper than grep and reading whole files: " .. table.concat(parts, ", ") .. "; then read only the lines you need."
@@ -749,7 +774,7 @@ function M.handle(msg)
         for i, x in ipairs(list) do
           local done, text, err = pcall(M[t.fn], x, p.arguments)
           if not done then text, err = nil, tostring(text) end
-          if text then text = again(("%s %s%s"):format(t.name, x, t.arg ~= "path" and p.arguments.path and " in " .. p.arguments.path or ""), text) end
+          if text then text = again(("%s %s%s"):format(t.name, x, t.arg ~= "path" and p.arguments.path and " in " .. p.arguments.path or "") .. (p.arguments.callers and " with callers" or ""), text) end
           local body = text or err or ""
           local n = select(2, body:gsub("\n", "")) + 1
           failed = failed + (text and 0 or 1)

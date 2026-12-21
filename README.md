@@ -362,8 +362,8 @@ dropped).
   parser for it; a file of 120 lines or fewer comes whole;
   a doc without definitions lists its markdown headings or vimdoc tags; past 200 entries it gives the `path:<line>` to
   continue from) and maps a directory: its files with their line counts and top-level names, `find_symbol` where
-  a name is defined and used, `get_definition` a name's full source (both need a git repo) (`M.name` picks `M`'s; a long
-  class comes as its members' signatures; past 5 of a name, 3 and the rest's lines to pick from) and the definitions using it, so it reads less of a long file; each
+  a name is defined and used, `get_definition` a name's full source (both need a git repo, and see new files that aren't ignored) (`M.name` picks `M`'s; a long
+  class comes as its members' signatures; past 5 of a name, 3 and the rest's lines to pick from) and the definitions using it (`callers: true`: their source too), so it reads less of a long file; each
   takes several names or paths in one call. A cut list puts the files the session asked about first, tests and docs
   last; an answer unchanged since its last time is a line instead, and in full when asked once more; a miss names
   what is near it (the file elsewhere, the names like it).

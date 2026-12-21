@@ -3779,7 +3779,7 @@ test("every ACP session gets sepal's MCP server: outline and symbols", function(
   eq(got, { "sepal", "g.lua: 6 lines, short: all of it\n1: local M = {}\n2: function M.greet(name)\n3:   return name\n4: end\n5: local x = M.greet(1)\n6: return M",
     "defined:\ng.lua:2: function M.greet(name)\nused (1):\ng.lua:5: local x = M.greet(1)", "no such file: nope.lua",
     "g.lua:2-4\nfunction M.greet(name)\n  return name\nend", "greet: no definition in nope.lua; defined at: g.lua:2",
-    "nope: not found in tracked files\n\ndefined:\ng.lua:\n  1: local M = {}\n  2: function M.greet(name)\nused (2):\ng.lua:\n  5: local x = M.greet(1)\n  6: return M" })
+    "nope: not found in the repo\n\ndefined:\ng.lua:\n  1: local M = {}\n  2: function M.greet(name)\nused (2):\ng.lua:\n  5: local x = M.greet(1)\n  6: return M" })
 end)
 
 test("mcp definition: a node that starts on the line, misses, a call's cap", function()
@@ -3858,7 +3858,7 @@ test("mcp across languages: ranges, signatures, C by its tree, no parser by keyw
   put("b.bin", "a\0b")
   eq(mcp.outline("b.bin"), "b.bin: binary, 1 KB")
   os.remove(work .. "/b.bin")
-  eq(mcp.symbols("inne"), "inne: not found in tracked files; near it: inner")
+  eq(mcp.symbols("inne"), "inne: not found in the repo; near it: inner")
   eq({ mcp.symbols("-") }, { nil, "a name: letters, digits, _ . : $ - (one identifier, not a pattern)" })
   eq(mcp.definition("schedule"), "schedule: no definition found, 1 lines with it: find_symbol schedule") -- a call with a callback isn't one
   -- a long definition made of definitions: their signatures; one inside one shown in full: not again; past 5: by their place
@@ -3886,6 +3886,38 @@ test("mcp across languages: ranges, signatures, C by its tree, no parser by keyw
   local wide = mcp.symbols("needle")
   eq({ wide:match("^used %(1%):\nwide.lua:1: …é") ~= nil, wide:match(", needle }$") ~= nil, #wide < 160, wide:gsub("…", ""):gsub("é", ""):find("[\128-\255]") }, { true, true, true, nil })
   sh("git rm -qrf m.lua m.c m.zzz sub big.lua dup.lua l1.lua wide.lua")
+end)
+
+test("mcp: new files are seen, ignored ones aren't; callers: true adds their source; a long function comes whole", function()
+  local mcp = require("sepal.transport.mcp")
+  local was = mcp.cwd
+  local dir = vim.fs.joinpath(T, "mcpnew")
+  vim.fn.mkdir(dir, "p")
+  vim.system({ "git", "init", "-q" }, { cwd = dir }):wait()
+  local function write(p, s) local f = assert(io.open(dir .. "/" .. p, "w")); f:write(s); f:close() end
+  mcp.cwd = dir
+  write(".gitignore", "out.lua\n")
+  write("out.lua", "local function made() end\n")
+  write("a.lua", "local function made()\n  return 1\nend\nlocal function uses()\n  local x = 2\n  return made() + x\nend\n")
+  eq(mcp.symbols("made"), "defined:\na.lua:1: local function made()\nused (1):\na.lua:6: return made() + x")
+  eq(mcp.symbols("made"):find("out.lua", 1, true), nil)
+  local plain = "a.lua:1-3\nlocal function made()\n  return 1\nend\nused in: uses (a.lua:4)"
+  eq(mcp.definition("made"), plain)
+  eq(mcp.definition("made", { callers = true }), plain .. "\na.lua:4-7\nlocal function uses()\n  local x = 2\n  return made() + x\nend")
+  local l = { "local function long()" }
+  for i = 1, 98 do l[#l + 1] = "  made(" .. i .. ")" end
+  l[#l + 1] = "end"
+  write("b.lua", table.concat(l, "\n") .. "\n")
+  eq(mcp.definition("long"), "b.lua:1-100\n" .. table.concat(l, "\n"))
+  local body = mcp.BODY
+  mcp.BODY = 20
+  local cut = mcp.definition("made", { callers = true })
+  mcp.BODY, mcp.cwd = body, was
+  eq(cut:find("b.lua:1-7\nlocal function long()", 1, true) ~= nil, true) -- around the use, not all 100
+  mcp.cwd = dir
+  write("b.lua", "x = made()\ny = made()\n" .. ("-- filler\n"):rep(11000)) -- too big to parse: where, at least
+  eq(mcp.definition("made"), plain .. ", b.lua:1 and 1 more there")
+  mcp.cwd = was
 end)
 
 test("mcp: every function this repo's outlines list is found by get_definition at its line", function()
@@ -3977,7 +4009,7 @@ test("mcp tools/list: every listed tool called, its filters, strict arguments, c
   local bad = { call({ name = "greet", force = true }), call({ path = "g.lua" }), call({ name = 3 }), call("greet") }
   mcp.definition = was
   eq({ ran, vim.tbl_map(function(r) return { r.isError, r.content[1].text } end, bad) }, { 0, {
-    { true, "unknown argument force: get_definition takes name, path" }, { true, "missing argument name" },
+    { true, "unknown argument force: get_definition takes callers, name, path" }, { true, "missing argument name" },
     { true, "name: a string" }, { true, "arguments: an object" } } })
   -- an answer of long lines: cut at whole characters, saying so
   sh("printf 'é%.0s' $(seq 300) > long.txt && git add long.txt")

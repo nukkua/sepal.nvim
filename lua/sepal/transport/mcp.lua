@@ -105,13 +105,34 @@ local function binary(c) return c.src:sub(1, 8000):find("%z") ~= nil end -- as g
 -- c's tree's root, or nil without a parser for it
 -- the filetypes whose parser has another name: the plugin that registers them isn't loaded here (--clean)
 local LANG = { typescriptreact = "tsx", javascriptreact = "javascript", cs = "c_sharp", sh = "bash" }
+-- a Vue or Svelte file's scripts alone, the rest blanks: every definition keeps its line and byte. nil without one
+local function scripts(src)
+  local out, at, lang = {}, 1, "javascript"
+  while true do
+    local _, open, attrs = src:find("<script([^>]*)>", at)
+    local close = open and src:find("</script>", open, true)
+    if not close then break end
+    if attrs:find("lang=[\"']tsx?[\"']") then lang = attrs:find("tsx") and "tsx" or "typescript" end
+    out[#out + 1] = src:sub(at, open):gsub("[^\n]", " ")
+    out[#out + 1] = src:sub(open + 1, close - 1)
+    at = close
+  end
+  if at == 1 then return nil end
+  out[#out + 1] = src:sub(at):gsub("[^\n]", " ")
+  return table.concat(out), lang
+end
 local function root(c, file)
   if c.root == nil and #c.src > 1000000 then c.root = false end -- generated or minified: seconds of parsing for no outline worth it
   if c.root == nil then
     local ft = vim.filetype.match({ filename = file, contents = c.lines }) or ""
     local lang = LANG[ft] or vim.treesitter.language.get_lang(ft)
+    local src = c.src
+    if ft == "vue" or ft == "svelte" then
+      local only, of = scripts(src)
+      if only then src, lang, c.script = only, of, vim.split(only, "\n", { plain = true }) end
+    end
     -- no injections: only the file's own tree is read, and a broken injections query of yours fails the parser
-    local ok, parser = pcall(vim.treesitter.get_string_parser, c.src, lang or "", { injections = { [lang or ""] = "" } })
+    local ok, parser = pcall(vim.treesitter.get_string_parser, src, lang or "", { injections = { [lang or ""] = "" } })
     local parsed = lang and ok and parser and select(2, pcall(parser.parse, parser))
     c.parser, c.root = parser, type(parsed) == "table" and parsed[1] and parsed[1]:root() or false
   end
@@ -271,7 +292,7 @@ local function entries_of(c, file)
         local t = vim.trim(l)
         if l:match("^#+%s") or t:match("^%*[^%s*]+%*") or t:match("%*[^%s*]+%*$") then
           entries[#entries + 1] = ("%d: %s"):format(i, cut(l, 120))
-          places[#places + 1] = { first = i, text = cut(l, 120) }
+          if doc then places[#places + 1] = { first = i, text = cut(l, 120) } end -- elsewhere a # is a comment
         end
       end
     end
@@ -284,12 +305,15 @@ end
 -- first line says little)
 local function place_at(c, file, first, last)
   entries_of(c, file)
-  local at
+  local at, outer
   for _, p in ipairs(c.places) do
     if p.first > first then break end
-    if last <= (p.last or math.huge) and (p.name or not (at and at.name)) then at = p end
+    if last <= (p.last or math.huge) and (p.name or not (at and at.name)) then
+      outer = p.name and at and at.name and (outer and outer .. " > " or "") .. at.name or nil
+      at = p
+    end
   end
-  return at
+  return at, outer -- the names it's inside of, if any: "M.acquire" of its local done
 end
 
 -- a directory: its directories with their files' count, its files with their lines' count and top-level
@@ -407,16 +431,27 @@ local ahead
 
 -- a capped list's order: the session's files, a definition's directory, other code, tests, docs (the end
 -- of a long answer is what an agent uses least, Liu et al. 2023 "Lost in the Middle")
+local DATA = { po = true, pot = true, lock = true, map = true, cache = true, snap = true, svg = true, csv = true } -- made, not written
 local function rank(p, dirs)
   if seen[p] then return 0 end
   if p:find("%f[%w]tests?%f[%W]") or p:find("%f[%w]spec%f[%W]") or p:find("_test%.") or p:find("_spec%.") then return 3 end
   if p:match("%.md$") or p:match("%.txt$") or p:find("^docs?/") then return 4 end
+  if DATA[p:match("%.(%w+)$")] or p:find("%.min%.") or p:find("%-lock%.") then return 5 end
   return dirs[vim.fs.dirname(p)] and 1 or 2
 end
 local function ranked(rows, dirs)
   local key = {}
   for i, x in ipairs(rows) do key[x] = rank(x.path, dirs) * 1e9 + i end -- i: a stable sort, a path's rows together
   table.sort(rows, function(a, b) return key[a] < key[b] end)
+end
+
+-- rows' order when they're too many, and how many to show: of the data files' (translations, locks) a few, the
+-- rest is counted by file
+local function fit(rows, dirs, max)
+  local n = 0
+  for _, x in ipairs(rows) do if rank(x.path, dirs) == 5 then n = n + 1 end end
+  if #rows > max or n > 5 then ranked(rows, dirs) end
+  return math.min(max, #rows - math.max(0, n - 5))
 end
 
 -- where word is defined and used, as git grep sees it: two lists of path:lnum:text
@@ -457,6 +492,7 @@ local function near(word)
   return "; near it: " .. table.concat(vim.list_slice(names, 1, 5), ", ")
 end
 
+M.PARSED = 1500000 -- bytes of the files parsed to say it: about 0.3 s, an agent's next question costs more
 -- rows as lines, cut around word, each with the definition it's in: what an agent asks next of a use. A path, or a
 -- definition, of several is said once (they're most of a long list's tokens); past max, the rest's count by file
 local function placed(out, rows, word, max)
@@ -479,14 +515,16 @@ local function placed(out, rows, word, max)
     local file = vim.fs.joinpath(M.cwd, path)
     local c = load(file)
     parsed = parsed + (c and #c.src or 0) -- cached or not: the answer mustn't follow the cache
-    local in_of = {}
-    for k = i, j do in_of[k] = c and parsed <= M.NAMES and place_at(c, file, rows[k].lnum, rows[k].lnum) or nil end
+    local in_of, outer = {}, {}
+    if c and parsed <= M.PARSED then
+      for k = i, j do in_of[k], outer[k] = place_at(c, file, rows[k].lnum, rows[k].lnum) end
+    end
     if j > i then out[#out + 1] = path .. ":" end
     local pre, k = j > i and "  " or path .. ":", i
     while k <= j do
       local p, e = in_of[k], k
       while p and e < j and in_of[e + 1] == p do e = e + 1 end
-      local where = p and ("%s (%d%s)"):format(p.name or clip(p.text:gsub("%s+", " "), 60), p.first, p.last and "-" .. p.last or "")
+      local where = p and ("%s%s (%d%s)"):format(outer[k] and outer[k] .. " > " or "", p.name or clip(p.text:gsub("%s+", " "), 60), p.first, p.last and "-" .. p.last or "")
       if e > k then
         out[#out + 1] = ("  in %s:"):format(where)
         for m = k, e do out[#out + 1] = ("    %d: %s"):format(rows[m].lnum, about(rows[m].text, word)) end
@@ -506,15 +544,21 @@ function M.symbols(name)
   local defs, uses = grep(word)
   if not defs then return nil, uses end
   if #defs + #uses == 0 then return word .. ": not found in the repo" .. near(word) end
-  if #defs + 2 * #uses + 2 > M.MAX then -- it may be cut (a path line per use at most): the rows most needed first
-    local dirs = {}
-    for _, d in ipairs(defs) do dirs[vim.fs.dirname(d.path)] = true end
-    ranked(defs, dirs)
-    ranked(uses, dirs)
+  if #defs == 0 then -- a C function, a Go method: no keyword before the name, its tree says it's one
+    local parsed, rest = 0, { more = uses.more }
+    for _, u in ipairs(uses) do
+      local file = vim.fs.joinpath(M.cwd, u.path)
+      local c = parsed <= M.PARSED and load(file)
+      if c and u.path ~= rest.path then parsed, rest.path = parsed + #c.src, u.path end
+      local p = c and parsed <= M.PARSED and place_at(c, file, u.lnum, u.lnum)
+      table.insert(p and p.first == u.lnum and p.name and p.name:match("[%w_$-]+$") == word and defs or rest, u)
+    end
+    uses = rest
   end
-  local out = {}
-  if #defs > 0 then out[#out + 1] = "defined:"; placed(out, defs, word, M.MAX) end
-  if #uses > 0 then out[#out + 1] = ("used (%d):"):format(#uses + (uses.more or 0)); placed(out, uses, word, math.max(M.MAX - #defs, 10)) end
+  local dirs, out = {}, {}
+  for _, d in ipairs(defs) do dirs[vim.fs.dirname(d.path)] = true end
+  if #defs > 0 then out[#out + 1] = "defined:"; placed(out, defs, word, fit(defs, dirs, M.MAX)) end
+  if #uses > 0 then out[#out + 1] = ("used (%d):"):format(#uses + (uses.more or 0)); placed(out, uses, word, fit(uses, dirs, math.max(M.MAX - #defs, 10))) end
   return table.concat(out, "\n")
 end
 
@@ -580,6 +624,7 @@ local function used_in(word, uses, shown, member)
       big[u.path][2] = big[u.path][2] + 1
     elseif c then
       local r = range(c, file, u.lnum - 1)
+      if not r and c.script and not (c.script[u.lnum] or ""):find("%S") then names[#names + 1] = ("%s:%d"):format(u.path, u.lnum) end -- a template's
       local col = u.text:find(pat) - 1 + (member and 1 or 0)
       local at = r and root(c, file):named_descendant_for_range(u.lnum - 1, col, u.lnum - 1, col)
       if at and not at:type():find("string") and not at:type():find("comment") then
@@ -595,7 +640,14 @@ local function used_in(word, uses, shown, member)
         if had then names[had] = names[had]:gsub("%)?$", "," .. u.lnum .. "%0", 1)
         else
           have[u.path .. row] = #names + 1
-          names[#names + 1] = n and ("%s (%s)"):format(cut(vim.treesitter.get_node_text(n, c.src):gsub("%s+", " "), 60), at_line) or at_line
+          local function text(x) return cut(vim.treesitter.get_node_text(x, c.src):gsub("%s+", " "), 60) end
+          local name, up = n and text(n), n and node:parent()
+          while up do -- a local helper alone doesn't say whose it is
+            local of = definition(up:type()) and name_of(up)
+            if of then name = text(of) .. " > " .. name end
+            up = up:parent()
+          end
+          names[#names + 1] = name and ("%s (%s)"):format(name, at_line) or at_line
           local _, _, last, lastcol = (n and node or r[4]):range()
           at_of[#at_of + 1] = { u.path, row + 1, lastcol == 0 and last > row and last or last + 1, c.lines, u.lnum }
         end
@@ -745,7 +797,7 @@ function M.search(pattern, args)
   local rows = {}
   for l in (r.stdout or ""):gmatch("[^\n]+") do
     local p, n, text = l:match("^(.-):(%d+):(.*)$")
-    if p then rows[#rows + 1] = { path = p, lnum = tonumber(n), text = text } end
+    if p then rows[#rows + 1] = { path = p, lnum = tonumber(n), text = utf8(text) } end -- a line at a time: the others keep their characters
   end
   local head = how == "-F" and "not a regex, searched as text\n" or ""
   if #rows == 0 then
@@ -753,12 +805,11 @@ function M.search(pattern, args)
     if miss then return nil, "no such file: " .. miss .. elsewhere(miss) end
     return head .. "no line matches" .. (#paths > 0 and " in " .. table.concat(paths, " ") or "")
   end
-  if #rows > M.MAX then ranked(rows, {}) end
   local word = "" -- the pattern's longest literal: what a long line is cut around
   for w in pattern:gsub("\\%a", " "):gmatch("[%w_]+") do if #w > #word then word = w end end
   local out = {}
-  placed(out, rows, word, M.MAX)
-  return utf8(head .. table.concat(out, "\n"))
+  placed(out, rows, word, fit(rows, {}, M.MAX))
+  return head .. table.concat(out, "\n")
 end
 
 -- what the uncommitted changes touch: first the uses of what changed its signature or went, the ones a check may

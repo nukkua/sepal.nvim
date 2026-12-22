@@ -164,7 +164,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              (protocol version 1). It works in the worktree with its own
              tools and sepal's MCP server's (allowed like a search):
              `outline_file` lists a file's functions as
-             `start-end: signature` (treesitter, or keywords and
+             `start-end: signature` (treesitter, a Vue or Svelte
+             file's script included, or keywords and
              indentation without a parser for it; a file of 120
              lines or fewer comes whole; a doc without definitions
              lists its markdown headings or vimdoc tags; past 200
@@ -172,7 +173,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              and maps a directory: its files with their line counts
              and top-level names,
              `find_symbol` where a name is defined and used, each
-             use with the function it's in,
+             use with the function it's in (`M.acquire > done`:
+             a local one's owner too),
              `get_definition` a name's full source and the
              definitions using it with the lines that do
              (`callers: true`: their source too, a long one's

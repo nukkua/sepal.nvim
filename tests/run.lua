@@ -3811,9 +3811,9 @@ test("mcp: definitions name where they're used, capped lists rank, an unchanged 
   -- itself (recursion), a top-level use, a string and a comment aren't callers
   eq(mcp.definition("helper"), "c.lua:1-3\nlocal function helper()\n  return helper\nend\nused in: user (c.lua:5)")
   local max = mcp.MAX
-  mcp.MAX = 3
-  local ranked, fits = mcp.symbols("zed"), (function() mcp.MAX = max; return mcp.symbols("zed") end)()
-  eq({ ranked:match("^[^\n]*\n[^\n]*"), fits }, { "used (2):\nsrc/z.lua:1: zed()", "used (2):\ndoc/z.md:1: zed\nsrc/z.lua:1: zed()" })
+  mcp.MAX = 1
+  local ranked, fits = mcp.search("zed", {}), (function() mcp.MAX = max; return mcp.symbols("zed") end)()
+  eq({ ranked:match("^[^\n]*\n[^\n]*"), fits }, { "src/z.lua:1: zed()\n… more: doc/z.md 1", "used (2):\ndoc/z.md:1: zed\nsrc/z.lua:1: zed()" })
   local function call() return mcp.handle({ id = 1, method = "tools/call", params = { name = "get_definition", arguments = { name = "helper" } } }).result.content[1].text end
   local same = mcp.SAME
   mcp.SAME = 0
@@ -3983,6 +3983,34 @@ test("mcp: search_code says where a match is, review_changes the uses an edit le
   eq(text("review_changes", { path = "ñ.c" }), "1 file changed since HEAD, +2 −2\nchanged or gone, no use left to check: add (1 on lines you changed)\n"
     .. "touched:\nñ.c +2 −2\n  1-4: int add(int a, int b)\n  5: int two(void) { return add(2, 0); }")
   mcp.SAME, mcp.cwd = same, was
+end)
+
+test("mcp: a Vue file's script, whose a nested use is, a C definition, data files last, an odd encoding", function()
+  local mcp = require("sepal.transport.mcp")
+  local was, short = mcp.cwd, mcp.SHORT
+  local dir = vim.fs.joinpath(T, "mcpvue")
+  vim.fn.mkdir(dir, "p")
+  local function write(p, s) local f = assert(io.open(dir .. "/" .. p, "w")); f:write(s); f:close() end
+  vim.system({ "git", "init", "-q" }, { cwd = dir }):wait()
+  mcp.cwd, mcp.SHORT = dir, 0
+  write("a.lua", "function M.acquire(cb)\n  local function done()\n    save()\n    cb()\n  end\n  done()\nend\nfunction save()\nend\n")
+  eq(mcp.symbols("save"), "defined:\na.lua:8: function save()\nused (1):\na.lua:3 in M.acquire > done (2-5): save()")
+  eq(mcp.definition("save"), "a.lua:8-9\nfunction save()\nend\nused in: M.acquire > done (a.lua:3)")
+  write("m.c", "void u_free(int *b)\n{\n}\nvoid all(int *b)\n{\n  u_free(b);\n}\n")
+  eq(mcp.symbols("u_free"), "defined:\nm.c:1: void u_free(int *b)\nused (1):\nm.c:6 in all (4-7): u_free(b);")
+  local po = { "# a comment, no section" }
+  for i = 1, 8 do po[i + 1] = 'msgid "E242: x' .. i .. '"' end
+  write("a.po", table.concat(po, "\n") .. "\n")
+  write("z.lua", "error('E242: x \\233\233')\nerror('E242: é')\n") -- its first line isn't UTF-8: only that one is converted
+  eq(mcp.search("E242", {}), "z.lua:\n  1: error('E242: x \\233é')\n  2: error('E242: é')\na.po:\n"
+    .. '  2: msgid "E242: x1"\n  3: msgid "E242: x2"\n  4: msgid "E242: x3"\n  5: msgid "E242: x4"\n  6: msgid "E242: x5"\n… more: a.po 3')
+  -- its script's definitions at their lines in the file; a template's use is one too. CI has no TypeScript parser: keywords then
+  write("v.vue", '<template>\n  <b @click="pay(1)" />\n</template>\n<script>\nexport default {\n  methods: {\n    pay(n) {\n      return n\n    },\n  },\n}\n</script>\n')
+  if pcall(vim.treesitter.language.add, "javascript") and vim.treesitter.language.add("javascript") then
+    eq(mcp.outline("v.vue"), "v.vue: 12 lines\n7-9: pay(n) {")
+    eq(mcp.definition("pay"), "v.vue:7-9\n    pay(n) {\n      return n\n    },\nused in: v.vue:2")
+  end
+  mcp.cwd, mcp.SHORT = was, short
 end)
 
 test("mcp: every function this repo's outlines list is found by get_definition at its line", function()

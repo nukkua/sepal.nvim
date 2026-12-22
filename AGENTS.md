@@ -8,7 +8,7 @@ A Neovim 0.12+ plugin: you write a task, an agent works on it alone in a git wor
 - With a Git config that uses `diff3` or `zdiff3`, the conflict-marker test needs `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=merge.conflictStyle GIT_CONFIG_VALUE_0=merge` in front.
 - Lint: `selene lua plugin tests` (CI runs it); not on PATH: `nix run nixpkgs#selene -- lua plugin tests`.
 - Measure before optimizing: process spawns are the main loop's cost, a parse and a git grep the MCP's. `SEPAL_PROFILE=<file>` on the test command samples the main loop; `SEPAL_MCP_PROFILE=<file>` in nvim's environment logs each MCP call of a real session; `nvim -l tests/mcp_bench.lua [repo] [files]` finds the MCP tools' errors, oversized answers and slow calls: run it before and after changing them, on repos in other languages too.
-- Any change to the MCP tools, their descriptions or what contract.lua says of them is measured with real agents: `nvim -l tests/mcp_agents.lua [model] [runs] [arms] [tasks]` (it spends tokens). Keep it when `now` costs less than `HEAD` and is right as often; read a miss's log (`SEPAL_AGENTS_LOG=<dir>`) before blaming the agent.
+- Any change to the MCP tools, their descriptions or what contract.lua says of them is measured with real agents: `nvim -l tests/mcp_agents.lua [model] [runs] [arms] [tasks]` (it spends tokens). Keep it when `now` costs less than `HEAD` and is right as often; read a miss's log (`SEPAL_AGENTS_LOG=<dir>`) before blaming the agent. Compare tokens, not cost: the prompt cache moves it. `SEPAL_AGENTS_TASKS=<file>` measures another repo: this one alone hid that Vue files had no outline.
 
 ## Where things go
 

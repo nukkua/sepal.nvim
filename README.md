@@ -358,11 +358,11 @@ dropped).
 - `transport = "acp"`: any agent with an [Agent Client Protocol](https://agentclientprotocol.com)
   adapter (protocol version 1). sepal offers it no file system or terminal of its own: it works in
   the task's worktree with its own tools, and sepal's MCP server's (allowed like a search, told of in
-  sepal's notes; read-only tools, so a client may run them unasked; `$SEPAL_MCP_TOOLS`, names comma-separated, narrows them; `$SEPAL_MCP_PROFILE`, a file, gets a line per call: its time, its answer's bytes and what was asked): `outline_file` lists a file's functions as `start-end: signature` (treesitter, or keywords and indentation without a
+  sepal's notes; read-only tools, so a client may run them unasked; `$SEPAL_MCP_TOOLS`, names comma-separated, narrows them; `$SEPAL_MCP_PROFILE`, a file, gets a line per call: its time, its answer's bytes and what was asked): `outline_file` lists a file's functions as `start-end: signature` (treesitter, a Vue or Svelte file's script included, or keywords and indentation without a
   parser for it; a file of 120 lines or fewer comes whole;
   a doc without definitions lists its markdown headings or vimdoc tags; past 200 entries it gives the `path:<line>` to
   continue from) and maps a directory: its files with their line counts and top-level names, `find_symbol` where
-  a name is defined and used, each use with the function it's in, `get_definition` a name's full source (both need a git repo, and see new files that aren't ignored) (`M.name` picks `M`'s; a long
+  a name is defined and used, each use with the function it's in (`M.acquire > done`: a local one's owner too), `get_definition` a name's full source (both need a git repo, and see new files that aren't ignored) (`M.name` picks `M`'s; a long
   class comes as its members' signatures; past 5 of a name, 3 and the rest's lines to pick from) and the definitions using it with the lines that do (`callers: true`: their source too, a long one's around the use), so it reads less of a long file; each
   takes several names or paths in one call. `search_code` greps a Perl regex (`path`: files, directories or globs) and
   says which definition or doc section each match is in, with its lines; `review_changes` sums up the uncommitted changes as the

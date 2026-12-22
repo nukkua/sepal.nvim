@@ -4,9 +4,13 @@
 -- this repo, with no MCP ("none"), with the server and prompt of a git ref (HEAD: the last commit's) and with the work tree's ("now").
 -- Prints what each arm costs and gets right: a change to the tools is a gain when "now" costs less and is right
 -- as often. tests/mcp_bench.lua measures the answers alone, for free. $SEPAL_AGENTS_LOG: a directory that keeps each run's events.
+-- $SEPAL_AGENTS_TASKS: a Lua file returning { repo = path, commit = ref (nil: HEAD), tasks = { … } }, tasks as below,
+-- to measure on another repo: find its answers with grep and by reading, not with sepal's tools.
 local model, runs, ref, only = arg[1] or "haiku", tonumber(arg[2]) or 3, arg[3] or "none,HEAD", arg[4] and vim.split(arg[4], ",")
-local COMMIT = "28a8eac" -- the code asked about: the answers below are its
 local HERE = vim.uv.cwd()
+local other = vim.env.SEPAL_AGENTS_TASKS and dofile(vim.env.SEPAL_AGENTS_TASKS)
+local REPO, COMMIT = HERE, "28a8eac" -- the code asked about: the answers below are its
+if other then REPO, COMMIT = other.repo, other.commit or "HEAD" end
 local T = vim.fn.tempname()
 vim.fn.mkdir(T, "p")
 local function sh(cmd, cwd)
@@ -15,7 +19,7 @@ local function sh(cmd, cwd)
 end
 
 -- q: a question, its reply right when it has every pattern of has (one of them, for a list) and none of hasnt; edit: a change, right when check passes
-local TASKS = {
+local TASKS = other and other.tasks or {
   { name = "callers", q = "Which functions in lua/sepal/session.lua call git.remove_worktree? Reply with only their names, comma-separated.",
     has = { "finish", "launch", "check_swarm", "drop_many" }, hasnt = { "M%.land", "M%.run" } },
   { name = "sites", q = "A new required parameter is added to stat_bg of lua/sepal/git.lua. Which call sites, tests included, must change? Reply with only path:line of each, one per line.",
@@ -53,7 +57,7 @@ nvim --clean -l check.lua]] },
     check = "git grep -q 'function M.delete_refs_bg(prefixes, root, cb)' && git grep -q 'git.delete_refs_bg(prefixes, root)' && ! git grep -q 'delete_refs_bg(root'" },
 }
 
-sh(("git clone -q '%s' '%s/base' && git -C '%s/base' checkout -q %s"):format(HERE, T, T, COMMIT))
+sh(("git clone -q '%s' '%s/base' && git -C '%s/base' checkout -q --detach %s"):format(REPO, T, T, COMMIT))
 local ARMS = {}
 for _, r in ipairs(vim.split(ref, ",")) do
   if r ~= "none" then sh(("mkdir '%s/%s' && git archive %s | tar -x -C '%s/%s'"):format(T, r, r, T, r)) end
@@ -72,25 +76,26 @@ local function notes(dir, kind)
 end
 
 local jobs, results = {}, {}
-for _, a in ipairs(ARMS) do
-  a.notes = { q = notes(a.dir, "btw"), edit = notes(a.dir, "implement") }
+for _, a in ipairs(ARMS) do a.notes = { q = notes(a.dir, "btw"), edit = notes(a.dir, "implement") } end
+-- the arms in turns: one after another, the last finds the others' prompt cached and looks cheaper
+for i = 1, runs do
   for _, t in ipairs(TASKS) do
-    for i = 1, (not only or vim.tbl_contains(only, t.name)) and runs or 0 do jobs[#jobs + 1] = { arm = a, task = t, i = i } end
+    for _, a in ipairs((not only or vim.tbl_contains(only, t.name)) and ARMS or {}) do jobs[#jobs + 1] = { arm = a, task = t, i = i } end
   end
 end
 
 local function start(j, done)
   local name = ("%s-%s-%d"):format(j.arm.name:gsub("%W", "_"), j.task.name, j.i)
-  local wt = T .. "/" .. name
-  sh(("cp -r '%s/base' '%s'"):format(T, wt))
+  local wt = j.task.edit and T .. "/" .. name or T .. "/base" -- questions share one: a big repo's copy each fills the disk
+  if j.task.edit then sh(("cp -r --reflink=auto '%s/base' '%s'"):format(T, wt)) end
   local servers = vim.empty_dict()
   if j.arm.dir then
     servers.sepal = { command = vim.v.progpath, args = { "--clean", "-l", j.arm.dir .. "/lua/sepal/transport/mcp.lua", wt }, env = { SEPAL_RTP = vim.o.runtimepath } }
   end
-  local allowed = "Read,Edit,Write,mcp__sepal"
-  for _, c in ipairs({ "git grep", "git diff", "git status", "grep", "rg", "ls", "cat", "head", "tail", "sed", "wc", "mkdir", "printf" }) do allowed = allowed .. (",Bash(%s:*)"):format(c) end
+  local allowed = "Read,mcp__sepal" .. (j.task.edit and ",Edit,Write" or "")
+  for _, c in ipairs({ "git grep", "git diff", "git status", "grep", "rg", "ls", "cat", "head", "tail", j.task.edit and "sed" or "sed -n", "wc", "mkdir", "printf" }) do allowed = allowed .. (",Bash(%s:*)"):format(c) end
   vim.system({ "claude", "-p", "--model", model, "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--strict-mcp-config",
-    "--mcp-config", vim.json.encode({ mcpServers = servers }), "--disable-slash-commands", "--no-session-persistence", "--permission-mode", "acceptEdits",
+    "--mcp-config", vim.json.encode({ mcpServers = servers }), "--disable-slash-commands", "--no-session-persistence", "--permission-mode", j.task.edit and "acceptEdits" or "default",
     "--tools", "Read,Edit,Write,Bash", "--allowedTools", allowed, "--max-budget-usd", "1" },
     { cwd = wt, text = true, timeout = 300000, stdin = (j.task.q or j.task.edit) .. "\n" .. j.arm.notes[j.task.q and "q" or "edit"] }, function(out)
     vim.schedule(function()
@@ -114,6 +119,7 @@ local function start(j, done)
       end
       for _, w in ipairs(j.task.hasnt or {}) do r.right = r.right and not r.reply:find(w) end
       if j.task.check then r.right = r.right and vim.system({ "sh", "-c", j.task.check }, { cwd = wt }):wait().code == 0 end
+      if j.task.edit then vim.fn.delete(wt, "rf") end
       if vim.env.SEPAL_AGENTS_LOG then vim.fn.writefile(vim.split(out.stdout or "", "\n"), vim.env.SEPAL_AGENTS_LOG .. "/" .. name .. ".jsonl") end
       results[#results + 1] = r
       print(("%s %-34s %7d tokens %2d calls %6d bytes $%.4f  %s%s"):format(r.right and "ok  " or "MISS", name, r.tokens, r.calls, r.bytes, r.cost, table.concat(r.used, " "),

@@ -6,6 +6,7 @@
 -- $SEPAL_HOLD: after its tool call it waits for $SEPAL_T/go-<worktree basename>, or a session/cancel.
 -- $SEPAL_ASK: asks to run a command outside its worktree first (needs you under "worktree").
 -- $SEPAL_REPLY: a file whose text is its reply instead. $SEPAL_USAGE: a usage_update's JSON (none without it).
+-- $SEPAL_QUOTA: a quota/status_update's JSON, as claude-agent-acp sends. session/new's _meta goes to $SEPAL_T/meta.
 -- $SEPAL_COST: each turn adds this many USD to its session's cost and reports the session's total, as ACP's
 -- usage_update does (kept in $SEPAL_T/cost: a loaded session goes on from it, a new one starts at 0).
 -- $SEPAL_ACP_ASK=path: asks to edit path (relative: in its cwd) and writes it if allowed (the
@@ -89,6 +90,7 @@ local function turn(m)
     usage.sessionUpdate = "usage_update"
     update(usage)
   end
+  if env("SEPAL_QUOTA") then send({ method = "quota/status_update", params = vim.json.decode(env("SEPAL_QUOTA")) }) end
   if env("SEPAL_COST") then
     local total = (tonumber(read(T .. "/cost")) or 0) + tonumber(env("SEPAL_COST"))
     put(T .. "/cost", tostring(total))
@@ -177,10 +179,12 @@ while true do
     log("startup", vim.uv.cwd()) -- where it was spawned: a warm start's repo, before its worktree
     log("pid", tostring(vim.uv.os_getpid()))
     if env("PI_ACP_PI_COMMAND") then log("pi", env("PI_ACP_PI_COMMAND") .. "|" .. tostring(env("SEPAL_PI")) .. "|" .. tostring(env("SEPAL_MCP"))) end
+    log("countdown", env("CLAUDE_CODE_TOTAL_TOKENS_REMINDER") or "-")
     send({ id = m.id, result = { protocolVersion = tonumber(env("SEPAL_ACP_VERSION") or "1"),
       agentCapabilities = { loadSession = not env("SEPAL_ACP_NOLOAD") } } })
   elseif m.method == "session/new" then
     sid, cwd = "s1", m.params.cwd
+    if m.params._meta then put(T .. "/meta", vim.json.encode(m.params._meta)) end
     os.remove(T .. "/cost")
     log("cwd", cwd)
     for _, s in ipairs(m.params.mcpServers or {}) do log("mcp", s.name) end

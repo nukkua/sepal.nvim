@@ -49,9 +49,48 @@ end
 -- pi/pi, a wrapper loading sepal's extension, which registers the server from $SEPAL_MCP. The
 -- process starts before its session's cwd is known, so the cwd goes last (pi/sepal.ts appends it)
 local WRAPPER = vim.fs.joinpath(DIR, "../../../pi/pi")
+-- Claude is told what it has left after its tool calls (Opus 5.6 paces a long task by it): a line of
+-- its session's own usage and its plan's quota, kept in a file that a Claude Code hook prints. Not
+-- Claude Code's own counter ($CLAUDE_CODE_TOTAL_TOKENS_REMINDER, undocumented): that one starts at 15M
+-- whatever the window and stays at 0 after a compaction. Set it, "off" too, and sepal adds nothing
+local OWN = "CLAUDE_CODE_TOTAL_TOKENS_REMINDER"
+local function counted(agent)
+  if vim.env[OWN] or (agent.env or {})[OWN] then return false end
+  for _, a in ipairs(require("sepal.transport").argv(agent.cmd)) do -- npx's too: "@agentclientprotocol/claude-agent-acp"
+    if vim.fs.basename(a):match("^claude%-agent%-acp") then return true end
+  end
+  return false
+end
+-- the session's _meta: the hooks that print file. A subagent's calls (agent_id in the hook's input) have
+-- their own window: nothing for them
+local function hooks(file)
+  local function run(cmd) return { type = "command", command = cmd, timeout = 5 } end
+  return { claudeCode = { options = { settings = { hooks = {
+    SessionStart = { { matcher = "startup|compact", hooks = { run("echo 'After your tool calls you are told the tokens left in your context window and, when known, in the plan."
+      .. " Pace long work by them. A full context is compacted and you go on: never stop or cut work short for it."
+      .. " A plan limit that runs out stops you: when one is nearly used up, get what you have working first.'") } } },
+    PostToolBatch = { { hooks = { run(([[grep '"agent_id":' >/dev/null || cat %s 2>/dev/null || true]]):format(vim.fn.shellescape(file))) } } },
+  } } } } }
+end
+-- what the hook prints; usage: the last usage_update, quota: the last quota/status_update
+local function left(usage, quota)
+  local out = {}
+  if usage and type(usage.size) == "number" then
+    out[1] = ("context: %d of %d tokens left"):format(math.max(usage.size - usage.used, 0), usage.size)
+  end
+  for _, p in ipairs(quota and type(quota.pools) == "table" and quota.pools or {}) do
+    for _, m in ipairs(p.poolId ~= "extra_usage" and type(p.meters) == "table" and p.meters or {}) do
+      if type(m.usedPercent) == "number" then
+        out[#out + 1] = ("%s: %d%% left"):format(p.poolId == "plan" and m.label or p.label, math.max(100 - m.usedPercent, 0))
+      end
+    end
+  end
+  return vim.json.encode({ hookSpecificOutput = { hookEventName = "PostToolBatch", additionalContext = table.concat(out, " · ") } })
+end
 local function env(agent)
-  local cmd = vim.fs.basename(type(agent.cmd) == "table" and agent.cmd[1] or tostring(agent.cmd))
-  if cmd ~= "pi-acp" then return agent.env end
+  if counted(agent) then return vim.tbl_extend("force", { [OWN] = "off" }, agent.env or {}) end
+  local argv = require("sepal.transport").argv(agent.cmd)
+  if vim.fs.basename(argv[1] or "") ~= "pi-acp" then return agent.env end
   return vim.tbl_extend("force", {
     PI_ACP_PI_COMMAND = WRAPPER,
     SEPAL_PI = vim.env.PI_ACP_PI_COMMAND or "pi", -- a pi the user already wraps stays wrapped
@@ -72,6 +111,9 @@ function M.start(o)
   local turns, cancelled = 0, false -- text outside a turn (an adapter's banner) is no reply
   local settle -- after a new session: called on each update until the adapter's startup ones stop
   local rpc, why
+  local file, usage, quota = counted(agent) and vim.fn.tempname() or nil, nil, nil
+  local meta = file and hooks(file) or nil
+  local function tell() if file then pcall(vim.fn.writefile, { left(usage, quota) }, file) end end
   local cwd, opened, opener = o.cwd -- the session's cwd: open() gives it on a warm start (o.spawn, o.cwd nil)
   -- session/new or session/load on a cwd, once there is one and initialize is answered
   local function open(at)
@@ -113,12 +155,15 @@ function M.start(o)
       if t then emit({ type = "thought", text = t }) end
     elseif k == "tool_call" or k == "tool_call_update" then tool(u)
     elseif k == "usage_update" and type(u.used) == "number" then
+      usage = u
+      tell()
       emit({ type = "usage", used = u.used, size = u.size, cost = u.cost })
     end
   end
   rpc, why = require("sepal.transport.jsonrpc").start(require("sepal.transport").argv(agent.cmd), o.cwd or o.spawn, {
     on_notify = function(method, params)
-      if method == "session/update" and type(params) == "table" then update(params.update) end
+      if method == "session/update" and type(params) == "table" then update(params.update)
+      elseif method == "quota/status_update" and type(params) == "table" then quota = params; tell() end
     end,
     on_request = function(method, params, reply)
       if method ~= "session/request_permission" or type(params) ~= "table" then
@@ -139,7 +184,10 @@ function M.start(o)
           reply({ outcome = id and { outcome = "selected", optionId = id } or { outcome = "cancelled" } })
         end })
     end,
-    on_exit = function(code, stderr) emit({ type = "exit", code = code, stderr = stderr }) end,
+    on_exit = function(code, stderr)
+      if file then os.remove(file) end
+      emit({ type = "exit", code = code, stderr = stderr })
+    end,
   }, env(agent))
   if not rpc then return nil, "could not run " .. tostring((agent.cmd or {})[1] or agent.cmd) .. ": " .. tostring(why) end
   local function session(r)
@@ -312,7 +360,7 @@ function M.start(o)
     end
     local caps = type(init.agentCapabilities) == "table" and init.agentCapabilities or {}
     local function fresh()
-      rpc.request("session/new", { cwd = cwd, mcpServers = M.servers(cwd) }, function(r, e)
+      rpc.request("session/new", { cwd = cwd, mcpServers = M.servers(cwd), _meta = meta }, function(r, e)
         if e or type(r) ~= "table" or not r.sessionId then return fail("no session: " .. tostring(e and e.message)) end
         session(r)
       end)
@@ -320,7 +368,7 @@ function M.start(o)
     opener = function()
       if o.resume and caps.loadSession then
         sid, loading = o.resume, true
-        return rpc.request("session/load", { sessionId = o.resume, cwd = cwd, mcpServers = M.servers(cwd) }, function(r, e)
+        return rpc.request("session/load", { sessionId = o.resume, cwd = cwd, mcpServers = M.servers(cwd), _meta = meta }, function(r, e)
           loading = false
           -- a session it can't load is gone on its side: start over (the task is sent again)
           if e then sid = nil; return fresh() end

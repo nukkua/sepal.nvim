@@ -249,6 +249,12 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              requests (a shell command) follow `permissions` like a
              feat's. Claude's ACP adapter runs on the Agent SDK, which
              draws from your plan's limits.
+             Claude only (`claude-agent-acp`): after its tool calls the
+             model reads the tokens left in its context and, on a Claude
+             plan, what's left of its 5-hour and weekly limits (a hook of
+             the session prints them): advice, `timeout` and `budget`
+             are what stops it. `CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off`
+             in the agent's `env` or your shell's turns it off.
                                                         *sepal-permissions*
 `permissions` the agent's permission requests: "worktree" (default)
              allows those whose paths are all in the task's worktree (and

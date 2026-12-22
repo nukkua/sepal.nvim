@@ -407,6 +407,41 @@ mode it can't write `.sepal/`: its reply is read instead).
 Claude through its ACP adapter runs on the Agent SDK, which draws from your Claude plan's limits
 as of this writing.
 
+#### Tokens left
+
+Claude only (any `cmd` that runs `claude-agent-acp`): after its tool calls the model reads what it has left, so it
+can pace a long task and finish before it runs out:
+
+```
+context: 371955 of 400000 tokens left · 5-hour limit: 79% left · Weekly limit: 87% left
+```
+
+The context is the numbers of the [context bar](#context-bar): the session's real window, higher again after a
+compaction. The limits are your Claude plan's, once Claude Code reports them (never with an API key). A Claude Code
+[hook](https://code.claude.com/docs/en/hooks) of the session prints the line, your own settings aren't touched;
+its subagents don't get it. It's advice, not a limit: `timeout` and `budget` are what stops a turn. Off, in the
+agent's `env` or your shell's (`"padded-countdown"` is Claude Code's own counter instead, undocumented):
+
+```lua
+env = { CLAUDE_CODE_TOTAL_TOKENS_REMINDER = "off" }
+```
+
+What is known about it:
+
+- On sepal's transport, two small edits of this repo, Opus 5.6, 5 runs with the line and 5 without: all right, $0.156
+  against $0.185 a run. Too few and too short to call a gain: they show it does no harm. `nvim -l tests/left_agents.lua` measures
+  it again, on your own tasks too (it spends your quota).
+- ProgramBench, long coding tasks in one 1M window, Anthropic's
+  [system card](https://www.anthropic.com/document/claude-opus-5-6-sonnet-5-6-system-card) (8.10.1): shown its remaining context, Opus 5.6 goes from 78.6% to 95.4% and Sonnet 5.6 from
+  80.5% to 92.6%; Opus 5.5 stays at 91%. Without it Opus 5.6 ran out of context before submitting on 52% of the tasks.
+  That harness is mini-swe-agent, not Claude Code (which compacts): expect less here, least on short tasks.
+- [Budget-Aware Tool-Use](https://arxiv.org/abs/2511.17006): the budget left after each tool result, on search agents:
+  12.6% to 14.6% on BrowseComp, and the same accuracy for 31% less cost (Gemini 2.5 Pro).
+- [BAGEN](https://arxiv.org/abs/2606.00198): agents judge their remaining budget badly by themselves, and too optimistically.
+- The risk: a model that sees little left may [do less or stop early](https://platform.claude.com/docs/en/build-with-claude/task-budgets).
+  sepal tells it at the start that a full context is compacted and the work goes on.
+- Its cost: about 45 tokens each time, some $0.08 per 100 at Opus 5.6's API prices (an estimate).
+
 ### Colors
 
 Everything sepal draws uses its own groups, linked to your colorscheme's: `SepalTitle` (Title),

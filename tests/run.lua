@@ -52,9 +52,9 @@ end
 local function acp() return read(T .. "/acp") or "" end
 local function prompts() return read(T .. "/prompts") or "" end
 local function reset()
-  for _, f in ipairs({ "acp", "prompts", "cwd", "outcomes", "startup", "pid", "mcp", "pi", "cost" }) do os.remove(T .. "/" .. f) end
+  for _, f in ipairs({ "acp", "prompts", "cwd", "outcomes", "startup", "pid", "mcp", "pi", "countdown", "meta", "cost" }) do os.remove(T .. "/" .. f) end
   for _, f in ipairs(vim.fn.glob(T .. "/go-*", false, true)) do os.remove(f) end
-  for _, k in ipairs({ "SEPAL_EDIT", "SEPAL_FIX", "SEPAL_HOLD", "SEPAL_FAIL", "SEPAL_ASK", "SEPAL_REPLY", "SEPAL_USAGE",
+  for _, k in ipairs({ "SEPAL_EDIT", "SEPAL_FIX", "SEPAL_HOLD", "SEPAL_FAIL", "SEPAL_ASK", "SEPAL_REPLY", "SEPAL_USAGE", "SEPAL_QUOTA",
     "SEPAL_ACP_ASK", "SEPAL_ACP_TOOL", "SEPAL_ACP_ROGUE", "SEPAL_ACP_RESULT", "SEPAL_ACP_PLAN", "SEPAL_ACP_VERDICT", "SEPAL_ACP_NOLOAD",
     "SEPAL_ACP_VERSION", "SEPAL_ACP_NOMODELS", "SEPAL_ACP_LOADFAIL", "SEPAL_ACP_REFUSE", "SEPAL_COST" }) do vim.env[k] = nil end
   local last = require("sepal")._last
@@ -4181,6 +4181,57 @@ test("a pi-acp run spawns pi through sepal's wrapper with the MCP's config in it
     { true, "pi", true })
   eq(vim.trim(read(T .. "/mcp") or ""), "sepal") -- the session/new offer is unchanged
   clean()
+end)
+
+test("a claude-agent-acp run is told its context and quota left by a hook, unless the user set Claude Code's counter; other agents aren't", function()
+  clean()
+  local bin = T .. "/bin"
+  vim.fn.mkdir(bin, "p")
+  put(bin .. "/claude-agent-acp", "#!/bin/sh\nexec " .. vim.v.progpath .. " --clean -l " .. FIXTURES .. "/fake_acp.lua\n")
+  vim.uv.fs_chmod(bin .. "/claude-agent-acp", 493) -- rwxr-xr-x
+  local OWN = "CLAUDE_CODE_TOTAL_TOKENS_REMINDER"
+  local own = vim.env[OWN]
+  vim.env[OWN] = nil
+  local C = sepal.config()
+  local agents = C.agents
+  local function use(cmd, env) reset(); C.agents = { { name = "fake", transport = "acp", cmd = cmd, env = env } } end
+  local function told(cmd, env)
+    use(cmd, env)
+    run({ "Goal: anything" })
+    return { vim.trim(read(T .. "/countdown") or ""), read(T .. "/meta") ~= nil }
+  end
+  local claude = { bin .. "/claude-agent-acp" }
+  local got = { told(claude), told({ "env", bin .. "/claude-agent-acp" }), told(claude, { [OWN] = "padded-countdown" }), told(FAKE) }
+  vim.env[OWN] = "off"
+  got[5] = told(claude)
+  vim.env[OWN] = nil
+  eq(got, { { "off", true }, { "off", true }, { "padded-countdown", false }, { "-", false }, { "off", false } })
+
+  -- what the hook prints while it runs: the last usage (a compaction's is lower again) and the quota
+  use(claude)
+  vim.env.SEPAL_HOLD, vim.env.SEPAL_USAGE = "1", '{"used":51000,"size":1000000}'
+  vim.env.SEPAL_QUOTA = '{"pools":[{"poolId":"plan","label":"Plan usage","meters":[{"label":"5-hour limit","usedPercent":62.3},{"label":"Weekly limit"}]},'
+    .. '{"poolId":"seven_day_opus","label":"Opus weekly","meters":[{"label":"Weekly limit","usedPercent":10}]},{"poolId":"extra_usage","label":"Extra usage","meters":[{"label":"Monthly","usedPercent":5}]}]}'
+  notified(function()
+    send({ "Goal: hooked" })
+    local cmd
+    local function hook(input)
+      if not cmd and read(T .. "/meta") then
+        cmd = vim.json.decode(read(T .. "/meta")).claudeCode.options.settings.hooks.PostToolBatch[1].hooks[1].command
+      end
+      local r = cmd and vim.system({ "sh", "-c", cmd }, { stdin = input, text = true }):wait()
+      return r and r.code == 0 and r.stdout ~= "" and vim.json.decode(r.stdout).hookSpecificOutput.additionalContext or nil
+    end
+    local want = "context: 949000 of 1000000 tokens left · 5-hour limit: 37% left · Opus weekly: 90% left"
+    vim.wait(5000, function() return hook("{}") == want end, 20)
+    eq({ hook("{}"), hook('{"agent_id":"a1"}'), hook('{"tool_response":"\\"agent_id\\":"}') }, { want, nil, want })
+    go(newest())
+    idle()
+    vim.wait(5000, function() return hook("{}") == nil end, 20)
+    eq(hook("{}"), nil) -- its file went with the agent
+  end)
+  C.agents, vim.env[OWN] = agents, own
+  reset(); clean()
 end)
 
 print(("%d/%d passed"):format(n - fails, n))

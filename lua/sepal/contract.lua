@@ -214,12 +214,16 @@ function M.notes(e, again)
       .. " A Context: section's lines are already found: read them, don't search for them again." .. tools(e),
     "- The same edit in several places: one sed over the files, not a read and an edit each.",
     "- Match the codebase: its structure, conventions and comment density. The smallest change that fully does the task:"
-      .. " no option, abstraction or \"for later\" code nobody asked for." }
+      .. " no option, abstraction or \"for later\" code nobody asked for. Other work you notice: list it at the end, leave it alone." }
   n[#n + 1] = M.notes_for()
   if e.check then n[#n + 1] = ("- Done when `%s` passes. sepal runs it when you end and sends you its failures:"
-    .. " don't run it yourself; try your change with the narrowest test of it at most."):format(e.check) end
+    .. " don't run it yourself; try your change with the narrowest test of it at most."):format(e.check)
+  else n[#n + 1] = "- Run the tests for what you changed, once." end
+  n[#n + 1] = "- Don't benchmark or rerun what passed, unless the task asks for it or is risky (a migration, a bug that's hard to reproduce)."
+  local limit = sepal().config().timeout
+  if limit then n[#n + 1] = ("- You have %g minutes, then sepal stops you: get it working first, then refine."):format(limit) end
   n[#n + 1] = "- End with only what the user must know, no summary; Assumptions only if you couldn't write .sepal/result.md (they'd repeat it):"
-  n[#n + 1] = "Not done:\n- <left undone or unchecked; drop if nothing>"
+  n[#n + 1] = "Not done:\n- <left undone or unchecked, other work you noticed; drop if nothing>"
   n[#n + 1] = "Assumptions:\n- <a decision the task left open, one per line; end it with (path:line) when it is about one line>\n(or \"Assumptions: none\")"
   return table.concat(n, "\n")
 end

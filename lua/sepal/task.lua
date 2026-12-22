@@ -210,6 +210,8 @@ Files: <one "- @path" line each>
 local SHARPEN = [[Rewrite this task for a coding agent. Read the code it touches first. Make it clearer, not bigger:
 add no requirement it doesn't ask for; keep its Constraints:, Done when: and Files: unless the code shows
 they're wrong. If an experiment can settle a choice, tell the agent to try it and pick from the result.
+Say what must be true at the end, not the steps to get there; if it's about a number (speed, size), say
+how it's measured and what must stay the same.
 ]] .. OUTPUT .. "The task:\n"
 local WRITE = [[Write this idea as one task for a coding agent that splits it into smaller tasks. Read the
 code it touches first. Cover all of it, cutting or deferring no part, and add to Files: what it needs.

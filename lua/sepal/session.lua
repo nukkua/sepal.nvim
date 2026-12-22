@@ -258,7 +258,7 @@ local function check(e, wt)
     e.attempts = (e.attempts or 0) + 1
     local t = C().tournament
     if type(t) == "table" and #t > 1 and not e.bout and not C().escalate then -- escalate set: no best of n -- instead of the retry: a best of n from its try
-      local fail = ("Another agent's try at this task is in your worktree already, but `%s` fails (exit %d):\n```\n%s\n```\nFix it so it passes.")
+      local fail = ("Another agent's try at this task is in your worktree already, but `%s` fails (exit %d):\n```\n%s\n```\nJudge it yourself: keep what's right, redo the rest. Fix it so it passes.")
         :format(e.check, out.code, e.check_out)
       finish(e, wt, "running", { activity = "best of " .. #t .. ": " .. table.concat(t, ", ") })
       return rematch(e, fail)

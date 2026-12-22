@@ -18,7 +18,7 @@ local C = {
   worktrees = vim.fs.joinpath(vim.fn.stdpath("state"), "sepal"), -- where worktrees and the inbox live
   task_sharpen = nil,  -- argv: sepal's prompt on stdin -> finished task on stdout; <c-c><c-s> in a task runs it
   max_running = 3,     -- tasks running at once, the rest wait in a queue; nil: no limit
-  timeout = nil,       -- minutes an agent's turn may run before sepal stops it (what it did is kept); nil: no limit
+  timeout = nil,       -- minutes an agent's turn may run before sepal stops it (what it did is kept); a feat's agent is told; nil: no limit
   budget = nil,        -- US dollars an agent's turn may spend before sepal stops it (when it reports its cost); nil: no limit
   models = {},         -- task kind -> its model id: implement (nil: the agent's default), btw, guide, orchestrate (the swarm planner), verify (v on a swarm, by itself once it lands; nil: only on v, the planner's; v on a ready or landed task uses it, nil: asks)
   agents = nil,        -- the agents :Sepal task asks you to pick from, { cmd = { "pi-acp" }, model = "devin/fusion", name = "pi", key = "p" }; nil: cmd.

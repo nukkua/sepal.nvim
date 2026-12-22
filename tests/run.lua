@@ -3735,6 +3735,17 @@ test("mcp outline: caps long files and maps docs without definitions", function(
   vim.fn.delete(txt)
 end)
 
+test("a feat's notes say how much to test and how long it has", function()
+  local notes = require("sepal.contract").notes
+  local function has(e, s) return notes(e):find(s, 1, true) ~= nil end
+  eq({ has({}, "Run the tests for what you changed"), has({ check = "make" }, "Run the tests for what you changed") }, { true, false })
+  eq(has({}, "minutes, then sepal stops you"), false)
+  sepal.config().timeout = 30
+  local ok = has({}, "You have 30 minutes")
+  sepal.config().timeout = nil
+  eq(ok, true)
+end)
+
 test("every ACP session gets sepal's MCP server: outline and symbols", function()
   clean(); reset()
   vim.env.SEPAL_ACP_TOOL = "sepal: outline_file" -- no paths, kind other: still allowed, a search of its worktree

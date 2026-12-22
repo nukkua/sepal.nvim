@@ -124,9 +124,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              take a slot too. Btw, guide and swarm planning/verification
              bypass this limit.
              Set a number of at least 1; omitting it keeps the default.
-`timeout`    minutes an agent's turn may run; past it sepal stops it with a
-             warning, what it did is kept and `c` continues it. nil: no
-             limit.
+`timeout`    minutes an agent's turn may run (a feat's agent is told);
+             past it sepal stops it with a warning, what it did is kept
+             and `c` continues it. nil: no limit.
 `budget`     US dollars a turn may spend (the cost an ACP agent reports in
              its usage_update); past it, stopped like `timeout`. nil: no
              limit.
@@ -223,8 +223,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              mode it doesn't have warns.
              `options`: the session's other config options, id -> value
              (claude-agent-acp: `{ effort = "low" }` answers
-             sooner, `{ fast = "on" }` is its fast mode: the same model
-             sooner at a higher price); one it doesn't offer warns. A `cmd = "claude"`
+             sooner, but levels don't match across models: try yours
+             again when you change model; `{ fast = "on" }` is its
+             fast mode: the same model sooner at a higher price); one it doesn't offer warns. A `cmd = "claude"`
              from before transports keeps its `--permission-mode` as
              `mode` and its `--effort` as the `effort` option.
              `transport = "term"`: any CLI in a hidden terminal (`o` shows

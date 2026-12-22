@@ -307,7 +307,7 @@ require("sepal").setup({
   worktrees = vim.fs.joinpath(vim.fn.stdpath("state"), "sepal"), -- where worktrees and the inbox live
   task_sharpen = nil,  -- argv: sepal's prompt on stdin -> finished task on stdout (see Tasks)
   max_running = 3,     -- concurrent feats (at least 1); the rest wait as "queued"
-  timeout = nil,       -- minutes an agent's turn may run before it's stopped (what it did is kept); nil: no limit
+  timeout = nil,       -- minutes an agent's turn may run before it's stopped (what it did is kept); a feat's agent is told; nil: no limit
   budget = nil,        -- US dollars a turn may spend before it's stopped (when the agent reports its cost); nil: no limit
   models = { btw = "sonnet" }, -- each task kind's model; implement = nil: the agent's default; guide: g's; orchestrate: the swarm planner's; verify: v's, and verifies a landed swarm by itself (nil: only on v, the planner's; on a ready or landed task v asks which)
   agents = nil,        -- agents :Sepal task asks you to pick from (see Agents)
@@ -348,7 +348,7 @@ agents = {
 string or argv), `transport` (`"acp"` when unset), `model`, `name` (picker label), `key`, `env`
 (the agent's environment), `mode`, `readonly_mode` and `options` (an ACP session's other config
 options, id -> value, e.g. `{ effort = "low" }` for `claude-agent-acp`: lower effort
-answers sooner, `{ fast = "on" }` its fast mode, the same model sooner at a higher price; one it
+answers sooner, but levels don't match across models: try yours again when you change model; `{ fast = "on" }` its fast mode, the same model sooner at a higher price; one it
 doesn't offer warns). A config from before transports, with
 `cmd = "claude"` or `"pi"`, runs `claude-agent-acp` or `pi-acp` instead, and `cmd = "agy"`
 Antigravity's `agy acp`, its feats in its `auto` mode unless `mode` says otherwise (claude's

@@ -171,9 +171,9 @@ Answer in exactly this form (markdown):
 -- an ACP agent has sepal's MCP tools (sepal.transport.mcp); unasked, it never calls them (haiku, 2026-12)
 local function tools(e)
   return require("sepal.session").transport(e) == "acp"
-    and " Prefer the sepal tools to a grep and reading whole files: find_symbol/get_definition find and read a"
-      .. " name's definition (callers: true adds its callers' source), outline_file maps a directory or a long file, search_code greps and says which function"
-      .. " each match is in; then read only the lines you need. After changing a signature or removing a name, review_changes lists the uses left to check." or ""
+    and " Prefer the sepal tools to a grep and reading whole files: find_symbol (every use) or get_definition"
+      .. " (the code) for a name, search_code for other text, outline_file for a directory or a long file; then read only the lines you need. review_changes finds the uses you left of a"
+      .. " changed signature or a removed name." or ""
 end
 
 -- what sepal tells the agent besides the task; again: its chat already has them (a reply, a resume)
@@ -212,6 +212,7 @@ function M.notes(e, again)
     "- Your shell starts in the worktree: never `cd` to its path.",
     "- Read only what the task needs: search before you open files, open the parts you need, don't reread what you've seen."
       .. " A Context: section's lines are already found: read them, don't search for them again." .. tools(e),
+    "- The same edit in several places: one sed over the files, not a read and an edit each.",
     "- Match the codebase: its structure, conventions and comment density. The smallest change that fully does the task:"
       .. " no option, abstraction or \"for later\" code nobody asked for." }
   n[#n + 1] = M.notes_for()

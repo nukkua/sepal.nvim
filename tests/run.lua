@@ -3809,7 +3809,7 @@ test("mcp: definitions name where they're used, capped lists rank, an unchanged 
   sh("printf 'local function helper()\\n  return helper\\nend\\nlocal function user()\\n  return helper()\\nend\\nlocal y = helper\\nlocal function other()\\n  return \"helper\" -- helper\\nend\\n' > c.lua && git add c.lua")
   sh("mkdir -p doc src && echo zed > doc/z.md && echo 'zed()' > src/z.lua && git add doc src")
   -- itself (recursion), a top-level use, a string and a comment aren't callers
-  eq(mcp.definition("helper"), "c.lua:1-3\nlocal function helper()\n  return helper\nend\nused in: user (c.lua:4)")
+  eq(mcp.definition("helper"), "c.lua:1-3\nlocal function helper()\n  return helper\nend\nused in: user (c.lua:5)")
   local max = mcp.MAX
   mcp.MAX = 3
   local ranked, fits = mcp.symbols("zed"), (function() mcp.MAX = max; return mcp.symbols("zed") end)()
@@ -3900,9 +3900,9 @@ test("mcp: new files are seen, ignored ones aren't; callers: true adds their sou
   write(".gitignore", "out.lua\n")
   write("out.lua", "local function made() end\n")
   write("a.lua", "local function made()\n  return 1\nend\nlocal function uses()\n  local x = 2\n  return made() + x\nend\n")
-  eq(mcp.symbols("made"), "defined:\na.lua:1: local function made()\nused (1):\na.lua:6: return made() + x")
+  eq(mcp.symbols("made"), "defined:\na.lua:1: local function made()\nused (1):\na.lua:6 in uses (4-7): return made() + x")
   eq(mcp.symbols("made"):find("out.lua", 1, true), nil)
-  local plain = "a.lua:1-3\nlocal function made()\n  return 1\nend\nused in: uses (a.lua:4)"
+  local plain = "a.lua:1-3\nlocal function made()\n  return 1\nend\nused in: uses (a.lua:6)"
   eq(mcp.definition("made"), plain)
   eq(mcp.definition("made", { callers = true }), plain .. "\na.lua:4-7\nlocal function uses()\n  local x = 2\n  return made() + x\nend")
   local l = { "local function long()" }
@@ -3910,10 +3910,10 @@ test("mcp: new files are seen, ignored ones aren't; callers: true adds their sou
   l[#l + 1] = "end"
   write("b.lua", table.concat(l, "\n") .. "\n")
   eq(mcp.definition("long"), "b.lua:1-100\n" .. table.concat(l, "\n"))
-  local body = mcp.BODY
-  mcp.BODY = 20
+  local caller = mcp.CALLER
+  mcp.CALLER = 20
   local cut = mcp.definition("made", { callers = true })
-  mcp.BODY, mcp.cwd = body, was
+  mcp.CALLER, mcp.cwd = caller, was
   eq(cut:find("b.lua:1-7\nlocal function long()", 1, true) ~= nil, true) -- around the use, not all 100
   mcp.cwd = dir
   write("b.lua", "x = made()\ny = made()\n" .. ("-- filler\n"):rep(11000)) -- too big to parse: where, at least
@@ -3950,7 +3950,7 @@ test("mcp: search_code says where a match is, review_changes the uses an edit le
   eq(text("search_code", { pattern = "gone(", path = "u.lua" }), "not a regex, searched as text\nu.lua:3 in user (2-5): M.gone()")
   eq({ text("search_code", { pattern = "nowhere" }), text("search_code", { pattern = "x", path = "lua/u.lua" }) }, { "no line matches", "no such file: lua/u.lua; there is: u.lua" })
   mcp.MAX = 1
-  eq(text("search_code", { pattern = "M\\.gone" }):match("[^\n]+$"), "… more (path narrows it): u.lua 1")
+  eq(text("search_code", { pattern = "M\\.gone" }):match("[^\n]+$"), "… more: u.lua 1")
   mcp.MAX = max
   -- a signature changed, a function gone, a body changed, a local gone (its uses: its file's), a new and a deleted file
   text("get_definition", { name = "M.run" })
@@ -3959,8 +3959,8 @@ test("mcp: search_code says where a match is, review_changes the uses an edit le
   write(".sepal/result.md", "not a change\n")
   os.remove(dir .. "/old.lua")
   eq(text("review_changes", {}), table.concat({ "3 files changed since HEAD, +3 −6", "check these uses, their definition changed or went:",
-    "M.run: m.lua:2 is function M.run(a), was function M.run(a, b)", "  n.md:4: M.run here", "  u.lua:4: return M.run(1, 2)",
-    "M.gone: gone from m.lua", "  u.lua:3: M.gone()", "mine: gone from m.lua, defined at u.lua:7", "  m.lua:14: mine()", "touched:",
+    "M.run: m.lua:2 is function M.run(a), was function M.run(a, b)", "  n.md:4 in ## Two (3): M.run here", "  u.lua:4 in user (2-5): return M.run(1, 2)",
+    "M.gone: gone from m.lua", "  u.lua:3 in user (2-5): M.gone()", "mine: gone from m.lua, defined at u.lua:7", "  m.lua:14: mine()", "touched:",
     "m.lua +2 −5", "  2-10: function M.run(a)", "  11-13: function M.same()", "old.lua deleted −1", "new.lua new, 1 lines: M.new" }, "\n"))
   -- asked again after the edit: its diff, then in full
   local diff, full = text("get_definition", { name = "M.run" }), text("get_definition", { name = "M.run" })
@@ -3978,6 +3978,10 @@ test("mcp: search_code says where a match is, review_changes the uses an edit le
   write("ñ.c", "int add(int a, int b)\n{\n  return a;\n}\nint two(void) { return add(2); }\n")
   eq(text("review_changes", { path = "ñ.c" }), "1 file changed since HEAD, +1 −1\ncheck these uses, their definition changed or went:\n"
     .. "add: ñ.c:1 is int add(int a, int b), was int add(int a)\n  ñ.c:5: int two(void) { return add(2); }\ntouched:\nñ.c +1 −1\n  1-4: int add(int a, int b)")
+  -- the uses on lines the edit wrote are done
+  write("ñ.c", "int add(int a, int b)\n{\n  return a;\n}\nint two(void) { return add(2, 0); }\n")
+  eq(text("review_changes", { path = "ñ.c" }), "1 file changed since HEAD, +2 −2\nchanged or gone, no use left to check: add (1 on lines you changed)\n"
+    .. "touched:\nñ.c +2 −2\n  1-4: int add(int a, int b)\n  5: int two(void) { return add(2, 0); }")
   mcp.SAME, mcp.cwd = same, was
 end)
 

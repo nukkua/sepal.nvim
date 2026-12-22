@@ -1,0 +1,147 @@
+-- nvim -l tests/mcp_agents.lua [model] [runs] [arms] [tasks]  (from the repo root; it spends real tokens: about
+-- $0.003 a run with haiku, 81 runs by default). arms and tasks are comma-separated: "none,HEAD" "rename,fix"
+-- sepal's MCP tools as real agents use them: Claude Code gets tasks with a known answer about a fixed commit of
+-- this repo, with no MCP ("none"), with the server and prompt of a git ref (HEAD: the last commit's) and with the work tree's ("now").
+-- Prints what each arm costs and gets right: a change to the tools is a gain when "now" costs less and is right
+-- as often. tests/mcp_bench.lua measures the answers alone, for free. $SEPAL_AGENTS_LOG: a directory that keeps each run's events.
+local model, runs, ref, only = arg[1] or "haiku", tonumber(arg[2]) or 3, arg[3] or "none,HEAD", arg[4] and vim.split(arg[4], ",")
+local COMMIT = "28a8eac" -- the code asked about: the answers below are its
+local HERE = vim.uv.cwd()
+local T = vim.fn.tempname()
+vim.fn.mkdir(T, "p")
+local function sh(cmd, cwd)
+  local r = vim.system({ "sh", "-c", cmd }, { cwd = cwd or HERE, text = true }):wait()
+  assert(r.code == 0, cmd .. ": " .. (r.stderr or ""))
+end
+
+-- q: a question, its reply right when it has every pattern of has (one of them, for a list) and none of hasnt; edit: a change, right when check passes
+local TASKS = {
+  { name = "callers", q = "Which functions in lua/sepal/session.lua call git.remove_worktree? Reply with only their names, comma-separated.",
+    has = { "finish", "launch", "check_swarm", "drop_many" }, hasnt = { "M%.land", "M%.run" } },
+  { name = "sites", q = "A new required parameter is added to stat_bg of lua/sepal/git.lua. Which call sites, tests included, must change? Reply with only path:line of each, one per line.",
+    has = { "session%.lua:324", "session%.lua:941", "run%.lua:545" }, hasnt = { "git%.lua:235" } },
+  { name = "message", q = "Which function shows the user that a check still fails and the task was escalated to another model, and which function calls it? Reply with only the two function names, comma-separated.",
+    has = { "escalate", "check" } },
+  { name = "behavior", q = "In lua/sepal/git.lua, when a file keeps changing while plan_bg checks it, how many times at most does it start over, and what does cb get then? Reply with only that number and that value, comma-separated.",
+    has = { "2", "nil" }, hasnt = { "3" } },
+  { name = "error", q = "What JSON-RPC error code and message does a pending request get when the agent's process exits? Reply with only that code and that message, comma-separated.",
+    has = { "%-32000", "the agent exited" } },
+  { name = "queue", q = "Which function decides whether max_running is reached, and which functions call it? Reply with only their names, comma-separated, the decider first.",
+    has = { "full", "launch", "_next", "entry" }, hasnt = { "check" } },
+  { name = "writers", q = "Which functions of lua/sepal/inbox.lua change the variable roots_version? Reply with only their names, comma-separated.",
+    has = { "list", { "_t", "reset" } }, hasnt = { "roots_ver%f[%W]" } },
+  { name = "agy", q = "In lua/sepal/init.lua, which function gives an agy agent a mode when its entry has none, and which mode? Reply with only the function's name and the mode's, comma-separated.",
+    has = { "_migrate", "auto" } },
+  { name = "facts", q = "Which functions of lua/sepal/session.lua put facts(...) into a notification? Reply with only their names, comma-separated.",
+    has = { "done", { "decide", "_bout_over" }, "land" }, hasnt = { "draw", "finish" } },
+  { name = "default", edit = "Goal: raise the default of max_running from 3 to 4, everywhere that default is stated: code, README.md and doc/.",
+    check = "test $(git grep -E 'max_running = 4,' -- lua README.md doc | wc -l) -eq 3 && git grep -q '4 by default' -- README.md && ! git grep -qE 'max_running = 3,' -- lua README.md doc" },
+  { name = "fix", edit = "Goal: fix a bug in lua/sepal/transport/mcp.lua: when a tools/call names several items and its answer is full (M.TOTAL), a name"
+      .. " left out of it (\"ask again for: ...\") gets \"unchanged since your last ...\" when it is asked for again, though it was never shown. Don't write a test.",
+    check = [[cat > check.lua <<'X'
+vim.opt.rtp:prepend(vim.uv.cwd())
+local m = require("sepal.transport.mcp")
+m.TOTAL, m.SAME = 5, 0
+local function get(n) return m.handle({ id = 1, method = "tools/call", params = { name = "get_definition", arguments = { name = n } } }).result.content[1].text end
+local first, again, twice = get("render_soon stat_bg"), get("stat_bg"), get("stat_bg")
+os.exit(first:find("ask again for: stat_bg", 1, true) and again:find("function M.stat_bg", 1, true) and twice:find("unchanged", 1, true) and 0 or 1)
+X
+nvim --clean -l check.lua]] },
+  { name = "rename", edit = "Goal: rename the function stat_bg of lua/sepal/git.lua to stats_bg, everywhere it is used, tests included.",
+    check = "! git grep -qw stat_bg && test $(git grep -ow stats_bg -- lua tests | wc -l) -eq 4" },
+  { name = "signature", edit = "Goal: swap the first two parameters of delete_refs_bg in lua/sepal/git.lua (prefixes first, then root) and update every caller.",
+    check = "git grep -q 'function M.delete_refs_bg(prefixes, root, cb)' && git grep -q 'git.delete_refs_bg(prefixes, root)' && ! git grep -q 'delete_refs_bg(root'" },
+}
+
+sh(("git clone -q '%s' '%s/base' && git -C '%s/base' checkout -q %s"):format(HERE, T, T, COMMIT))
+local ARMS = {}
+for _, r in ipairs(vim.split(ref, ",")) do
+  if r ~= "none" then sh(("mkdir '%s/%s' && git archive %s | tar -x -C '%s/%s'"):format(T, r, r, T, r)) end
+  ARMS[#ARMS + 1] = { name = r, dir = r ~= "none" and T .. "/" .. r or nil }
+end
+ARMS[#ARMS + 1] = { name = "now", dir = HERE }
+
+-- what sepal of dir (nil: without the tools) tells an agent with the task
+local function notes(dir, kind)
+  for k in pairs(package.loaded) do if k:find("^sepal") then package.loaded[k] = nil end end
+  local rtp = vim.o.runtimepath
+  vim.opt.rtp:prepend(dir or HERE)
+  local text = require("sepal.contract").notes({ kind = kind, agent = { cmd = { "claude-agent-acp" }, transport = not dir and "term" or nil } })
+  vim.o.runtimepath = rtp
+  return text
+end
+
+local jobs, results = {}, {}
+for _, a in ipairs(ARMS) do
+  a.notes = { q = notes(a.dir, "btw"), edit = notes(a.dir, "implement") }
+  for _, t in ipairs(TASKS) do
+    for i = 1, (not only or vim.tbl_contains(only, t.name)) and runs or 0 do jobs[#jobs + 1] = { arm = a, task = t, i = i } end
+  end
+end
+
+local function start(j, done)
+  local name = ("%s-%s-%d"):format(j.arm.name:gsub("%W", "_"), j.task.name, j.i)
+  local wt = T .. "/" .. name
+  sh(("cp -r '%s/base' '%s'"):format(T, wt))
+  local servers = vim.empty_dict()
+  if j.arm.dir then
+    servers.sepal = { command = vim.v.progpath, args = { "--clean", "-l", j.arm.dir .. "/lua/sepal/transport/mcp.lua", wt }, env = { SEPAL_RTP = vim.o.runtimepath } }
+  end
+  local allowed = "Read,Edit,Write,mcp__sepal"
+  for _, c in ipairs({ "git grep", "git diff", "git status", "grep", "rg", "ls", "cat", "head", "tail", "sed", "wc", "mkdir", "printf" }) do allowed = allowed .. (",Bash(%s:*)"):format(c) end
+  vim.system({ "claude", "-p", "--model", model, "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--strict-mcp-config",
+    "--mcp-config", vim.json.encode({ mcpServers = servers }), "--disable-slash-commands", "--no-session-persistence", "--permission-mode", "acceptEdits",
+    "--tools", "Read,Edit,Write,Bash", "--allowedTools", allowed, "--max-budget-usd", "1" },
+    { cwd = wt, text = true, timeout = 300000, stdin = (j.task.q or j.task.edit) .. "\n" .. j.arm.notes[j.task.q and "q" or "edit"] }, function(out)
+    vim.schedule(function()
+      local r = { arm = j.arm.name, task = j.task.name, calls = 0, bytes = 0, cost = 0, tokens = 0, turns = 0, out = 0, used = {} }
+      for l in (out.stdout or ""):gmatch("[^\n]+") do
+        local ok, m = pcall(vim.json.decode, l, { luanil = { object = true, array = true } })
+        for _, c in ipairs(ok and m.message and type(m.message.content) == "table" and m.message.content or {}) do
+          if c.type == "tool_use" then r.calls = r.calls + 1; r.used[#r.used + 1] = c.name:gsub("^mcp__sepal__", "") end
+          if c.type == "tool_result" then r.bytes = r.bytes + (type(c.content) == "string" and #c.content or #vim.json.encode(c.content or "")) end
+        end
+        if ok and m.type == "result" then
+          local u = m.usage or {}
+          r.reply, r.cost, r.turns, r.out = m.result, m.total_cost_usd or 0, m.num_turns or 0, u.output_tokens or 0
+          r.tokens = (u.input_tokens or 0) + (u.cache_creation_input_tokens or 0) + (u.cache_read_input_tokens or 0) + r.out
+          r.error = m.is_error
+        end
+      end
+      r.right = r.reply ~= nil and not r.error
+      for _, w in ipairs(j.task.has or {}) do
+        r.right = r.right and vim.iter(type(w) == "table" and w or { w }):any(function(x) return r.reply:find(x) ~= nil end)
+      end
+      for _, w in ipairs(j.task.hasnt or {}) do r.right = r.right and not r.reply:find(w) end
+      if j.task.check then r.right = r.right and vim.system({ "sh", "-c", j.task.check }, { cwd = wt }):wait().code == 0 end
+      if vim.env.SEPAL_AGENTS_LOG then vim.fn.writefile(vim.split(out.stdout or "", "\n"), vim.env.SEPAL_AGENTS_LOG .. "/" .. name .. ".jsonl") end
+      results[#results + 1] = r
+      print(("%s %-34s %7d tokens %2d calls %6d bytes $%.4f  %s%s"):format(r.right and "ok  " or "MISS", name, r.tokens, r.calls, r.bytes, r.cost, table.concat(r.used, " "),
+        r.right and "" or "\n     " .. vim.inspect((r.reply or out.stderr or ""):sub(1, 300))))
+      done()
+    end)
+  end)
+end
+
+local left, nextjob = #jobs, 0
+local function more()
+  nextjob = nextjob + 1
+  if jobs[nextjob] then start(jobs[nextjob], function() left = left - 1; more() end) end
+end
+for _ = 1, 10 do more() end -- at once: they wait on the API, about 300 MB each
+vim.wait(3600000, function() return left == 0 end, 100)
+
+print(("\n%-10s %-10s %7s %9s %6s %8s %8s %8s"):format("task", "arm", "right", "tokens", "calls", "answers", "output", "cost"))
+local function row(task, arm)
+  local n, s = 0, { right = 0, tokens = 0, calls = 0, bytes = 0, out = 0, cost = 0 }
+  for _, r in ipairs(results) do
+    if r.arm == arm and (not task or r.task == task) then
+      n = n + 1
+      for k in pairs(s) do s[k] = s[k] + (k == "right" and (r.right and 1 or 0) or k ~= "right" and r[k]) end
+    end
+  end
+  if n > 0 then print(("%-10s %-10s %3d/%-3d %9.0f %6.1f %8.0f %8.0f  $%.5f"):format(task or "all", arm, s.right, n, s.tokens / n, s.calls / n, s.bytes / n, s.out / n, s.cost / n)) end
+end
+for _, t in ipairs(TASKS) do for _, a in ipairs(ARMS) do row(t.name, a.name) end end
+for _, a in ipairs(ARMS) do row(nil, a.name) end
+vim.fn.delete(T, "rf")

@@ -171,10 +171,12 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              entries it gives the `path:<line>` to continue from)
              and maps a directory: its files with their line counts
              and top-level names,
-             `find_symbol` where a name is defined and used,
+             `find_symbol` where a name is defined and used, each
+             use with the function it's in,
              `get_definition` a name's full source and the
-             definitions using it (`callers: true`: their source
-             too; both need a git repo, and see new files that
+             definitions using it with the lines that do
+             (`callers: true`: their source too, a long one's
+             around the use; both need a git repo, and see new files that
              aren't ignored; a long
              class comes as its members' signatures; past 5 of a
              name, 3 and the rest's lines to pick from), each
@@ -184,7 +186,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              in, with its lines. `review_changes` sums up the
              uncommitted changes as the definitions they touch,
              after the uses left to check: those of a definition
-             whose signature changed or that is gone (by name, so
+             whose signature changed or that is gone, but for the
+             lines you changed (by name, so
              another's of the same name may be among them). A cut
              list puts the session's files first, tests and docs
              last; an answer unchanged since its last time is a

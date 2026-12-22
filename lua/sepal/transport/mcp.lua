@@ -7,7 +7,8 @@
 -- uses they may have broken. Run as
 -- `nvim --clean -l mcp.lua <cwd>`, its process the agent's: it blocks on purpose. $SEPAL_RTP: your
 -- 'runtimepath', for its parsers. $SEPAL_MCP_PROFILE: a file that gets a line per call (its time, its
--- answer's bytes, about 4 a token, and what was asked): what to tune the tools by.
+-- answer's bytes, about 4 a token, and what was asked): what to tune the tools by. A small repo gets no tools
+-- (M.SMALL).
 
 local M = {}
 M.MAX = 60 -- lines of an answer: past it, a count of the rest
@@ -15,6 +16,7 @@ M.BODY = 150 -- lines of a definition shown in full: a cut one costs the agent a
 M.CALLER = 40 -- lines of a caller shown in full: past it, half that around the use
 M.SHORT = 120 -- lines of a file outline answers with its source: about an outline and a read of it, a turn less
 M.OUTLINE = 200 -- entries of an outline: past it, the line to continue from
+M.SMALL = 150000 -- bytes of a repo's text up to which it gets no tools: a grep is as cheap there, their schemas cost every turn
 M.SAME = 200 -- bytes of an answer worth a line instead when it's unchanged since its last time
 
 local script = arg and arg[0] and arg[0]:match("mcp%.lua$")
@@ -46,6 +48,7 @@ local function utf8(s)
 end
 -- the repo-relative paths this session asked about or was shown: a capped list puts them first
 local seen = {}
+local sent = {} -- "tool item" → its last answer (again, below)
 local function rel(p)
   local pre = M.cwd .. "/"
   return p:sub(1, #pre) == pre and p:sub(#pre + 1) or p
@@ -604,13 +607,16 @@ local function inside(c, node)
   return out, covered
 end
 
+-- what a use of word looks like; member: M.handle's, so x.handle, not any handle
+local function use_of(word, member) return (member and "[.:]" or "%f[%w_$]") .. vim.pesc(word) .. "%f[^%w_$-]" end
+
 -- the definitions word is used in, outside the ones shown: the def/ref graph's next hop (Ouyang et al. 2024,
 -- RepoGraph), the agent's next question answered in a line: each with the lines that use it. And where each is:
 -- { path, first, last, lines, the use's line }
 M.CALLERS = 8
 local function used_in(word, uses, shown, member)
   local names, have, more, at_of, big = {}, {}, false, {}, {}
-  local pat = (member and "[.:]" or "%f[%w_$]") .. vim.pesc(word) .. "%f[^%w_$-]" -- M.handle: x.handle, not any handle
+  local pat = use_of(word, member)
   for i, u in ipairs(uses) do
     if i > 20 or #names >= M.CALLERS then more = true; break end
     local skip = not u.text:find(pat)
@@ -747,7 +753,7 @@ function M.definition(name, args)
     if body then
       for k, l in ipairs(body) do if #l > 400 then body[k] = about(l, word) end end -- a minified line: the name's part of it
       out[#out + 1] = ("%s:%d-%d%s\n%s"):format(d.path, first, last, note, table.concat(body, "\n"))
-      shown[#shown + 1] = { d.path, first, last, not within }
+      shown[#shown + 1] = { d.path, first, last, not within, math.min(last, first + M.BODY - 1) } -- the last: a cut one's
       seen[d.path] = true
     end
   end
@@ -778,6 +784,18 @@ function M.definition(name, args)
     local body = vim.list_slice(lines, first, last)
     for k, l in ipairs(body) do if #l > 400 then body[k] = about(l, word) end end
     out[#out + 1] = ("%s:%d-%d\n%s"):format(p, first, last, table.concat(body, "\n"))
+    shown[#shown + 1] = { p, first, last, true, last }
+  end
+  if type(args) == "table" and args.callers then -- docs, strings, top-level uses, a big file's: unsaid, the agent searches again
+    local pat = use_of(word, true)
+    local left = vim.tbl_filter(function(u)
+      for _, s in ipairs(shown) do if s[4] and s[1] == u.path and s[2] <= u.lnum and u.lnum <= s[5] then return false end end
+      return word == name or u.text:find(pat) ~= nil
+    end, uses)
+    if #left > 0 then out[#out + 1] = "its other uses:"; placed(out, left, word, 20) end
+    if word == name and not only and #rest == 0 and #left <= 20 and not uses.more then -- unsaid, it asks find_symbol to be sure: a turn
+      out[#out + 1] = ("That is every line with %s in the repo, docs and tests too: no search needed."):format(word)
+    end
   end
   return table.concat(out, "\n")
 end
@@ -804,6 +822,12 @@ function M.search(pattern, args)
     local miss = #paths == 1 and not paths[1]:find("[*?%[:]") and not vim.uv.fs_stat(vim.fs.joinpath(M.cwd, paths[1])) and paths[1]
     if miss then return nil, "no such file: " .. miss .. elsewhere(miss) end
     return head .. "no line matches" .. (#paths > 0 and " in " .. table.concat(paths, " ") or "")
+  end
+  -- a name find_symbol just listed (agents ask both at once before a rename): the same lines, once
+  local name = #paths == 0 and pattern:gsub("\\b", ""):match("^[%w_]+$")
+  local told = name and sent["find_symbol " .. name]
+  if told and not vim.iter(rows):any(function(x) return not x.text:find(use_of(name)) end) and told.text == M.symbols(name) then
+    return ("%s: the lines find_symbol listed, no others"):format(name)
   end
   local word = "" -- the pattern's longest literal: what a long line is cut around
   for w in pattern:gsub("\\%a", " "):gmatch("[%w_]+") do if #w > #word then word = w end end
@@ -893,7 +917,7 @@ function M.changes(path)
   local uses_of, clear = {}, {}
   for _, b in ipairs(some) do
     local defs, uses = grep(b.word)
-    local rows, done, pat = {}, 0, (b.word ~= b.name and "[.:]" or "%f[%w_$]") .. vim.pesc(b.word) .. "%f[^%w_$-]" -- M.run: x.run, not any run
+    local rows, done, pat = {}, 0, use_of(b.word, b.word ~= b.name)
     for _, u in ipairs(defs and uses or {}) do
       -- a Lua local's uses are its file's; defines() doesn't see a C function's own line
       local own = b.p and u.path == b.path and u.lnum == b.p.first
@@ -942,7 +966,7 @@ local TOOLS = {
       .. " and the functions using it, with the lines that do. M.name picks M's.",
     inputSchema = schema({ name = { type = "string", description = "names, space-separated" },
       path = { type = "string", description = "only this file's" },
-      callers = { type = "boolean", description = "true: the source around each use too" } }, { "name" }) },
+      callers = { type = "boolean", description = "true: the source around each use too, and every other line with it: all a signature change needs" } }, { "name" }) },
   { name = "search_code", fn = "search", arg = "pattern", git = true, whole = true,
     description = "Lines matching a regex in the repo, new files too, each with the function or doc section it's in: a grep for"
       .. " what isn't a name.",
@@ -961,6 +985,26 @@ local function offered()
   return vim.tbl_filter(function(t) return (repo or not t.git) and (not only or vim.tbl_contains(only, t.name)) end, TOOLS)
 end
 
+-- a repo with too little text for the tools to pay
+local function small()
+  local r = vim.system({ "git", "ls-files", "-zco", "--exclude-standard" }, { cwd = M.cwd, text = true }):wait()
+  if r.code ~= 0 then return false end
+  local n = 0
+  for p in r.stdout:gmatch("[^%z]+") do
+    local file = vim.fs.joinpath(M.cwd, p)
+    local st = vim.uv.fs_stat(file)
+    local f = st and st.type == "file" and io.open(file)
+    if f then
+      if not (f:read(8000) or ""):find("%z") then n = n + st.size end -- a demo's GIF isn't text to search
+      f:close()
+    end
+    if n > M.SMALL then return false end
+  end
+  return true
+end
+-- the tools it tells of: none in a small repo, unless $SEPAL_MCP_TOOLS names them
+local function listed() return (vim.env.SEPAL_MCP_TOOLS or not small()) and offered() or {} end
+
 -- why args don't fit t's schema, or nil: checked before any work
 local function invalid(t, args)
   if args ~= nil and type(args) ~= "table" then return "arguments: an object" end
@@ -977,9 +1021,9 @@ end
 M.TOTAL = 300 -- lines of a whole call's answer: past it, the rest of the names or paths are listed
 M.BYTES = 24000 -- bytes of a whole call's answer: long lines (minified files) cap it before lines do
 
--- the server's instructions, naming only the tools it offers
+-- the server's instructions, naming only the tools it lists
 function M.instructions()
-  local names = vim.tbl_map(function(t) return t.name end, offered())
+  local names = vim.tbl_map(function(t) return t.name end, listed())
   if #names == 0 then return nil end
   return "Cheaper than grep and reading whole files: " .. table.concat(names, ", ") .. "."
 end
@@ -987,7 +1031,6 @@ end
 -- each tool and item's last answer this session: the same again is a line, not its text (an observation it
 -- still has: Lindenbauer et al. 2025, observation masking), and one its edits changed is their diff, when that's
 -- under half of it; asked once more, it lost it (compaction): in full
-local sent = {}
 local function again(key, text)
   local was = sent[key]
   if #text < M.SAME then sent[key] = nil; return text end
@@ -1017,7 +1060,7 @@ function M.handle(msg)
     return ok({ tools = vim.tbl_map(function(t)
       return { name = t.name, description = t.description, inputSchema = t.inputSchema, annotations = READ,
         _meta = { ["anthropic/alwaysLoad"] = true } }
-    end, offered()) })
+    end, listed()) })
   elseif msg.method == "tools/call" then
     for _, t in ipairs(offered()) do
       if t.name == p.name then

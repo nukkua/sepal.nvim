@@ -65,12 +65,13 @@ for _, r in ipairs(vim.split(ref, ",")) do
 end
 ARMS[#ARMS + 1] = { name = "now", dir = HERE }
 
--- what sepal of dir (nil: without the tools) tells an agent with the task
+-- what sepal of dir (nil: without the tools) tells an agent with the task; a check, as a real one has: without it, it tries to run
+-- the tests, which isn't allowed here, and what that costs hides the tools' share
 local function notes(dir, kind)
   for k in pairs(package.loaded) do if k:find("^sepal") then package.loaded[k] = nil end end
   local rtp = vim.o.runtimepath
   vim.opt.rtp:prepend(dir or HERE)
-  local text = require("sepal.contract").notes({ kind = kind, agent = { cmd = { "claude-agent-acp" }, transport = not dir and "term" or nil } })
+  local text = require("sepal.contract").notes({ kind = kind, check = "nvim -l tests/run.lua", agent = { cmd = { "claude-agent-acp" }, transport = not dir and "term" or nil } })
   vim.o.runtimepath = rtp
   return text
 end
@@ -93,7 +94,7 @@ local function start(j, done)
     servers.sepal = { command = vim.v.progpath, args = { "--clean", "-l", j.arm.dir .. "/lua/sepal/transport/mcp.lua", wt }, env = { SEPAL_RTP = vim.o.runtimepath } }
   end
   local allowed = "Read,mcp__sepal" .. (j.task.edit and ",Edit,Write" or "")
-  for _, c in ipairs({ "git grep", "git diff", "git status", "grep", "rg", "ls", "cat", "head", "tail", j.task.edit and "sed" or "sed -n", "wc", "mkdir", "printf" }) do allowed = allowed .. (",Bash(%s:*)"):format(c) end
+  for _, c in ipairs({ "git grep", "git diff", "git status", "grep", "rg", "ls", "cat", "head", "tail", j.task.edit and "sed" or "sed -n", "wc", "mkdir", "printf", "echo" }) do allowed = allowed .. (",Bash(%s:*)"):format(c) end
   vim.system({ "claude", "-p", "--model", model, "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--strict-mcp-config",
     "--mcp-config", vim.json.encode({ mcpServers = servers }), "--disable-slash-commands", "--no-session-persistence", "--permission-mode", j.task.edit and "acceptEdits" or "default",
     "--tools", "Read,Edit,Write,Bash", "--allowedTools", allowed, "--max-budget-usd", "1" },

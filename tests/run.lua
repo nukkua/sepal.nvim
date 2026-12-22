@@ -3797,8 +3797,15 @@ test("mcp definition: a node that starts on the line, misses, a call's cap", fun
   mcp.TOTAL = was
   eq(r:match("([^\n]+)$"), "… the answer is full: ask again for: greet")
   eq(r:find("function M.status()", 1, true) ~= nil, true)
+  -- a small repo gets no tools, and nothing about them
+  eq({ mcp.handle({ id = 2, method = "tools/list" }).result.tools, mcp.instructions() }, { {}, nil })
+  local small = mcp.SMALL
+  mcp.SMALL = 0
+  local tools = mcp.handle({ id = 2, method = "tools/list" }).result.tools
+  mcp.SMALL = small
+  eq(#tools, 5)
   -- always loaded: Claude Code doesn't hide them behind a ToolSearch turn
-  for _, t in ipairs(mcp.handle({ id = 2, method = "tools/list" }).result.tools) do eq(t._meta["anthropic/alwaysLoad"], true) end
+  for _, t in ipairs(tools) do eq(t._meta["anthropic/alwaysLoad"], true) end
   sh("git rm -qf d.lua j.lua")
 end)
 
@@ -3891,7 +3898,7 @@ end)
 
 test("mcp: new files are seen, ignored ones aren't; callers: true adds their source; a long function comes whole", function()
   local mcp = require("sepal.transport.mcp")
-  local was = mcp.cwd
+  local was, max = mcp.cwd, mcp.MAX
   local dir = vim.fs.joinpath(T, "mcpnew")
   vim.fn.mkdir(dir, "p")
   vim.system({ "git", "init", "-q" }, { cwd = dir }):wait()
@@ -3904,7 +3911,20 @@ test("mcp: new files are seen, ignored ones aren't; callers: true adds their sou
   eq(mcp.symbols("made"):find("out.lua", 1, true), nil)
   local plain = "a.lua:1-3\nlocal function made()\n  return 1\nend\nused in: uses (a.lua:6)"
   eq(mcp.definition("made"), plain)
-  eq(mcp.definition("made", { callers = true }), plain .. "\na.lua:4-7\nlocal function uses()\n  local x = 2\n  return made() + x\nend")
+  local callers, all = plain .. "\na.lua:4-7\nlocal function uses()\n  local x = 2\n  return made() + x\nend", "\nThat is every line with made in the repo, docs and tests too: no search needed."
+  eq(mcp.definition("made", { callers = true }), callers .. all)
+  write("n.md", "call made\n")
+  write("top.lua", "local y = made()\nprint('pre-made')\n") -- a doc, no function around it, a string: said too, or it searches again
+  eq(mcp.definition("made", { callers = true }), callers .. "\nits other uses:\nn.md:1: call made\ntop.lua:\n  1: local y = made()\n  2: print('pre-made')" .. all)
+  eq(mcp.definition("made", { callers = true, path = "a.lua" }):find("That is every", 1, true), nil)
+  os.remove(dir .. "/n.md")
+  os.remove(dir .. "/top.lua")
+  local body = mcp.BODY
+  mcp.MAX, mcp.BODY = 2, 2
+  write("a.lua", "local function made()\n  return 1\n    + made()\nend\n") -- a use in what a long one's cut leaves out
+  eq(mcp.definition("made", { callers = true }):match("its other uses:\n([^\n]+)"), "a.lua:3 in made (1-4): + made()")
+  mcp.MAX, mcp.BODY = max, body
+  write("a.lua", "local function made()\n  return 1\nend\nlocal function uses()\n  local x = 2\n  return made() + x\nend\n")
   local l = { "local function long()" }
   for i = 1, 98 do l[#l + 1] = "  made(" .. i .. ")" end
   l[#l + 1] = "end"
@@ -3952,6 +3972,18 @@ test("mcp: search_code says where a match is, review_changes the uses an edit le
   mcp.MAX = 1
   eq(text("search_code", { pattern = "M\\.gone" }):match("[^\n]+$"), "… more: u.lua 1")
   mcp.MAX = max
+  -- a name find_symbol just listed: its lines once; not when the pattern matches more, or a file changed since
+  local min = mcp.SAME
+  mcp.SAME = 0
+  text("find_symbol", { name = "gone" }); text("find_symbol", { name = "on" })
+  eq(text("search_code", { pattern = "\\bgone\\b" }), "gone: the lines find_symbol listed, no others")
+  eq(text("search_code", { pattern = "gone", path = "u.lua" }), "u.lua:3 in user (2-5): M.gone()")
+  write("w.lua", "M.gone_too()\n")
+  eq(text("search_code", { pattern = "gone" }):find("w.lua:1: M.gone_too()", 1, true) ~= nil, true)
+  write("w.lua", "M.gone()\n")
+  eq(text("search_code", { pattern = "gone" }):find("w.lua:1: M.gone()", 1, true) ~= nil, true)
+  os.remove(dir .. "/w.lua")
+  mcp.SAME = min
   -- a signature changed, a function gone, a body changed, a local gone (its uses: its file's), a new and a deleted file
   text("get_definition", { name = "M.run" })
   write("m.lua", "local M = {}\nfunction M.run(a)\n" .. body .. "  return a + b\nend\nfunction M.same()\n  return 2\nend\nmine()\nreturn M\n")
@@ -4032,6 +4064,7 @@ end)
 test("mcp tools/list: every listed tool called, its filters, strict arguments, capped answers", function()
   clean(); reset()
   sh("printf 'local M = {}\\nfunction M.greet(name)\\n  return name\\nend\\nreturn M\\n' > g.lua && git add g.lua")
+  put("big.txt", ("filler\n"):rep(30000)) -- a small repo lists no tools
   local s = require("sepal.transport.acp").servers(work)[1]
   -- the server as an agent runs it, in cwd with env: its answers by id
   local function serve(cwd, env, msgs)
@@ -4114,7 +4147,7 @@ test("mcp tools/list: every listed tool called, its filters, strict arguments, c
   mcp.BYTES = bytes
   eq({ text:find("é\n…", 1, true) ~= nil, text:match("[^\n]+$") }, -- 100 would split an é
     { true, "… cut at 99 bytes: ask for fewer names or paths, or read the lines" })
-  sh("git rm -qf g.lua long.txt")
+  sh("git rm -qf g.lua long.txt && rm big.txt")
 end)
 
 test("a pi-acp run spawns pi through sepal's wrapper with the MCP's config in its environment", function()

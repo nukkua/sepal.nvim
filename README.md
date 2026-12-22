@@ -363,13 +363,14 @@ dropped).
   a doc without definitions lists its markdown headings or vimdoc tags; past 200 entries it gives the `path:<line>` to
   continue from) and maps a directory: its files with their line counts and top-level names, `find_symbol` where
   a name is defined and used, each use with the function it's in (`M.acquire > done`: a local one's owner too), `get_definition` a name's full source (both need a git repo, and see new files that aren't ignored) (`M.name` picks `M`'s; a long
-  class comes as its members' signatures; past 5 of a name, 3 and the rest's lines to pick from) and the definitions using it with the lines that do (`callers: true`: their source too, a long one's around the use), so it reads less of a long file; each
+  class comes as its members' signatures; past 5 of a name, 3 and the rest's lines to pick from) and the definitions using it with the lines that do (`callers: true`: their source too, a long one's around the use, then every other line with the name, and that it's all of them when it is), so it reads less of a long file; each
   takes several names or paths in one call. `search_code` greps a Perl regex (`path`: files, directories or globs) and
   says which definition or doc section each match is in, with its lines; `review_changes` sums up the uncommitted changes as the
   definitions they touch, after the uses left to check: those of a definition whose signature changed or that is gone, but for the lines you changed
   (by name, so another's of the same name may be among them). A cut list puts the files the session asked about first, tests and docs
   last; an answer unchanged since its last time is a line instead, one that changed a little its diff, and either in full when asked once more; a miss names
-  what is near it (the file elsewhere, the names like it).
+  what is near it (the file elsewhere, the names like it). A repo with 150 KB of text or less gets no tools: a grep is as cheap there
+  (`$SEPAL_MCP_TOOLS` offers those it names anyway).
   pi never starts a session's servers (`pi-acp` passes them on unread), so sepal runs pi through its
   own wrapper (`pi/pi`, a shim around `$PI_ACP_PI_COMMAND` or `pi`) whose extension registers it.
   The panel shows its tool calls, its `usage_update`s fill

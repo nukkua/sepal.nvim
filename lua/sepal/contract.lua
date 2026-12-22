@@ -172,7 +172,8 @@ Answer in exactly this form (markdown):
 local function tools(e)
   return require("sepal.session").transport(e) == "acp"
     and " Prefer the sepal tools to a grep and reading whole files: find_symbol/get_definition find and read a"
-      .. " name's definition (callers: true adds its callers' source), outline_file maps a directory or a long file; then read only the lines you need." or ""
+      .. " name's definition (callers: true adds its callers' source), outline_file maps a directory or a long file, search_code greps and says which function"
+      .. " each match is in; then read only the lines you need. After changing a signature or removing a name, review_changes lists the uses left to check." or ""
 end
 
 -- what sepal tells the agent besides the task; again: its chat already has them (a reply, a resume)

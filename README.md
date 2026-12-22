@@ -364,8 +364,11 @@ dropped).
   continue from) and maps a directory: its files with their line counts and top-level names, `find_symbol` where
   a name is defined and used, `get_definition` a name's full source (both need a git repo, and see new files that aren't ignored) (`M.name` picks `M`'s; a long
   class comes as its members' signatures; past 5 of a name, 3 and the rest's lines to pick from) and the definitions using it (`callers: true`: their source too), so it reads less of a long file; each
-  takes several names or paths in one call. A cut list puts the files the session asked about first, tests and docs
-  last; an answer unchanged since its last time is a line instead, and in full when asked once more; a miss names
+  takes several names or paths in one call. `search_code` greps a Perl regex (`path`: files, directories or globs) and
+  says which definition or doc section each match is in, with its lines; `review_changes` sums up the uncommitted changes as the
+  definitions they touch, after the uses left to check: those of a definition whose signature changed or that is gone
+  (by name, so another's of the same name may be among them). A cut list puts the files the session asked about first, tests and docs
+  last; an answer unchanged since its last time is a line instead, one that changed a little its diff, and either in full when asked once more; a miss names
   what is near it (the file elsewhere, the names like it).
   pi never starts a session's servers (`pi-acp` passes them on unread), so sepal runs pi through its
   own wrapper (`pi/pi`, a shim around `$PI_ACP_PI_COMMAND` or `pi`) whose extension registers it.

@@ -1,15 +1,40 @@
 # sepal.nvim
 
-- Tests: `nvim -l tests/run.lua` from the repo root (uses a fake agent, no Claude Code needed). `SEPAL_TEST=<part of a test name> nvim -l tests/run.lua` runs just those while iterating. `SEPAL_DEMO_CHECK=1 nvim --headless -u tests/demo.lua` runs the swarm demo end to end (`nvim -u tests/demo.lua` to try it by hand).
-- Profiling: `SEPAL_PROFILE=<file> nvim -l tests/run.lua` writes LuaJIT's sampling profile of the suite's main loop (with `SEPAL_TEST` for one path); `$SEPAL_MCP_PROFILE=<file>` in nvim's environment logs every MCP call of a real session (ms, answer bytes, arguments). `nvim -l tests/mcp_bench.lua [repo] [files]` runs the MCP tools over a repo's tracked files as an agent calls them: errors, answers over the cap, slow calls, outlined functions get_definition misses, and an answer's bytes against its files' (run it on repos in other languages before and after a change to the tools). Measure before optimizing: process spawns are the main loop's cost, a parse and a git grep the MCP's.
-- `selene lua plugin tests` lints (CI runs it, selene.toml/vim.yml). Not always on PATH: `nix run nixpkgs#selene -- lua plugin tests` works. The rules below marked by a test in tests/run.lua fail the suite: blocking git/`:wait()` over the baseline, a status without its panel hint/docs, an option missing from README or doc/sepal.txt.
-- With a Git config that uses `diff3` or `zdiff3`, run the suite with `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=merge.conflictStyle GIT_CONFIG_VALUE_0=merge nvim -l tests/run.lua` for the conflict-marker test.
-- Modules: lua/sepal/init.lua (config, `setup()`, colors, `notify`/`progress`, `status()`; any other `require("sepal")` field loads task.lua), task.lua (the commands and the task draft: picker, keys, `task_sharpen`, `skills`, check detection), session.lua (task lifecycle: launch, a run's transport events and permissions, check and retries, land/undo, branches, open/stop), swarm.lua (swarm planning, subtasks, quickfix plans, verification), agent.lua (a facade over session, swarm and contract: keep it that way), review.lua (the diff tab: weigh, hunk actions, line comments), weigh.lua (runs a task's check against each hunk for review's gW, results cached per task revision), git.lua (snapshots, worktrees, diffs, land/undo planning and apply), inbox.lua (the per-repo JSON store and the oil-like inbox buffer), models.lua (the oil-like agents buffer: `:Sepal models`, saved to agents.json in `worktrees`, which setup() reads over the agents option), panel.lua (the read-only board and context bar), blink.lua (slash skill completion for blink.cmp), health.lua (`:checkhealth sepal`), transport/ (how sepal talks to every agent: init.lua the Transport interface and its normalized events, jsonrpc.lua newline-delimited JSON-RPC over stdio, acp.lua the ACP client, mcp.lua the MCP server acp.lua gives each session (outline_file, find_symbol, get_definition: read-only, strict schemas, tests/run.lua covers every tool it lists; its own process, it may block), term.lua a CLI in a terminal), contract.lua (sepal's notes to the agent and the `.sepal/` files it writes: result.md, plan.json, verdict.json, never landed; the prose fallbacks), chat.lua (an ACP run's read-only chat for `o`), plugin/sepal.lua (`:Sepal` and its subcommands).
-- Kinds are `implement`/`btw`/`guide`/`orchestrate` in the Lua API and `models`; the UI calls them feat (`f`), btw (`b`), guide (`g`) and swarm (`s`). Saved feats omit `kind`; `verify` is a model override, not a kind. Every agent runs through a transport (`acp` by default, `term`); old `claude`/`pi` cmds migrate to `claude-agent-acp`/`pi-acp` in setup (`_migrate`). session.lua (`run`) reads only normalized transport events and `.sepal/` contract files, never agent-specific files. Tests drive ACP with tests/fixtures/fake_acp.lua (`SEPAL_ACP_*` env vars).
-- Statuses (inbox `STATUS`): queued, running, checking, ready, landed, nochange, failed (check failed), error (failed), needs, stopped, interrupted, undone, answered (btw/guide), planned and swarmed (orchestrate). Adding one means the inbox, the panel's `HINT`/`COUNTS`, the statusline's `inbox.counts_raw`, `:Sepal land`/`clean` lists and the docs.
-- Keep git work off the main loop where callers allow it (local `bg`, exported `commit_bg`, `stat_bg`, `update_refs_bg`, `plan_bg`, `delete_refs_bg`, `status_bg` in lua/sepal/git.lua); batch git processes (`files`, `delete_refs_bg` with a list) instead of one per file/task.
-- Landing/undo plan via `git.plan_bg`, which rechecks files before applying an asynchronous merge plan; `agent._t.landing` lists the in-flight ones and tests wait on it (`settled()`/`idle()`).
-- Optional plugins (fidget, fff) go through `optional(name)` in lua/sepal/init.lua (a missing module isn't searched for again until 'runtimepath' changes); the open task draft is `require("sepal").draft()`, don't scan buffers for `vim.b.sepal_task`.
-- Inbox saves/renders inside `inbox.batch(fn)` are deferred until the outermost batch ends (one save per affected repo, one render, also on error); use it for bulk changes.
-- `inbox.key(root)` hashes the repo path for storage. Keep the legacy JSON fallback filtered by exact root and the legacy worktree fallback for interrupted tasks.
-- A user-facing change updates README.md and doc/sepal.txt together (keys, options and their defaults, statuses, commands).
+A Neovim 0.12+ plugin: you write a task, an agent works on it alone in a git worktree, sepal runs its check and lands the result as unstaged changes. Losing or overwriting the user's edits is the worst bug it can have, blocking their editor the next.
+
+## Commands
+
+- Tests: `nvim -l tests/run.lua` from the repo root (a fake agent, no Claude Code needed; it includes the swarm demo, tests/demo.lua). `SEPAL_TEST=<part of a test name> nvim -l tests/run.lua` runs just those: plain text, not a pattern, and a name that matches nothing still exits 0 with `0/0 passed`, so read the count.
+- With a Git config that uses `diff3` or `zdiff3`, the conflict-marker test needs `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=merge.conflictStyle GIT_CONFIG_VALUE_0=merge` in front.
+- Lint: `selene lua plugin tests` (CI runs it); not on PATH: `nix run nixpkgs#selene -- lua plugin tests`.
+- Measure before optimizing: process spawns are the main loop's cost, a parse and a git grep the MCP's. `SEPAL_PROFILE=<file>` on the test command samples the main loop; `SEPAL_MCP_PROFILE=<file>` in nvim's environment logs each MCP call of a real session; `nvim -l tests/mcp_bench.lua [repo] [files]` finds the MCP tools' errors, oversized answers and slow calls: run it before and after changing them, on repos in other languages too.
+
+## Where things go
+
+Every module opens with a comment saying what it's for: read that first. What it doesn't tell you:
+
+- `require("sepal")` is init.lua (config, colors, notify); any other field loads task.lua, which defines the commands and the draft on the same table.
+- agent.lua is only a facade over session.lua (a task's life), swarm.lua and contract.lua: put code in those.
+- session.lua reads normalized transport events (listed in transport/init.lua) and `.sepal/` contract files, never anything specific to one agent: that belongs in its transport.
+- transport/mcp.lua is its own process, so it may block. The rest of lua/ runs in the user's editor.
+- Kinds are `implement`/`btw`/`guide`/`orchestrate` in code, feat/btw/guide/swarm in the UI. A saved feat has no `kind`; `verify` is a model override, not a kind.
+
+## Rules
+
+- Nothing new blocks the main loop: use git.lua's `_bg` functions, not `git.run` or `:wait()`, and one git process for many files or refs instead of one each. A test counts the blocking calls that are there on purpose: lower its baseline when one goes, never raise it.
+- Land and undo go through `git.plan_bg`, which checks the files again in the tick its callback runs: apply the plan in that callback, never after another async step.
+- Bulk inbox changes go in `inbox.batch(fn)` (one save per repo, one render).
+- Inboxes and agents.json outlive the version that wrote them: `inbox.list` and `_migrate` must keep loading old ones. Paths under `worktrees` use `inbox.key(root)`; the path-named ones are read-only fallbacks, and the inbox one stays filtered by exact root (repos could share it).
+- Optional plugins load through `optional(name)` in init.lua (`_optional` from other modules), never a bare `require`. The open draft is `require("sepal").draft()`: don't scan buffers for it.
+
+## Changes that reach several files
+
+- Anything a user sees (keys, commands, options, defaults, statuses): README.md and doc/sepal.txt together. A test compares the options, in order; nothing checks the rest.
+- A status: `STATUS` and `COUNTS` in inbox.lua, `HINT` and `COUNTS` in panel.lua, the lists in task.lua's `land` and `clean`, the docs. Tests catch a missing hint or doc entry, not a missing count or list.
+- A `.sepal/` file or its format: contract.lua's prompt, its reader and the prose fallback for agents that don't write the file, plus tests/fixtures/fake_acp.lua.
+- An MCP tool: a strict schema (no additional properties) and a call in the `mcp tools/list` test, which covers every listed tool.
+
+## Tests
+
+- Behavior is tested through the fake ACP agent: the `SEPAL_*` variables at the top of tests/fixtures/fake_acp.lua script what it does. Add a new one to `reset()` in tests/run.lua too, or it leaks into later tests.
+- Wait with `idle()` (tasks done) or `settled()` (a land or undo done), never a sleep.

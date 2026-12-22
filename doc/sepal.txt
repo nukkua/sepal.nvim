@@ -178,10 +178,18 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              aren't ignored; a long
              class comes as its members' signatures; past 5 of a
              name, 3 and the rest's lines to pick from), each
-             several names or paths a call. A cut list puts the
-             session's files first, tests and docs last; an answer
-             unchanged since its last time is a line, in full when
-             asked once more; a miss names what is near it (the
+             several names or paths a call. `search_code` greps a
+             Perl regex (`path`: files, directories or globs) and
+             says which definition or doc section each match is
+             in, with its lines. `review_changes` sums up the
+             uncommitted changes as the definitions they touch,
+             after the uses left to check: those of a definition
+             whose signature changed or that is gone (by name, so
+             another's of the same name may be among them). A cut
+             list puts the session's files first, tests and docs
+             last; an answer unchanged since its last time is a
+             line, one that changed a little its diff, either in
+             full when asked once more; a miss names what is near it (the
              file elsewhere, the names like it). All are
              read-only; `$SEPAL_MCP_TOOLS` (names, comma-separated)
              narrows them; `$SEPAL_MCP_PROFILE` (a file) gets a line

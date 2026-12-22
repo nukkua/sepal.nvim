@@ -15,7 +15,7 @@ export default function (pi: ExtensionAPI) {
 			args: [...(server.args ?? []), process.cwd()],
 			env: server.env,
 			exposure: "direct",
-			description: "sepal's repo tools: find_symbol/get_definition find and read a name's definition, outline_file maps a file — cheaper than grepping and reading whole files",
+			description: "sepal's repo tools: find_symbol/get_definition find and read a name's definition, outline_file maps a file, search_code greps by function, review_changes finds the uses an edit left behind — cheaper than grepping and reading whole files",
 		});
 	} catch {
 		// a bad SEPAL_MCP: pi runs without the tools, as ever

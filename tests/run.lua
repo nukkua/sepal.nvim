@@ -3921,6 +3921,66 @@ test("mcp: new files are seen, ignored ones aren't; callers: true adds their sou
   mcp.cwd = was
 end)
 
+test("mcp: search_code says where a match is, review_changes the uses an edit left, an edited answer is its diff", function()
+  local mcp = require("sepal.transport.mcp")
+  local was, max = mcp.cwd, mcp.MAX
+  local dir = vim.fs.joinpath(T, "mcpreview")
+  vim.fn.mkdir(dir .. "/.sepal", "p")
+  local function write(p, s) local f = assert(io.open(dir .. "/" .. p, "w")); f:write(s); f:close() end
+  local function git(...)
+    local r = vim.system({ "git", "-c", "user.name=t", "-c", "user.email=t@t", ... }, { cwd = dir, text = true }):wait()
+    assert(r.code == 0, r.stderr)
+  end
+  local function call(name, args) return mcp.handle({ id = 1, method = "tools/call", params = { name = name, arguments = args } }).result end
+  local function text(name, args) return call(name, args).content[1].text end
+  git("init", "-q")
+  git("config", "color.ui", "always"); git("config", "grep.column", "true") -- a config of yours that changes git's output
+  mcp.cwd = dir
+  eq(call("review_changes").isError, true) -- no commit yet: git's error, not a crash
+  local body = ("  print('a line of the body, long enough to be worth a diff')\n"):rep(6)
+  write("m.lua", "local M = {}\nfunction M.run(a, b)\n" .. body .. "  return a + b\nend\nfunction M.gone()\nend\nfunction M.same()\n  return 1\nend\nlocal function mine() end\nmine()\nreturn M\n")
+  write("u.lua", "local M = require('m')\nlocal function user()\n  M.gone()\n  return M.run(1, 2)\nend\nlocal run = 1\nlocal mine = 2\nreturn user\n")
+  write("n.md", "# One\ntext\n## Two\nM.run here\n")
+  write("old.lua", "return 1\n")
+  git("add", "."); git("commit", "-qm", "x")
+  eq(text("review_changes"), "no changes since HEAD") -- no arguments at all
+  -- several matches in one definition name it once; a doc's section; a broken regex is text
+  eq(text("search_code", { pattern = "M\\.(run|gone)\\(" }), "m.lua:\n  2: function M.run(a, b)\n  11: function M.gone()\nu.lua:\n  in user (2-5):\n    3: M.gone()\n    4: return M.run(1, 2)")
+  eq(text("search_code", { pattern = "run here", path = "*.md" }), "n.md:4 in ## Two (3): M.run here")
+  eq(text("search_code", { pattern = "gone(", path = "u.lua" }), "not a regex, searched as text\nu.lua:3 in user (2-5): M.gone()")
+  eq({ text("search_code", { pattern = "nowhere" }), text("search_code", { pattern = "x", path = "lua/u.lua" }) }, { "no line matches", "no such file: lua/u.lua; there is: u.lua" })
+  mcp.MAX = 1
+  eq(text("search_code", { pattern = "M\\.gone" }):match("[^\n]+$"), "… more (path narrows it): u.lua 1")
+  mcp.MAX = max
+  -- a signature changed, a function gone, a body changed, a local gone (its uses: its file's), a new and a deleted file
+  text("get_definition", { name = "M.run" })
+  write("m.lua", "local M = {}\nfunction M.run(a)\n" .. body .. "  return a + b\nend\nfunction M.same()\n  return 2\nend\nmine()\nreturn M\n")
+  write("new.lua", "function M.new() end\n")
+  write(".sepal/result.md", "not a change\n")
+  os.remove(dir .. "/old.lua")
+  eq(text("review_changes", {}), table.concat({ "3 files changed since HEAD, +3 −6", "check these uses, their definition changed or went:",
+    "M.run: m.lua:2 is function M.run(a), was function M.run(a, b)", "  n.md:4: M.run here", "  u.lua:4: return M.run(1, 2)",
+    "M.gone: gone from m.lua", "  u.lua:3: M.gone()", "mine: gone from m.lua, defined at u.lua:7", "  m.lua:14: mine()", "touched:",
+    "m.lua +2 −5", "  2-10: function M.run(a)", "  11-13: function M.same()", "old.lua deleted −1", "new.lua new, 1 lines: M.new" }, "\n"))
+  -- asked again after the edit: its diff, then in full
+  local diff, full = text("get_definition", { name = "M.run" }), text("get_definition", { name = "M.run" })
+  eq({ diff:match("^[^\n]+"), diff:find("\n-function M.run(a, b)\n+function M.run(a)\n", 1, true) ~= nil, #diff < #full, full:match("^[^\n]+\n[^\n]+") },
+    { "M.run: changed since your last get_definition of it, that answer's diff: ask again for it in full", true, true, "m.lua:2-10\nfunction M.run(a)" })
+  -- one the full answer left out wasn't sent: asked again, it comes
+  local total, same = mcp.TOTAL, mcp.SAME
+  mcp.TOTAL, mcp.SAME = 2, 0
+  local cut = text("get_definition", { name = "M.run M.same" })
+  mcp.TOTAL = total
+  eq({ cut:match("[^\n]+$"), text("get_definition", { name = "M.same" }) }, { "… the answer is full: ask again for: M.same", "m.lua:11-13\nfunction M.same()\n  return 2\nend" })
+  -- a C signature: its own line is no use of it; a path git would quote
+  write("ñ.c", "int add(int a)\n{\n  return a;\n}\nint two(void) { return add(2); }\n")
+  git("add", "ñ.c"); git("commit", "-qm", "c")
+  write("ñ.c", "int add(int a, int b)\n{\n  return a;\n}\nint two(void) { return add(2); }\n")
+  eq(text("review_changes", { path = "ñ.c" }), "1 file changed since HEAD, +1 −1\ncheck these uses, their definition changed or went:\n"
+    .. "add: ñ.c:1 is int add(int a, int b), was int add(int a)\n  ñ.c:5: int two(void) { return add(2); }\ntouched:\nñ.c +1 −1\n  1-4: int add(int a, int b)")
+  mcp.SAME, mcp.cwd = same, was
+end)
+
 test("mcp: every function this repo's outlines list is found by get_definition at its line", function()
   local mcp = require("sepal.transport.mcp")
   local cwd, short = mcp.cwd, mcp.SHORT
@@ -3957,6 +4017,8 @@ test("mcp tools/list: every listed tool called, its filters, strict arguments, c
     outline_file = { { path = "g.lua" }, "g.lua: 5 lines, short: all of it" },
     find_symbol = { { name = "greet" }, "defined:\ng.lua:2: function M.greet(name)" },
     get_definition = { { name = "greet", path = "g.lua" }, "g.lua:2-4\nfunction M.greet(name)" },
+    search_code = { { pattern = "return \\w+", path = "g.lua" }, "g.lua:\n  3 in M.greet (2-4): return name\n  5: return M" },
+    review_changes = { { path = "g.lua" }, "1 file changed since HEAD, +5 −0\ng.lua new, 5 lines: M.greet" },
   }
   local function calls(names, extra)
     local msgs = {}
@@ -3978,7 +4040,7 @@ test("mcp tools/list: every listed tool called, its filters, strict arguments, c
     eq(t.annotations, { readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false }, t.name)
     described[t.name] = true
   end
-  eq(vim.tbl_keys(CASES), vim.tbl_keys(described), "a tool listed without a case here, or a case for none")
+  eq(vim.fn.sort(vim.tbl_keys(CASES)), vim.fn.sort(vim.tbl_keys(described)), "a tool listed without a case here, or a case for none")
   for i, n in ipairs(listed) do
     local r = got[10 + i].result
     eq({ r.isError, r.content[1].text:sub(1, #CASES[n][2]) }, { false, CASES[n][2] }, n)

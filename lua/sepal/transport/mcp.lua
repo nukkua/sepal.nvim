@@ -39,11 +39,12 @@ local function about(s, word)
   return "…" .. cut(s:sub(from), 120)
 end
 -- s as valid UTF-8: a file in another encoding (read as latin1) mustn't break the answer's JSON
+-- (LPeg: every file read and every grep passes here, and Lua patterns took 30 times as long)
+local R = vim.lpeg.R
+local TAIL = R("\128\191")
+local VALID = (R("\0\127") ^ 1 + R("\194\223") * TAIL + R("\224\239") * TAIL * TAIL + R("\240\244") * TAIL * TAIL * TAIL) ^ 0 * -1
 local function utf8(s)
-  if not s:find("[\128-\255]") then return s end
-  local rest = s:gsub("[\194-\223][\128-\191]", ""):gsub("[\224-\239][\128-\191][\128-\191]", "")
-    :gsub("[\240-\244][\128-\191][\128-\191][\128-\191]", "")
-  if not rest:find("[\128-\255]") then return s end
+  if VALID:match(s) then return s end
   return vim.iconv(s, "latin1", "utf-8") or (s:gsub("[\128-\255]", "?"))
 end
 -- the repo-relative paths this session asked about or was shown: a capped list puts them first
@@ -573,15 +574,24 @@ local function range(c, file, row)
   local best
   local function walk(node, level)
     if level > DEEP then return end
-    for i = 0, node:named_child_count() - 1 do
+    -- the first child ending at row or after, by halves: named_child(i) counts from the first one, a long file has hundreds
+    local n = node:named_child_count()
+    local from, to = 0, n
+    while from < to do
+      local mid = math.floor((from + to) / 2)
+      local _, _, er = node:named_child(mid):range()
+      if er < row then from = mid + 1 else to = mid end
+    end
+    for i = from, n - 1 do
       local child = node:named_child(i)
       local sr, sc, er = child:range()
-      if sr <= row and row <= er and definition(child:type()) then
+      if sr > row then return end
+      if definition(child:type()) then
         if not best or sr ~= best[1] then best = { sr, er, sc, child } end
         walk(child, level + 1)
         return
       end
-      if sr <= row and row <= er then walk(child, level + 1) end
+      walk(child, level + 1)
     end
   end
   walk(top, 0)

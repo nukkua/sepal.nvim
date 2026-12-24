@@ -4230,6 +4230,24 @@ test("a claude-agent-acp run is told its context and quota left by a hook, unles
     vim.wait(5000, function() return hook("{}") == nil end, 20)
     eq(hook("{}"), nil) -- its file went with the agent
   end)
+
+  -- the panel's header shows the plan's session and week, also with the hook off, until they reset
+  local panel = require("sepal.panel")
+  local function limits(resets)
+    use(claude)
+    vim.env[OWN] = "off"
+    vim.env.SEPAL_QUOTA = ('{"pools":[{"poolId":"plan","meters":[{"meterId":"five_hour","usedPercent":62.3,"resetsAt":"%s"},'
+      .. '{"meterId":"seven_day","usedPercent":91}]},{"poolId":"seven_day_opus","meters":[{"meterId":"seven_day","usedPercent":10}]}]}'):format(resets)
+    run({ "Goal: limits" })
+    panel.render()
+    return panel_lines()[3]
+  end
+  vim.cmd("Sepal panel")
+  eq(limits("2999-01-01T00:00:00.000Z"), " claude session 37% left · week 9% left")
+  assert(vim.tbl_contains(hl_on(panel_lines()[3]), "SepalError"), "a nearly used up week is red")
+  eq(limits("2020-01-01T00:00:00.000Z"), " claude week 9% left")
+  vim.cmd("Sepal panel")
+  panel.quota = {}
   C.agents, vim.env[OWN] = agents, own
   reset(); clean()
 end)

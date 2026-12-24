@@ -467,6 +467,10 @@ run = function(e, prompt, wt)
         M.stop(e)
       end
       inbox.render_soon()
+    elseif t == "quota" then
+      local panel = require("sepal.panel")
+      for _, k in ipairs({ "session", "week" }) do panel.quota[k] = ev[k] or panel.quota[k] end
+      inbox.render_soon()
     elseif t == "permission" then permission(ev)
     elseif t == "turn_end" then ended(ev.reason, ev.error)
     elseif t == "exit" then

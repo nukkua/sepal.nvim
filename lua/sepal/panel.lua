@@ -47,6 +47,7 @@ local HINT = {
   swarmed = "its tasks below · v in :Sepal inbox verifies",
 }
 M.HINT, M.COUNTS = HINT, COUNTS -- tests check every status has a hint
+M.quota = {} -- session, week: the Claude plan's limits as its last run said (a transport's quota event)
 -- the provider's logo, by what its model is called; icons = { claude = "…", … } in setup changes them
 local PROVIDERS = {
   { "devin", "❖", { "fusion", "swe" }, "SepalDim" }, -- first: fusion names contain "claude"/"opus"
@@ -370,6 +371,18 @@ function M.render()
     local text = " " .. p .. (n > 1 and "% · fullest of " .. n .. ": " or "% context · ")
     header[#header + 1] = { { " ", "Normal" }, full, empty,
       { (text .. inbox.fit(fullest.title or "", width - dw(" ") - 10 - dw(text))):gsub("%s+$", ""), hl } }
+  end
+  local quota = { { " ", "Normal" } }
+  for _, k in ipairs({ "session", "week" }) do
+    local q = M.quota[k]
+    if q and not (q.resets and q.resets <= os.date("!%Y-%m-%dT%H:%M:%S", now)) then -- once reset, unknown till the next run
+      if #quota > 1 then quota[#quota + 1] = { " · ", "SepalDim" } end
+      quota[#quota + 1] = { ("%s %d%% left"):format(k, math.max(100 - q.used, 0)), (select(3, cells(q.used))) }
+    end
+  end
+  if #quota > 1 then
+    table.insert(quota, 2, { "claude ", "SepalDim" })
+    header[#header + 1] = quota
   end
   header[#header + 1] = { { " ", "Normal" }, { "o watch · q close", "SepalDim" } }
   header[#header + 1] = { { " " .. string.rep("─", width - 2), "SepalDim" } }

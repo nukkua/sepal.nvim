@@ -54,13 +54,13 @@ local WRAPPER = vim.fs.joinpath(DIR, "../../../pi/pi")
 -- Claude Code's own counter ($CLAUDE_CODE_TOTAL_TOKENS_REMINDER, undocumented): that one starts at 15M
 -- whatever the window and stays at 0 after a compaction. Set it, "off" too, and sepal adds nothing
 local OWN = "CLAUDE_CODE_TOTAL_TOKENS_REMINDER"
-local function counted(agent)
-  if vim.env[OWN] or (agent.env or {})[OWN] then return false end
+local function claude(agent)
   for _, a in ipairs(require("sepal.transport").argv(agent.cmd)) do -- npx's too: "@agentclientprotocol/claude-agent-acp"
     if vim.fs.basename(a):match("^claude%-agent%-acp") then return true end
   end
   return false
 end
+local function counted(agent) return not (vim.env[OWN] or (agent.env or {})[OWN]) and claude(agent) end
 -- the session's _meta: the hooks that print file. A subagent's calls (agent_id in the hook's input) have
 -- their own window: nothing for them
 local function hooks(file)
@@ -86,6 +86,20 @@ local function left(usage, quota)
     end
   end
   return vim.json.encode({ hookSpecificOutput = { hookEventName = "PostToolBatch", additionalContext = table.concat(out, " · ") } })
+end
+-- the plan's session (5-hour) and week limits of a quota/status_update, for the panel
+local WINDOWS = { five_hour = "session", seven_day = "week" }
+local function limits(quota)
+  local ev = { type = "quota" }
+  for _, p in ipairs(type(quota.pools) == "table" and quota.pools or {}) do
+    for _, m in ipairs(p.poolId == "plan" and type(p.meters) == "table" and p.meters or {}) do
+      local k = WINDOWS[m.meterId]
+      if k and type(m.usedPercent) == "number" then
+        ev[k] = { used = m.usedPercent, resets = type(m.resetsAt) == "string" and m.resetsAt or nil }
+      end
+    end
+  end
+  return ev
 end
 local function env(agent)
   if counted(agent) then return vim.tbl_extend("force", { [OWN] = "off" }, agent.env or {}) end
@@ -163,7 +177,11 @@ function M.start(o)
   rpc, why = require("sepal.transport.jsonrpc").start(require("sepal.transport").argv(agent.cmd), o.cwd or o.spawn, {
     on_notify = function(method, params)
       if method == "session/update" and type(params) == "table" then update(params.update)
-      elseif method == "quota/status_update" and type(params) == "table" then quota = params; tell() end
+      elseif method == "quota/status_update" and type(params) == "table" then
+        quota = params
+        tell()
+        if claude(agent) then emit(limits(params)) end
+      end
     end,
     on_request = function(method, params, reply)
       if method ~= "session/request_permission" or type(params) ~= "table" then

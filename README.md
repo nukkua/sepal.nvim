@@ -678,6 +678,13 @@ An ACP agent's `usage_update` (`used` against `size`, the model's window); with 
 size there is no bar, only the count: `42k · no limit: the agent reported none`. A `term` agent
 reports none.
 
+### Claude's limits
+
+The panel header also shows what your Claude plan has left, for the session (its 5-hour limit) and the week:
+`claude session 87% left · week 85% left`, amber once 70% is used and red at 90%. Claude Code reports them while a
+task runs (never with an API key), so the line appears with the first Claude run after Neovim starts, stays as the
+last run left it, and drops a limit once it resets.
+
 Nothing shows until the agent reports its first usage. The last count stays on the card (and in the
 inbox store) after the task finishes.
 

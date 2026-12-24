@@ -10,7 +10,8 @@
 -- Events (ev.type): started { session_id?, model? }, message { text } (a chunk), thought { text }
 -- (a chunk of its thinking: the chat's, not the reply's), tool { id, title,
 -- kind, status, paths }, permission { title, kind, paths, options, respond(kind?) },
--- usage { used, size, cost? }, turn_end { reason, error? }, exit { code, stderr }. A transport may
+-- usage { used, size, cost? }, quota { session?, week? } (the plan's limits, each { used (percent),
+-- resets? (UTC, ISO 8601) }), turn_end { reason, error? }, exit { code, stderr }. A transport may
 -- leave any out but turn_end and exit; the core does without the rest.
 
 local M = {}

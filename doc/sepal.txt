@@ -198,8 +198,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              indentation without a parser for it; a file of 120
              lines or fewer comes whole; a doc without definitions
              lists its markdown headings or vimdoc tags; past 200
-             entries it gives the `path:<line>` to continue from)
-             and maps a directory: its files with their line counts
+             entries it gives the `path:<line>` to continue from),
+             gives the lines of `path:10-40,90-120` and maps a directory: its files with their line counts
              and top-level names,
              `find_symbol` where a name is defined and used, each
              use with the function it's in (`M.acquire > done`:
@@ -215,12 +215,15 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              several names or paths a call. `search_code` greps a
              Perl regex (`path`: files, directories or globs) and
              says which definition or doc section each match is
-             in, with its lines. `review_changes` sums up the
+             in, with its lines (too many: some of every file, and
+             the `path:<line>` to go on from). `review_changes` sums up the
              uncommitted changes as the definitions they touch,
              after the uses left to check: those of a definition
              whose signature changed or that is gone, but for the
              lines you changed (by name, so
-             another's of the same name may be among them). A cut
+             another's of the same name may be among them; a Lua
+             local's only where it was in scope, a bare name's not
+             in comments). A cut
              list puts the session's files first, tests and docs
              last; an answer unchanged since its last time is a
              line, one that changed a little its diff, either in

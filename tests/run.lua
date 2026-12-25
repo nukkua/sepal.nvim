@@ -4076,7 +4076,7 @@ test("mcp: definitions name where they're used, capped lists rank, an unchanged 
   local max = mcp.MAX
   mcp.MAX = 1
   local ranked, fits = mcp.search("zed", {}), (function() mcp.MAX = max; return mcp.symbols("zed") end)()
-  eq({ ranked:match("^[^\n]*\n[^\n]*"), fits }, { "src/z.lua:1: zed()\n… more: doc/z.md 1", "used (2):\ndoc/z.md:1: zed\nsrc/z.lua:1: zed()" })
+  eq({ ranked:match("^[^\n]*\n[^\n]*"), fits }, { "src/z.lua:1: zed()\n… more (path:<line> goes on from it): doc/z.md:1 (1)", "used (2):\ndoc/z.md:1: zed\nsrc/z.lua:1: zed()" })
   local function call() return mcp.handle({ id = 1, method = "tools/call", params = { name = "get_definition", arguments = { name = "helper" } } }).result.content[1].text end
   local same = mcp.SAME
   mcp.SAME = 0
@@ -4226,7 +4226,7 @@ test("mcp: search_code says where a match is, review_changes the uses an edit le
   eq(text("search_code", { pattern = "gone(", path = "u.lua" }), "not a regex, searched as text\nu.lua:3 in user (2-5): M.gone()")
   eq({ text("search_code", { pattern = "nowhere" }), text("search_code", { pattern = "x", path = "lua/u.lua" }) }, { "no line matches", "no such file: lua/u.lua; there is: u.lua" })
   mcp.MAX = 1
-  eq(text("search_code", { pattern = "M\\.gone" }):match("[^\n]+$"), "… more: u.lua 1")
+  eq(text("search_code", { pattern = "M\\.gone" }):match("[^\n]+$"), "… more (path:<line> goes on from it): u.lua:3 (1)")
   mcp.MAX = max
   -- a name find_symbol just listed: its lines once; not when the pattern matches more, or a file changed since
   local min = mcp.SAME
@@ -4273,6 +4273,47 @@ test("mcp: search_code says where a match is, review_changes the uses an edit le
   mcp.SAME, mcp.cwd = same, was
 end)
 
+test("mcp: ranges of lines, a cut search shows every file and goes on, near names, review_changes tells same names apart", function()
+  local mcp = require("sepal.transport.mcp")
+  local was, max, total = mcp.cwd, mcp.MAX, mcp.TOTAL
+  local dir = vim.fs.joinpath(T, "mcpranges")
+  vim.fn.mkdir(dir, "p")
+  local function write(p, ...) local f = assert(io.open(dir .. "/" .. p, "w")); f:write(table.concat({ ... }, "\n"), "\n"); f:close() end
+  local function git(...) assert(vim.system({ "git", "-c", "user.name=t", "-c", "user.email=t@t", ... }, { cwd = dir }):wait().code == 0) end
+  local function text(name, args) return mcp.handle({ id = 1, method = "tools/call", params = { name = name, arguments = args } }).result.content[1].text end
+  git("init", "-q")
+  mcp.cwd = dir
+  write("a.lua", "hit 1", "hit 2", "hit 3", "hit 4", "hit 5")
+  write("b.lua", "x", "hit b")
+  -- several ranges of several files; one past the end, one too long
+  eq(text("outline_file", { path = "a.lua:1-2,4 b.lua:2-9" }), "a.lua:1-2\nhit 1\nhit 2\n\na.lua:4-4\nhit 4\n\nb.lua:2-2\nhit b")
+  eq({ mcp.outline("a.lua:9-12") }, { nil, "a.lua: no such lines, it has 5" })
+  mcp.TOTAL = 4
+  eq(mcp.outline("a.lua:2-"), "a.lua:2-3\nhit 2\nhit 3\n… 2 more lines: outline_file a.lua:4-5")
+  mcp.TOTAL, mcp.MAX = total, 3
+  eq(mcp.search("hit", {}), "a.lua:\n  1: hit 1\n  2: hit 2\nb.lua:2: hit b\n… more (path:<line> goes on from it): a.lua:3 (3)")
+  eq(mcp.search("hit", { path = "a.lua:3" }), "a.lua:\n  3: hit 3\n  4: hit 4\n  5: hit 5")
+  mcp.MAX = max
+  write("git.lua", "function M.stat_bg()", "end")
+  write("t.lua", "local function stat()", "end")
+  eq(mcp.definition("M.stat", { path = "git.lua" }), "stat: no definition in git.lua, near it there: M.stat_bg (1); defined at: t.lua:1")
+  eq(mcp.definition("M.stat"), "no M.stat; near it: M.stat_bg. Others named stat:\nt.lua:1-2\nlocal function stat()\nend")
+  -- one's local gone, another's of the name; two functions of a name, the second changed; a comment, a field
+  local function code(event, subs, use)
+    write("r.lua", "function M.one()", "  local function event(a) return a end", "  return event(1)", "end", "function M.two()",
+      "  local function event(" .. event .. ") return b end", "  -- the event", "  x.event()", "  return event(2)", "end",
+      "function M.three()", subs, "  return " .. use, "end", "function M.four()", "  local function subs() end", "  return subs()", "end")
+  end
+  code("b", "  local function subs() end", "subs()")
+  git("add", "."); git("commit", "-qm", "x")
+  code("b, c", "  print()", "1")
+  eq(mcp.changes(""):match("\n(check.-)\ntouched"), "check these uses, their definition changed or went:\nevent: r.lua:6 is local function event(b, c) return b end, was local function event(b) return b end\n"
+    .. "  r.lua:9 in M.two (5-10): return event(2)\nchanged or gone, no use left to check: subs")
+  code("b", "  print()", "subs()") -- its use left behind
+  eq(mcp.changes(""):match("\n(check.-)\ntouched"), "check these uses, their definition changed or went:\nsubs: gone from r.lua, defined at r.lua:16\n  r.lua:13 in M.three (11-14): return subs()")
+  mcp.cwd = was
+end)
+
 test("mcp: a Vue file's script, whose a nested use is, a C definition, data files last, an odd encoding", function()
   local mcp = require("sepal.transport.mcp")
   local was, short = mcp.cwd, mcp.SHORT
@@ -4291,7 +4332,7 @@ test("mcp: a Vue file's script, whose a nested use is, a C definition, data file
   write("a.po", table.concat(po, "\n") .. "\n")
   write("z.lua", "error('E242: x \\233\233')\nerror('E242: é')\n") -- its first line isn't UTF-8: only that one is converted
   eq(mcp.search("E242", {}), "z.lua:\n  1: error('E242: x \\233é')\n  2: error('E242: é')\na.po:\n"
-    .. '  2: msgid "E242: x1"\n  3: msgid "E242: x2"\n  4: msgid "E242: x3"\n  5: msgid "E242: x4"\n  6: msgid "E242: x5"\n… more: a.po 3')
+    .. '  2: msgid "E242: x1"\n  3: msgid "E242: x2"\n  4: msgid "E242: x3"\n  5: msgid "E242: x4"\n  6: msgid "E242: x5"\n… more (path:<line> goes on from it): a.po:7 (3)')
   -- its script's definitions at their lines in the file; a template's use is one too. CI has no TypeScript parser: keywords then
   write("v.vue", '<template>\n  <b @click="pay(1)" />\n</template>\n<script>\nexport default {\n  methods: {\n    pay(n) {\n      return n\n    },\n  },\n}\n</script>\n')
   if pcall(vim.treesitter.language.add, "javascript") and vim.treesitter.language.add("javascript") then

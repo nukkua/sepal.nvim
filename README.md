@@ -402,13 +402,13 @@ dropped).
   the tools are read-only (allowed like a search; a client may run them unasked; `$SEPAL_MCP_TOOLS`, names comma-separated, narrows them; `$SEPAL_MCP_PROFILE`, a file, gets a line per call: its time, its answer's bytes and what was asked): `outline_file` lists a file's functions as `start-end: signature` (treesitter, a Vue or Svelte file's script included, or keywords and indentation without a
   parser for it; a file of 120 lines or fewer comes whole;
   a doc without definitions lists its markdown headings or vimdoc tags; past 200 entries it gives the `path:<line>` to
-  continue from) and maps a directory: its files with their line counts and top-level names, `find_symbol` where
+  continue from), gives the lines of `path:10-40,90-120` and maps a directory: its files with their line counts and top-level names, `find_symbol` where
   a name is defined and used, each use with the function it's in (`M.acquire > done`: a local one's owner too), `get_definition` a name's full source (both need a git repo, and see new files that aren't ignored) (`M.name` picks `M`'s; a long
   class comes as its members' signatures; past 5 of a name, 3 and the rest's lines to pick from) and the definitions using it with the lines that do (`callers: true`: their source too, a long one's around the use, then every other line with the name, and that it's all of them when it is), so it reads less of a long file; each
   takes several names or paths in one call. `search_code` greps a Perl regex (`path`: files, directories or globs) and
-  says which definition or doc section each match is in, with its lines; `review_changes` sums up the uncommitted changes as the
+  says which definition or doc section each match is in, with its lines (too many: some of every file, and the `path:<line>` to go on from); `review_changes` sums up the uncommitted changes as the
   definitions they touch, after the uses left to check: those of a definition whose signature changed or that is gone, but for the lines you changed
-  (by name, so another's of the same name may be among them). A cut list puts the files the session asked about first, tests and docs
+  (by name, so another's of the same name may be among them; a Lua local's only where it was in scope, a bare name's not in comments). A cut list puts the files the session asked about first, tests and docs
   last; an answer unchanged since its last time is a line instead, one that changed a little its diff, and either in full when asked once more; a miss names
   what is near it (the file elsewhere, the names like it). A repo with 150 KB of text or less skips these search tools, not `delegate`: a grep is as cheap there
   (`$SEPAL_MCP_TOOLS` offers those it names anyway).

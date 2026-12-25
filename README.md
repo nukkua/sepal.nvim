@@ -133,6 +133,7 @@ The top line lists the inbox's keys; on a task it shows only those that do somet
 is a buffer's: `u`, `za`, `q` work as anywhere in vim.
 
 The inbox is edited like a buffer, as in oil.nvim: `dd` a task's line (it takes the lines under it too) and `:w` drops it (running tasks stay),
+Only the selected task is dropped, even if another row looks the same.
 `u` before `:w` takes it back. Copy a line (`yyp`) and `:w` opens a new task with that task's text,
 to add to and send. Several copies open their drafts one after another, each once the one before is
 sent or discarded. For a ready, landed, check-failed, needs-you or stopped task with a chat, edit a

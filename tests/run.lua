@@ -1431,6 +1431,26 @@ test("the inbox is edited like oil: dd drops on :w, u takes it back, yyp opens a
   vim.cmd("close")
 end)
 
+test("inbox dd drops the selected task among identical rows", function()
+  local root, time = T .. "/duplicate-rows", os.time()
+  local first = { root = root, id = "first", title = "same", task = "Goal: same", status = "ready", time = time }
+  local second = vim.tbl_extend("force", first, { id = "second" })
+  inbox.add(first)
+  inbox.add(second)
+  inbox.open(root)
+  local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+  eq(lines[3], lines[4])
+  vim.api.nvim_win_set_cursor(0, { 4, 0 })
+  eq(inbox.current().id, "first")
+  vim.cmd("normal dd")
+  vim.cmd("normal u")
+  vim.api.nvim_win_set_cursor(0, { 4, 0 })
+  vim.cmd("normal dd")
+  vim.cmd("write")
+  vim.cmd("close")
+  eq(vim.tbl_map(function(e) return e.id end, inbox.list(root)), { "second" })
+end)
+
 test("a task's chat is saved as soon as it starts: o and r still work after a quit mid-run", function()
   clean(); reset()
   vim.env.SEPAL_HOLD = "1"

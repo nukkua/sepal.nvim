@@ -59,11 +59,12 @@ local jobs = {}
 local queue = {} -- { e, prompt, from } waiting for a free slot (max_running), oldest first
 local landing = {} -- id -> "being landed"/"being taken back": its plan runs off the main loop
 -- every slot taken: a read-only run doesn't take one (no worktree)
-local function full()
+local function slots()
   local n = 0
-  for _, j in pairs(jobs) do if not j.btw then n = n + 1 end end
-  return C().max_running and n >= C().max_running
+  for _, j in pairs(jobs) do if not j.btw then n = n + (j.width or 1) end end
+  return math.max(0, (C().max_running or math.huge) - n)
 end
+local function full() return slots() == 0 end
 
 -- the first non-empty line of s, cut to n characters
 local function first(s, n)
@@ -364,8 +365,10 @@ run = function(e, prompt, wt)
   end
   local h = j.handle -- a warm start (see warm): its session opens on wt, its events come here
   local timer, t0 = vim.uv.new_timer(), vim.uv.now()
+  local stop_delegate
   local function close()
-    over, j.asking = true, nil
+    over, j.asking, j.pending, j.socket = true, nil, nil, nil
+    if stop_delegate then stop_delegate() end
     timer:stop(); timer:close()
     if h then h.close() end
     j.handle = nil -- this turn's process is gone: a later one (a retry) starts its own
@@ -404,20 +407,35 @@ run = function(e, prompt, wt)
   local function readable(paths)
     for _, r in ipairs(reads) do if within(paths, r) then return true end end
   end
-  local function permission(ev)
+  local function permission(ev, dir, read_only)
     local verdict -- allow, reject, nil: you answer it
     local p = C().permissions or "worktree"
-    if ro and (SAFE[ev.kind] or within(ev.paths, wt .. "/" .. contract.DIR)) then verdict = "allow"
-    elseif ro and WRITE[ev.kind] then verdict = "reject" -- a read-only run writes to .sepal/ only
-    elseif p == "allow" or p == "worktree" and (within(ev.paths, wt) or ev.kind == "read" and readable(ev.paths)) then verdict = "allow" end
+    if read_only and (SAFE[ev.kind] or within(ev.paths, dir .. "/" .. contract.DIR)) then verdict = "allow"
+    elseif read_only and WRITE[ev.kind] then verdict = "reject" -- a read-only run writes to .sepal/ only
+    elseif p == "allow" or p == "worktree" and (within(ev.paths, dir) or ev.kind == "read" and readable(ev.paths)) then verdict = "allow" end
     -- a read-only run's other asks (a shell command, …) follow `permissions` like a feat's
     if ev.respond and verdict then
       local id = option(ev.options, verdict)
       if id or verdict == "reject" then return ev.respond(id) end -- no reject option: cancelled
     end
+    if j.asking then -- parallel subagents can ask while you're answering the first one
+      j.pending = j.pending or {}
+      table.insert(j.pending, ev)
+      return
+    end
     j.asking, e.activity = ev, "needs you"
     inbox.render()
     notify("▲ " .. e.title .. ": " .. tostring(ev.title) .. (ev.respond and " · a in :Sepal inbox answers" or " · :Sepal open"), WARN)
+  end
+  local delegated, costs = 0, {}
+  local function dollars(ev)
+    return type(ev.cost) == "table" and ev.cost.currency == "USD" and tonumber(ev.cost.amount) or nil
+  end
+  local function budget(cost)
+    if C().budget and cost and cost > C().budget and not j.stopped then
+      notify(("▲ %s: spent $%.2f, over budget ($%.2f): stopped, what it did is kept · c continues"):format(e.title, cost, C().budget), WARN)
+      M.stop(e)
+    end
   end
   local function event(ev)
     if over then return end
@@ -457,23 +475,20 @@ run = function(e, prompt, wt)
       -- pi-acp sends an update per streamed argument and output chunk: redraw only when the line changes
       if e.activity ~= was then inbox.render_soon() end
     elseif t == "usage" then
-      local cost = type(ev.cost) == "table" and ev.cost.currency == "USD" and tonumber(ev.cost.amount)
+      local cost = dollars(ev)
       if cost then -- ACP's is the session's so far: a resumed session (a retry, r, c) adds only what's new
         -- shortcut: a lower one is taken as the agent counting again from 0; one that restarts and climbs past the old total undercounts
         if cost < (e.session_cost or 0) then e.session_cost = 0 end
         e.cost, e.session_cost = (e.cost or 0) - (e.session_cost or 0) + cost, cost
       end
       e.usage = { used = ev.used, limit = type(ev.size) == "number" and ev.size or nil, cost = cost or nil }
-      if C().budget and cost and cost > C().budget and not j.stopped then
-        notify(("▲ %s: spent $%.2f, over budget ($%.2f): stopped, what it did is kept · c continues"):format(e.title, cost, C().budget), WARN)
-        M.stop(e)
-      end
+      budget(cost and cost + delegated)
       inbox.render_soon()
     elseif t == "quota" then
       local panel = require("sepal.panel")
       for _, k in ipairs({ "session", "week" }) do panel.quota[k] = ev[k] or panel.quota[k] end
       inbox.render_soon()
-    elseif t == "permission" then permission(ev)
+    elseif t == "permission" then permission(ev, wt, ro)
     elseif t == "turn_end" then ended(ev.reason, ev.error)
     elseif t == "exit" then
       if j.stopped then return ended("cancelled") end -- x: what it did so far is kept
@@ -482,6 +497,36 @@ run = function(e, prompt, wt)
       finish(e, wt, "error", { error = sent and "the agent quit before it was done (exit " .. tostring(ev.code) .. ")"
         or "the agent didn't start: " .. (why or ("exit " .. tostring(ev.code))) })
     end
+  end
+  if not ro and transport(e) == "acp" then
+    j.socket = j.socket or vim.fn.tempname()
+    stop_delegate = require("sepal.delegate").listen(j.socket, { root = e.root, cwd = wt, agent = agent_of(e), model = model_name(e),
+      reserve = function(n)
+        -- The waiting parent lends its own slot, even with max_running = 1. Reserve the rest before snapshotting.
+        local previous = j.width or 1
+        j.width = 1
+        local width = math.min(n, 1 + slots())
+        j.width = math.max(1, width)
+        for _ = j.width + 1, previous do vim.schedule(M._next) end
+        return width
+      end,
+      event = function(ev, dir, read_only, task)
+        if ev.type == "started" then
+          said("\n↳ " .. (ev.model or "subagent") .. ": " .. first(task, 100) .. "\n")
+        elseif ev.type == "permission" then permission(ev, dir, read_only)
+        elseif ev.type == "usage" then
+          -- A child has its own session counter and context window. Only its spend adds to ours.
+          local cost = dollars(ev)
+          if not cost then return end
+          local delta = cost - (costs[dir] or 0)
+          costs[dir], delegated, e.cost = cost, delegated + delta, (e.cost or 0) + delta
+          budget((e.session_cost or 0) + delegated)
+        elseif ev.type == "quota" then event(ev)
+        elseif ev.type == "tool" and not j.asking then
+          e.activity = "subagent: " .. ev.title:gsub(vim.pesc(dir .. "/"), "")
+          inbox.render_soon()
+        end
+      end })
   end
   local err
   if h then
@@ -492,7 +537,7 @@ run = function(e, prompt, wt)
     h.open(wt) -- its session, now that the worktree is there and prepared
   else
     h, err = require("sepal.transport").start(transport(e), { cwd = wt, agent = agent_of(e), model = model_name(e), readonly = ro,
-      resume = e.session, on_event = event })
+      resume = e.session, delegate = j.socket, on_event = event })
     if not h then
       close()
       return finish(e, wt, "error", { error = err })
@@ -502,6 +547,7 @@ run = function(e, prompt, wt)
   j.job = { kill = function()
     if over then return end
     j.stopped = true
+    if stop_delegate then stop_delegate() end
     h.cancel()
     vim.defer_fn(function() if not over then h.close() end end, 3000) -- it didn't end its turn: its process goes
   end }
@@ -521,8 +567,10 @@ function M.answer(e)
   if not ev.respond then return M.open(e) end -- a terminal: answered there
   vim.ui.select(ev.options, { prompt = e.title .. ": " .. tostring(ev.title), format_item = function(o) return o.name or o.kind end }, function(o)
     if not o or j.asking ~= ev then return end
-    j.asking, e.activity = nil, nil
+    j.asking = j.pending and table.remove(j.pending, 1)
+    e.activity = j.asking and "needs you" or nil
     ev.respond(o.id)
+    if j.asking then notify("▲ " .. e.title .. ": " .. j.asking.title .. " · a in :Sepal inbox answers", WARN) end
     inbox.render()
   end)
 end
@@ -533,8 +581,9 @@ end
 local function warm(e)
   local j = jobs[e.id]
   if transport(e) ~= "acp" or not j then return end
+  if not readonly(e.kind) then j.socket = vim.fn.tempname() end
   local h = require("sepal.transport").start("acp", { spawn = e.root, agent = agent_of(e), model = model_name(e),
-    readonly = readonly(e.kind), resume = e.session,
+    readonly = readonly(e.kind), resume = e.session, delegate = j.socket,
     on_event = function(ev)
       if j.on_event then return j.on_event(ev) end
       j.events[#j.events + 1] = ev -- run() replays them

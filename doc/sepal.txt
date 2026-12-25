@@ -30,9 +30,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
    vim.keymap.set({ "n", "x" }, "<leader>as", ":Sepal task<cr>")
    vim.keymap.set("n", "<leader>ai", "<cmd>Sepal inbox<cr>")
 <
-2. Select the code you mean (or don't) and press <leader>as. Pick `s`
-   swarm (a bigger job, as tasks), `f` feat, `b` btw (a question) or
-   `g` guide. For a feat, "Done when:" is a shell check, e.g. `make test`.
+2. Select the code you mean (or don't) and press <leader>as. Pick `n`
+   new task (a change of any size), `b` btw (a question) or `g` guide.
+   For a new task (feat), "Done when:" is a shell check, e.g. `make test`.
 3. <c-c><c-c> sends it. Keep working; more tasks run in parallel.
 4. "✔ landed: …" means it passed the check and is in your files, unstaged.
    The "·" lines under it are the decisions the agent made alone: read them.
@@ -140,6 +140,13 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              task on (unset: the planner's; on a ready or landed task `v`
              asks which model, set it to skip the question). Set, a swarm
              is also verified by itself once its tasks have landed.
+             `delegate`: map difficulty to |sepal-agents| keys, names or
+             model IDs. Example with DeepSeek on d and Opus on o: >lua
+               models = { delegate = { easy = "d", medium = "d", hard = "o" } }
+<            The agent rates each part instead of picking a model.
+             Missing difficulty means easy. This also routes the explicit
+             swarm planner's picks; `m` still changes them. Without a
+             mapping, MCP subagents use their parent's agent.
                                                              *sepal-agents*
 `agents`     the agents :Sepal task asks you to pick from after the kind
              by its `key` (unset: 1, 2… its place in the list), each
@@ -162,7 +169,22 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              its `transport`.
              `transport = "acp"` (default): an Agent Client Protocol adapter
              (protocol version 1). It works in the worktree with its own
-             tools and sepal's MCP server's (allowed like a search):
+             tools and sepal's MCP server's. In a writable task, even
+             in a small repo, the agent is asked to handle a focused
+             change itself and call `delegate` for complex work or
+             independent parts. It sends a `task` or up to 16 `tasks`.
+             Independent parts run in parallel, each in a fresh chat
+             and checkout. `after: [1, 2]` waits for parts 1 and 2
+             and sees their changes. A failed part skips its dependents.
+             The caller gets brief results in order (about 4 KB total),
+             not the workers' chats. `o` shows who took each part.
+             Read-only unless `edit: true`: non-conflicting successful
+             edits go into the task's worktree. One check, diff and undo.
+             The caller lends its slot (`max_running = 1`: sequential).
+             Workers share its timeout, permissions and reported-cost
+             budget. Stopping the task stops its workers too.
+             No delegation by subagents, read-only
+             sessions or terminal agents. The other tools are searches:
              `outline_file` lists a file's functions as
              `start-end: signature` (treesitter, a Vue or Svelte
              file's script included, or keywords and
@@ -196,10 +218,10 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              last; an answer unchanged since its last time is a
              line, one that changed a little its diff, either in
              full when asked once more; a miss names what is near it (the
-             file elsewhere, the names like it). All are
-             read-only; `$SEPAL_MCP_TOOLS` (names, comma-separated)
-             narrows them, and offers them in a repo with 150 KB of
-             text or less, which gets none otherwise (a grep is as
+             file elsewhere, the names like it). Searches are read-only.
+             `$SEPAL_MCP_TOOLS` (names, comma-separated) narrows all
+             tools and offers searches even in a repo with 150 KB of
+             text or less, which skips them otherwise (a grep is as
              cheap there); `$SEPAL_MCP_PROFILE` (a file) gets a line
              per call: its time, its answer's bytes and what was
              asked. pi never starts a
@@ -341,8 +363,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 
                                                                       *:Sepal*
 :[range]Sepal [task]
-                  First pick its kind: `s` swarm, `f` feat (below), `b` btw
-                  or `g` guide; each kind's line says what it does. A btw
+                  Pick `n` new task (also the old `f` key), `b` btw
+                  or `g` guide. The agent decides when to delegate
+                  (|sepal-agents|); you needn't plan first. A btw
                   is a question about the project,
                   answered on the `btw` model (|sepal-models|), read-only
                   in a throwaway worktree of your work tree (no `prepare`),
@@ -352,12 +375,14 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   it, r asks a follow-up. `g` guide: a btw that answers
                   with an implementation guide (steps with where, what,
                   why, watch out; verification; open decisions) for you
-                  to write the code from. `s` swarm: the feat template, or
+                  to write the code from. The old `s` shortcut still
+                  opens an explicit swarm plan: the feat template, or
                   just an idea and Files: with |sepal-task_sharpen| set.
                   The agent (read-only, like a
                   btw, on the `orchestrate` model) plans the job as tasks:
-                  how many, what each does, its check, and the model for
-                  each from your |sepal-agents|' models or the default (sepal
+                  how many, what each does, its check, and its difficulty
+                  (with `models.delegate`) or model from |sepal-agents|
+                  or the default (sepal
                   checks the plan: a model none of your agents has runs on
                   the default, said in its assumptions).
                   A multi-task swarm waits in the inbox as `planned`
@@ -383,7 +408,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   A plan with only one task doesn't wait for
                   `s`: the task starts at once, landing the same way. <CR>
                   picks the kind (and agent) picked last again, marked
-                  with ●. Any other key cancels. With a draft open, it goes to the draft.
+                  with ● (initially a new task). With a draft open, it goes to the draft.
                   To try it by hand: `nvim -u tests/demo.lua` (a throwaway
                   repo, a fake agent that plans two tasks), or
                   `SEPAL_DEMO_REAL=1 nvim -u tests/demo.lua` uses Claude's

@@ -52,10 +52,10 @@ end
 local function acp() return read(T .. "/acp") or "" end
 local function prompts() return read(T .. "/prompts") or "" end
 local function reset()
-  for _, f in ipairs({ "acp", "prompts", "cwd", "outcomes", "startup", "pid", "mcp", "pi", "countdown", "meta", "cost" }) do os.remove(T .. "/" .. f) end
+  for _, f in ipairs({ "acp", "prompts", "cwd", "outcomes", "startup", "pid", "mcp", "pi", "countdown", "meta", "cost", "delegated" }) do os.remove(T .. "/" .. f) end
   for _, f in ipairs(vim.fn.glob(T .. "/go-*", false, true)) do os.remove(f) end
   for _, k in ipairs({ "SEPAL_EDIT", "SEPAL_FIX", "SEPAL_HOLD", "SEPAL_FAIL", "SEPAL_ASK", "SEPAL_REPLY", "SEPAL_USAGE", "SEPAL_QUOTA",
-    "SEPAL_ACP_ASK", "SEPAL_ACP_TOOL", "SEPAL_ACP_ROGUE", "SEPAL_ACP_RESULT", "SEPAL_ACP_PLAN", "SEPAL_ACP_VERDICT", "SEPAL_ACP_NOLOAD",
+    "SEPAL_ACP_ASK", "SEPAL_ACP_TOOL", "SEPAL_ACP_DELEGATE", "SEPAL_ACP_ROGUE", "SEPAL_ACP_RESULT", "SEPAL_ACP_PLAN", "SEPAL_ACP_VERDICT", "SEPAL_ACP_NOLOAD",
     "SEPAL_ACP_VERSION", "SEPAL_ACP_NOMODELS", "SEPAL_ACP_LOADFAIL", "SEPAL_ACP_REFUSE", "SEPAL_COST" }) do vim.env[k] = nil end
   local last = require("sepal")._last
   last.kind, last.agent = nil, nil
@@ -1928,7 +1928,7 @@ test("<c-c><c-a> picks the model a draft runs on, from the list or typed", funct
   vim.api.nvim_feedkeys(vim.keycode("<c-c><c-a>"), "tx", false)
   eq(#shots, 1)
   eq(shots[1].lines, { "  1  ✻ sonnet", "", "  d    default  ●", "  o    other…" })
-  eq(shots[1].title, "sepal · feat model")
+  eq(shots[1].title, "sepal · new task model")
   picker_closed(shots[1])
   eq(who(), { "✻", "SepalClaude", " sonnet" })
   vim.env.SEPAL_EDIT = [[echo x > a.txt]]
@@ -2697,15 +2697,14 @@ test(":Sepal task shows who works on it: each kind's or agent's provider logo an
   sepal.pick()
   local btw = draft()
   eq(#shots, 1)
-  eq(shots[1].lines, { "  s  swarm  ◇ nvim      plans the job as tasks, each with its model",
-    "  f  feat   ✻ opus 5.5  changes the code in its own worktree, you land it",
-    "  b  btw    ✻ sonnet    answers a question, nothing changes",
-    "  g  guide  ◇ nvim      writes a step-by-step guide, you write the code" }) -- no model: the cmd's name
+  eq(shots[1].lines, { "  n  new task  ✻ opus 5.5  changes the code, delegating when needed",
+    "  b  btw       ✻ sonnet    answers a question, nothing changes",
+    "  g  guide     ◇ nvim      writes a step-by-step guide, you write the code" }) -- no model: the cmd's name
   eq({ shots[1].title, shots[1].config.relative }, { "sepal", "" })
   eq(shots[1].wrap, false)
-  eq(vim.tbl_contains(marked_texts(shots[1], 0, "SepalAccent"), "s"), true)
-  eq(vim.tbl_contains(marked_texts(shots[1], 1, "SepalClaude"), "✻"), true)
-  eq(vim.tbl_contains(marked_texts(shots[1], 0, "SepalDim"), "plans the job as tasks, each with its model"), true)
+  eq(vim.tbl_contains(marked_texts(shots[1], 0, "SepalAccent"), "n"), true)
+  eq(vim.tbl_contains(marked_texts(shots[1], 0, "SepalClaude"), "✻"), true)
+  eq(vim.tbl_contains(marked_texts(shots[1], 0, "SepalDim"), "changes the code, delegating when needed"), true)
   picker_closed(shots[1])
   sepal.setup({ agents = { { cmd = "claude", name = "claude" },
     { cmd = "pi", model = "devin/fusion", name = "fusion review" }, { cmd = "pi", model = "devin/fusion:high" },
@@ -2713,21 +2712,20 @@ test(":Sepal task shows who works on it: each kind's or agent's provider logo an
     { cmd = "pi", model = "devin/claude-opus-5-5", name = "opus" } } })
   local columns = vim.o.columns
   vim.o.columns = 40 -- long rows are cut, never wrapped
-  shots = picker_shots({ "f", "t" })
+  shots = picker_shots({ "n", "t" })
   local ok, err = pcall(sepal.pick)
   vim.o.columns = columns
   if not ok then error(err, 0) end
   local gpt = draft()
   sepal.setup({ models = {} }); sepal.config().agents = nil
   eq(#shots, 2)
-  eq(shots[1].lines, { "  s  swarm  plans the job as tasks, each with its model",
-    "  f  feat   changes the code in its own worktree, you land it",
-    "  b  btw    answers a question, nothing changes  ●",
-    "  g  guide  writes a step-by-step guide, you write the code" }) -- b, picked above
+  eq(shots[1].lines, { "  n  new task  changes the code, delegating when needed",
+    "  b  btw       answers a question, nothing changes  ●",
+    "  g  guide     writes a step-by-step guide, you write the code" }) -- b, picked above
   eq(shots[2].lines, { "  1  ✻ claude", "  2  ❖ fusion review  fusion",
     "  3  ❖ pi-acp" .. (" "):rep(9) .. "fusion high", "  t  ֎ pi-acp" .. (" "):rep(9) .. "gpt 5",
     "  5  π pi-acp", "  6  ✻ opus" .. (" "):rep(11) .. "opus 5.5" })
-  eq(shots[2].title, "sepal · feat")
+  eq(shots[2].title, "sepal · new task")
   eq({ shots[2].width, shots[2].height, shots[2].wrap }, { 40, 8, false })
   local function detail_col(line, detail)
     return vim.fn.strdisplaywidth(line:sub(1, assert(line:find(detail, 1, true)) - 1))
@@ -2747,8 +2745,8 @@ test(":Sepal task's kind picker says what each kind does", function()
   if task_buf() then vim.api.nvim_buf_delete(task_buf(), { force = true }) end
   eq(#shots, 1)
   local text = table.concat(shots[1].lines, "\n")
-  for _, d in ipairs({ "changes the code in its own worktree, you land it", "answers a question, nothing changes",
-    "plans the job as tasks, each with its model", "writes a step-by-step guide, you write the code" }) do
+  for _, d in ipairs({ "changes the code, delegating when needed", "answers a question, nothing changes",
+    "writes a step-by-step guide, you write the code" }) do
     assert(text:find(d, 1, true), d)
   end
 end)
@@ -3791,6 +3789,102 @@ test("a feat's notes say how much to test and how long it has", function()
   eq(ok, true)
 end)
 
+test("mcp delegate: fresh context, current files, only requested edits join the parent's check and land", function()
+  for _, edit in ipairs({ false, true }) do
+    clean(); reset()
+    vim.env.SEPAL_ACP_DELEGATE = vim.json.encode({ task = "look at parent", edit = edit or nil })
+    vim.env.SEPAL_EDIT = "if test -f parent; then cp parent child; else echo hello > parent; fi"
+    vim.env.SEPAL_USAGE = '{"used":100,"cost":{"amount":0.25,"currency":"USD"}}'
+    local check = edit and "grep -q hello child" or "test ! -e child"
+    local e = start("Goal: private goal\nDone when: " .. check)
+    local result = vim.json.decode(assert(read(T .. "/delegated"))).result
+    eq(result.isError, false, vim.inspect(result))
+    eq(result.content[1].text:find("Did it.", 1, true) ~= nil, true)
+    eq({ e.status, e.checked, e.cost, e.stat.files, #inbox.list(work) }, { "ready", true, 0.5, edit and 2 or 1, 1 })
+    eq({ file("child"), file("parent") }, {})
+    local child = assert(prompts():match("\n%-%-\n(look at parent.*)"), prompts())
+    eq(child:find("private goal", 1, true), nil)
+    eq(#vim.split(vim.trim(read(T .. "/cwd")), "\n"), 2)
+    notified(function() agent.land(e); settled() end)
+    eq({ file("parent"), file("child") }, { "hello\n", edit and "hello\n" or nil })
+  end
+  clean(); reset()
+  vim.env.SEPAL_ACP_DELEGATE = '{"task":"no recursion"}'
+  start("a question", "btw")
+  eq(read(T .. "/delegated"), nil)
+  clean(); reset()
+end)
+
+test("mcp swarm: easy and medium run together, hard sees both, one check and no model choice", function()
+  clean(); reset()
+  local c = sepal.config()
+  local agents, max = c.agents, c.max_running
+  c.models.delegate = { easy = "d", medium = "d", hard = "o" }
+  c.agents = {
+    { cmd = FAKE, model = "haiku", key = "d", env = { SEPAL_HOLD = "1", SEPAL_EDIT = [[echo cheap > "$(basename "$PWD").part"]] } },
+    { cmd = FAKE, model = "opus", key = "o", env = { SEPAL_EDIT = "cat *.part > combined" } },
+  }
+  c.max_running = 2
+  vim.env.SEPAL_ACP_DELEGATE = vim.json.encode({ tasks = {
+    { task = "one", difficulty = "easy", edit = true }, { task = "two", difficulty = "medium", edit = true },
+    { task = "join", difficulty = "hard", after = { 1, 2 }, edit = true },
+  } })
+  local e = assert(agent.start("Goal: split it\nDone when: test $(grep -c cheap combined) = 2", work, "manual", error, nil, ACP))
+  local dirs
+  local parallel = vim.wait(5000, function()
+    dirs = vim.split(vim.trim(read(T .. "/cwd") or ""), "\n")
+    return #dirs == 3
+  end, 10)
+  if parallel then
+    for i = 2, 3 do go({ id = vim.fs.basename(dirs[i]), title = "part" }) end
+  else agent.stop(e) end
+  idle()
+  local plan = agent.plan("Plan:\n1. [easy] one\n2. [hard] two")
+  agent.known_models(plan)
+  c.agents, c.max_running, c.models.delegate = agents, max, nil
+  eq(parallel, true, prompts())
+  eq({ plan[1].model, plan[2].model }, { "haiku", "opus" })
+  eq({ e.status, e.checked, e.stat.files, #inbox.list(work) }, { "ready", true, 3, 1 }, read(T .. "/delegated"))
+  eq(select(2, acp():gsub("set_config_option haiku", "")), 2)
+  eq(select(2, acp():gsub("set_config_option opus", "")), 1)
+  eq(file("combined"), nil)
+  clean(); reset()
+end)
+
+test("mcp swarm: invalid dependencies start nothing, failures skip dependents without blocking other work", function()
+  clean(); reset()
+  vim.env.SEPAL_ACP_DELEGATE = '{"tasks":[{"task":"one"},{"task":"two","after":[2]}]}'
+  start("Goal: invalid")
+  local r = vim.json.decode(read(T .. "/delegated")).result
+  eq({ r.isError, r.content[1].text, select(2, acp():gsub("session/new", "")) },
+    { true, "task 2 can only follow earlier tasks", 1 })
+  clean(); reset()
+  local c = sepal.config()
+  local agents, max = c.agents, c.max_running
+  c.max_running, c.models.delegate = 1, { easy = "d", hard = "o" }
+  c.agents = { { cmd = FAKE, key = "d", env = { SEPAL_FAIL = "quit" } },
+    { cmd = FAKE, key = "o", env = { SEPAL_EDIT = "echo ok > other" } } }
+  vim.env.SEPAL_ACP_DELEGATE = '{"tasks":[{"task":"failed"},{"task":"skipped","after":[1]},{"task":"independent","difficulty":"hard","edit":true}]}'
+  local e = start("Goal: partial\nDone when: test -f other")
+  c.agents, c.max_running, c.models.delegate = agents, max, nil
+  r = vim.json.decode(read(T .. "/delegated")).result
+  eq({ r.isError, e.checked, select(2, acp():gsub("session/new", "")) }, { true, true, 3 })
+  assert(r.content[1].text:find("skipped: task 1 failed", 1, true), r.content[1].text)
+  clean(); reset()
+end)
+
+test("mcp delegate rejects overlapping edits without applying the rest", function()
+  clean(); reset()
+  vim.env.SEPAL_ACP_DELEGATE = '{"task":"edit both files","edit":true}'
+  vim.env.SEPAL_EDIT = [[if test -f parent; then
+    echo child > parent; echo child > extra; echo concurrent > "$(head -1 "$SEPAL_T/cwd")/parent"
+  else echo base > parent; fi]]
+  local e = start("Goal: concurrent edit\nDone when: grep -q concurrent parent && test ! -e extra")
+  local result = vim.json.decode(assert(read(T .. "/delegated"))).result
+  eq({ result.isError, result.content[1].text, e.checked }, { true, "overlap in parent: nothing applied", true })
+  clean(); reset()
+end)
+
 test("every ACP session gets sepal's MCP server: outline and symbols", function()
   clean(); reset()
   vim.env.SEPAL_ACP_TOOL = "sepal: outline_file" -- no paths, kind other: still allowed, a search of its worktree
@@ -4168,6 +4262,16 @@ test("mcp tools/list: every listed tool called, its filters, strict arguments, c
     eq({ got[20 + i].result.isError, got[20 + i].result.content[1].text:match("^unknown argument force") ~= nil }, { true, true }, n)
     eq(got[0].result.instructions:find(n, 1, true) ~= nil, true, n)
   end
+  -- A task's private socket enables delegate. Neither a search nor idempotent, even in a small repo.
+  local delegating = serve(work, { SEPAL_DELEGATE = T .. "/missing" }, {
+    { id = 2, method = "tools/call", params = { name = "delegate", arguments = { task = "read a.txt", edit = true } } },
+    { id = 3, method = "tools/call", params = { name = "delegate", arguments = { task = "x", cmd = "sh" } } },
+  })
+  local tool = delegating[1].result.tools[1]
+  eq({ tool.name, tool.annotations.readOnlyHint, tool.annotations.idempotentHint, tool.inputSchema.additionalProperties },
+    { "delegate", false, false, false })
+  eq(delegating[2].result.isError, true)
+  eq(delegating[3].result.content[1].text:match("^unknown argument cmd"), "unknown argument cmd")
   -- narrowed: only the tools named, the instructions naming only them, the others unknown
   local narrowed, only = serve(work, { SEPAL_MCP_TOOLS = "find_symbol" }, calls({ "find_symbol", "outline_file" }, {}))
   eq({ only, narrowed[0].result.instructions:find("outline", 1, true), narrowed[12].error.message }, { { "find_symbol" }, nil, "no such tool: outline_file" })

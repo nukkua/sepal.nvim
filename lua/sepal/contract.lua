@@ -96,6 +96,11 @@ function M.known_models(plan)
   for _, m in ipairs(sepal().plan_models()) do by[m:lower()] = m end
   if next(by) == nil then return why end
   for i, p in ipairs(plan) do
+    if sepal().config().models.delegate then
+      local a, err = sepal().delegate_agent(p.model and p.model:lower())
+      p.model = a and a.model
+      if err then why[#why + 1] = err end
+    end
     if p.model and not by[p.model:lower()] then
       why[#why + 1] = ("task %d's model %s isn't one of your agents': it runs on the default"):format(i, p.model)
     end
@@ -171,7 +176,7 @@ Answer in exactly this form (markdown):
 -- an ACP agent has sepal's MCP tools (sepal.transport.mcp); unasked, it never calls them (haiku, 2026-12)
 local function tools(e)
   return require("sepal.session").transport(e) == "acp"
-    and " Prefer the sepal tools, if you have them (a small repo has none), to a grep and reading whole files: find_symbol (every use) or get_definition"
+    and " Prefer the sepal tools, if you have them (small repos skip search tools), to a grep and reading whole files: find_symbol (every use) or get_definition"
       .. " (the code; callers: true before changing a signature: every use too) for a name, search_code for other text, outline_file for a directory or a long file; then read only the lines you need. review_changes finds the uses you left of a"
       .. " changed signature or a removed name." or ""
 end
@@ -194,7 +199,8 @@ function M.notes(e, again)
         .. " run side by side. Try hard to keep them separable: give one task both halves of a change rather than chaining"
         .. " two. Only a task that can't do without another's changes (an API it adds) lists it in \"after\": it starts"
         .. " once those have landed, with their changes.",
-      "- Each task's model: the cheapest that will do it well" .. (#models > 0
+      sepal().config().models.delegate and "- In each task's model field (or brackets), rate difficulty only: easy, medium or hard. Sepal picks the agent."
+        or "- Each task's model: the cheapest that will do it well" .. (#models > 0
         and (", only from these: %s (or default: the agent's own)"):format(table.concat(models, ", ")) or "") .. ".",
       "- Each task: what to change and where (Goal), a shell command proving it (Done when"
         .. (e.check and (", `%s` if nothing narrower fits"):format(e.check) or "") .. "), its files.",
@@ -215,6 +221,12 @@ function M.notes(e, again)
     "- The same edit in several places: one sed over the files, not a read and an edit each.",
     "- Match the codebase: its structure, conventions and comment density. The smallest change that fully does the task:"
       .. " no option, abstraction or \"for later\" code nobody asked for. Other work you notice: list it at the end, leave it alone." }
+  if require("sepal.session").transport(e) == "acp" then
+    table.insert(n, 4, "- Before editing, choose: do a single focused change yourself. For complex work OR two or more independently implementable parts,"
+      .. " call sepal's delegate first if available, even if each part is easy. Send one tasks array, each with a self-contained task, edit: true for changes (default research only),"
+      .. " and difficulty easy, medium or hard. Sepal picks the agents. Give parallel parts separate files; set after to earlier task numbers (1-based) only for real dependencies."
+      .. " Review and integrate the results yourself.")
+  end
   n[#n + 1] = M.notes_for()
   if e.check then n[#n + 1] = ("- Done when `%s` passes. sepal runs it when you end and sends you its failures:"
     .. " don't run it yourself; try your change with the narrowest test of it at most."):format(e.check)

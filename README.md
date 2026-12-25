@@ -5,7 +5,7 @@ an ACP adapter or a terminal UI) works on it in a separate Git worktree, leaving
 result as unstaged changes, or wait for you to review it first. Keep working while the agent runs,
 or open its chat to watch it.
 
-Run tasks in parallel with a swarm, or ask a read-only question or get an implementation guide.
+For complex tasks, an ACP agent can delegate parts to fresh subagents. You can also ask a read-only question or get an implementation guide.
 The inbox keeps tasks, check results and agent decisions across restarts; review a task's diff there
 or use the Git tools you already use.
 
@@ -58,11 +58,11 @@ vim.keymap.set("n", "<leader>ai", "<cmd>Sepal inbox<cr>", { desc = "Agent: inbox
 ```
 
 **2. Write a task.** Select the code you mean (or don't) and press `<leader>as`, then pick what kind of task it is:
-`s` swarm (a bigger job, planned as tasks for an agent swarm, see Swarm), `f` feat (a change, below), `b` btw (a
-question, see Btw) or `g` guide (a guide you code from, see Guide). Each kind shows a line saying what it does and the
+`n` new task (any size of change), `b` btw (a question, see Btw) or `g` guide (a guide you code from, see Guide).
+Each kind shows a line saying what it does and the
 logo and model of the agent that will run it; with several `agents` you pick the agent next, each shown with its logo
-and model (see Agents). `<CR>` picks the kind (and agent) you picked last, marked with `●`. Any other key cancels. A
-buffer opens above your code:
+and model (see Agents). `<CR>` picks the last choice marked with `●` (initially a new task). The old `f` key
+also opens a new task; `s` still opens the explicit planner (see Swarm). A buffer opens above your code:
 
 ```
 Goal: Finish queued tasks in ThreadPool::shutdown() before stopping, refuse new ones.
@@ -82,7 +82,7 @@ narrower tests, then runs the check itself after the agent's turn. On failure it
 that fails the same way ends the retries early. Leave the line empty or delete it to use the `check`
 option (unset by default: no check).
 
-A new feat (or a swarm with the feat template) prefills `Done when:` from `check` when set.
+A new task (also called a feat below) prefills `Done when:` from `check` when set.
 Otherwise sepal looks for a `Test:` or `Tests:` line with a command in backticks in `AGENTS.md`
 or `CLAUDE.md`, a Makefile `test` target
 (`make test`), a `test` script in `package.json` (`npm test`), `Cargo.toml` (`cargo test`), `go.mod`
@@ -211,14 +211,38 @@ answers with an implementation guide for a senior engineer new to the code: TL;D
 change plan of steps (where, what, why, watch out), verification and open decisions. `<CR>` in the inbox
 reads it. Its model is `models.guide` (unset: the agent's default).
 
+### Delegation
+
+Use **new task** for any size of change. sepal asks the ACP agent to do a focused change itself and
+call `delegate` for complex work or independent parts. The agent decides the split, not a file-count rule.
+One call takes a `task` or up to 16 `tasks`. Independent parts run in parallel, each with its own chat and
+checkout of the task's current files. `after: [1, 2]` waits for parts 1 and 2 and sees their changes.
+A failed part skips its dependents, not unrelated work. The caller gets brief results in order (about 4 KB
+total), not the workers' conversations. The task's chat (`o`) shows which models took which parts.
+
+Workers only investigate unless given `edit: true`. Successful edits without conflicts go back to the
+**task's worktree**, never directly to your files. You get one check, diff and undo. The waiting parent
+lends its slot, so `max_running = 1` runs the parts sequentially. The task's permissions, timeout, reported-cost
+budget and stop apply to its workers too. Workers, read-only sessions and terminal agents can't delegate.
+
+By default workers use the caller's agent. To route them automatically, set `models.delegate` to agent keys,
+names or model IDs from your `agents`. For example, with DeepSeek keyed `d` and Opus keyed `o`:
+
+```lua
+models = { delegate = { easy = "d", medium = "d", hard = "o" } },
+```
+
+The agent rates each part rather than picking a model. Missing difficulty defaults to `easy`.
+The same mapping applies to the explicit swarm planner; you can still change its picks before starting.
+
 ### Swarm
 
-`s` (`orchestrate` in the `models` keys and the Lua API) is for a job too big for one task. Write it like a feat
+The old `s` shortcut (`orchestrate` in the `models` keys and the Lua API) still lets you plan and review separate tasks explicitly. Write it like a feat
 (with `task_sharpen` set it starts as just your idea and `Files:`, and `<c-c><c-s>` writes it) and
 send it: `<c-c><c-c>` plans it, `<c-c><c-w>` plans it and has its tasks wait for `L`. The agent reads
 your repo (read-only, like a btw, on `models.orchestrate`) and plans it. It decides how many tasks
-there are (as few as the work needs), what each one does and checks, and which model runs each
-one, picked from your `agents`' models or left at the default. A multi-task swarm waits in the inbox
+there are (as few as the work needs), what each one does and checks, and each one's difficulty
+(with `models.delegate`) or model (otherwise, from `agents` or the default). A multi-task swarm waits in the inbox
 as `planned`, its plan unfolded:
 
 ```
@@ -357,8 +381,8 @@ dropped).
 
 - `transport = "acp"`: any agent with an [Agent Client Protocol](https://agentclientprotocol.com)
   adapter (protocol version 1). sepal offers it no file system or terminal of its own: it works in
-  the task's worktree with its own tools, and sepal's MCP server's (allowed like a search, told of in
-  sepal's notes; read-only tools, so a client may run them unasked; `$SEPAL_MCP_TOOLS`, names comma-separated, narrows them; `$SEPAL_MCP_PROFILE`, a file, gets a line per call: its time, its answer's bytes and what was asked): `outline_file` lists a file's functions as `start-end: signature` (treesitter, a Vue or Svelte file's script included, or keywords and indentation without a
+  the task's worktree with its own tools and sepal's MCP server's. Apart from [delegate](#delegation),
+  the tools are read-only (allowed like a search; a client may run them unasked; `$SEPAL_MCP_TOOLS`, names comma-separated, narrows them; `$SEPAL_MCP_PROFILE`, a file, gets a line per call: its time, its answer's bytes and what was asked): `outline_file` lists a file's functions as `start-end: signature` (treesitter, a Vue or Svelte file's script included, or keywords and indentation without a
   parser for it; a file of 120 lines or fewer comes whole;
   a doc without definitions lists its markdown headings or vimdoc tags; past 200 entries it gives the `path:<line>` to
   continue from) and maps a directory: its files with their line counts and top-level names, `find_symbol` where
@@ -369,7 +393,7 @@ dropped).
   definitions they touch, after the uses left to check: those of a definition whose signature changed or that is gone, but for the lines you changed
   (by name, so another's of the same name may be among them). A cut list puts the files the session asked about first, tests and docs
   last; an answer unchanged since its last time is a line instead, one that changed a little its diff, and either in full when asked once more; a miss names
-  what is near it (the file elsewhere, the names like it). A repo with 150 KB of text or less gets no tools: a grep is as cheap there
+  what is near it (the file elsewhere, the names like it). A repo with 150 KB of text or less skips these search tools, not `delegate`: a grep is as cheap there
   (`$SEPAL_MCP_TOOLS` offers those it names anyway).
   pi never starts a session's servers (`pi-acp` passes them on unread), so sepal runs pi through its
   own wrapper (`pi/pi`, a shim around `$PI_ACP_PI_COMMAND` or `pi`) whose extension registers it.

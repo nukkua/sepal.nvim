@@ -15,7 +15,7 @@
 -- verdict.json's text. $SEPAL_ACP_NOLOAD: no loadSession. $SEPAL_ACP_LOADFAIL: session/load
 -- answers an error. $SEPAL_ACP_REFUSE=method: that method (a set_* request) answers an error.
 -- $SEPAL_ACP_VERSION: the protocol version it answers. $SEPAL_ACP_NOMODELS: offers no model option
--- (none is set).
+-- (none is set). $SEPAL_ACP_DELEGATE: arguments for a call to the session's real MCP delegate tool.
 local env, T = os.getenv, os.getenv("SEPAL_T")
 local stdout, stderr = io.stdout, io.stderr
 local function log(name, s)
@@ -59,6 +59,7 @@ local function recv()
 end
 
 local sid, cwd, nid, loaded = nil, nil, 100, false
+local server
 local function update(u) send({ method = "session/update", params = { sessionId = sid, update = u } }) end
 -- asks permission for a tool call: the outcome
 local function ask(title, kind, path)
@@ -123,6 +124,15 @@ local function turn(m)
   if env("SEPAL_ACP_ROGUE") then put(cwd .. "/" .. env("SEPAL_ACP_ROGUE"), "rogue\n") end
   local edit = loaded and env("SEPAL_FIX") or env("SEPAL_EDIT")
   if edit then os.execute("cd '" .. cwd .. "' && " .. edit) end
+  if env("SEPAL_ACP_DELEGATE") and server then
+    local vars = {}
+    for _, v in ipairs(server.env) do vars[v.name] = v.value end
+    if vars.SEPAL_DELEGATE then
+      local call = { id = 1, method = "tools/call", params = { name = "delegate", arguments = vim.json.decode(env("SEPAL_ACP_DELEGATE")) } }
+      local out = vim.system({ server.command, unpack(server.args) }, { env = vars, stdin = vim.json.encode(call) .. "\n" }):wait(8000)
+      log("delegated", out.stdout .. out.stderr)
+    end
+  end
   if env("SEPAL_ACP_RESULT") then put(cwd .. "/.sepal/result.md", "Did it, from the file.\n- kept the old API\n- no new deps (a.txt:2)\n") end
   if env("SEPAL_ACP_PLAN") then put(cwd .. "/.sepal/plan.json", env("SEPAL_ACP_PLAN")) end
   if env("SEPAL_ACP_VERDICT") then put(cwd .. "/.sepal/verdict.json", env("SEPAL_ACP_VERDICT")) end
@@ -187,6 +197,7 @@ while true do
     if m.params._meta then put(T .. "/meta", vim.json.encode(m.params._meta)) end
     os.remove(T .. "/cost")
     log("cwd", cwd)
+    server = m.params.mcpServers and m.params.mcpServers[1]
     for _, s in ipairs(m.params.mcpServers or {}) do log("mcp", s.name) end
     send({ id = m.id, result = session_result() })
     update({ sessionUpdate = "agent_message_chunk", content = { type = "text", text = "fake v1 banner" } }) -- before any prompt

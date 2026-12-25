@@ -7,8 +7,8 @@
 -- uses they may have broken. Run as
 -- `nvim --clean -l mcp.lua <cwd>`, its process the agent's: it blocks on purpose. $SEPAL_RTP: your
 -- 'runtimepath', for its parsers. $SEPAL_MCP_PROFILE: a file that gets a line per call (its time, its
--- answer's bytes, about 4 a token, and what was asked): what to tune the tools by. A small repo gets no tools
--- (M.SMALL).
+-- answer's bytes, about 4 a token, and what was asked): what to tune the tools by. A small repo skips the
+-- search tools (M.SMALL). $SEPAL_DELEGATE: a writable task's socket for a fresh subagent.
 
 local M = {}
 M.MAX = 60 -- lines of an answer: past it, a count of the rest
@@ -957,12 +957,49 @@ function M.changes(path)
   return table.concat(out, "\n")
 end
 
--- every tool reads the repo, nothing else: clients may run them unasked
+-- Only this server waits: the editor runs and stops the subagent with the parent turn.
+function M.delegate(task, args)
+  if not args.tasks and not task:find("%S") then return nil, "give the subagent a task" end
+  local request = vim.json.encode(args) .. "\n"
+  if #request > 65536 then return nil, "shorten the task (64 KiB maximum)" end
+  local pipe, answer, done = vim.uv.new_pipe(), "", false
+  pipe:connect(vim.env.SEPAL_DELEGATE, function(err)
+    if err then done = true; return end
+    pipe:write(request)
+    pipe:read_start(function(_, data)
+      if data then answer = answer .. data else done = true end
+    end)
+  end)
+  vim.wait(2147483647, function() return done end, 50)
+  pipe:close()
+  if answer == "" then return nil, "delegation unavailable or cancelled" end
+  local r = vim.json.decode(answer)
+  if not r.results then return nil, r.error end
+  local lines, failed = {}, false
+  for i, item in ipairs(r.results) do
+    local prefix = #r.results == 1 and "" or ("%d. %s"):format(i, item.error and "failed: " or "")
+    lines[i] = prefix .. clip(item.error or item.text, math.floor(4000 / #r.results))
+    if item.error then failed = true end
+  end
+  local text = table.concat(lines, "\n")
+  if failed then return nil, text end
+  return text
+end
+
+-- the repo tools only read: clients may run them unasked
 local READ = { readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false }
 local function schema(props, required)
   return { type = "object", properties = props, required = required, additionalProperties = false }
 end
+local PART = { task = { type = "string", description = "self-contained instructions; sees your files, not your chat" },
+  edit = { type = "boolean", description = "true to apply changes to your worktree; default read-only" },
+  difficulty = { type = "string", enum = { "easy", "medium", "hard" } } }
 local TOOLS = {
+  { name = "delegate", fn = "delegate", arg = "task", whole = true, git = true,
+    description = "For complex work, send tasks together: independent parts run in parallel; after waits for earlier changes. Sepal chooses agents by difficulty. Returns brief results in order. For one part use task instead of tasks.",
+    inputSchema = schema(vim.tbl_extend("force", PART, { tasks = { type = "array", minItems = 1, maxItems = 16,
+      items = schema(vim.tbl_extend("force", PART, { after = { type = "array", items = { type = "integer", minimum = 1 },
+        description = "only needed earlier task numbers (1-based)" } }), { "task" }) } })) },
   { name = "outline_file", fn = "outline", arg = "path",
     description = "A file's functions, classes and methods as start-end: signature (docs: headings); a directory's files with their"
       .. " line counts and top-level names. A file of " .. M.SHORT .. " lines or fewer comes whole, numbered.",
@@ -992,7 +1029,10 @@ local TOOLS = {
 local function offered()
   local only = vim.env.SEPAL_MCP_TOOLS and vim.split(vim.env.SEPAL_MCP_TOOLS, "[%s,]+", { trimempty = true })
   local repo = vim.fs.root(M.cwd, ".git") ~= nil
-  return vim.tbl_filter(function(t) return (repo or not t.git) and (not only or vim.tbl_contains(only, t.name)) end, TOOLS)
+  return vim.tbl_filter(function(t)
+    return (repo or not t.git) and (t.name ~= "delegate" or (vim.env.SEPAL_DELEGATE or "") ~= "")
+      and (not only or vim.tbl_contains(only, t.name))
+  end, TOOLS)
 end
 
 -- a repo with too little text for the tools to pay
@@ -1012,8 +1052,10 @@ local function small()
   end
   return true
 end
--- the tools it tells of: none in a small repo, unless $SEPAL_MCP_TOOLS names them
-local function listed() return (vim.env.SEPAL_MCP_TOOLS or not small()) and offered() or {} end
+local function listed()
+  if vim.env.SEPAL_MCP_TOOLS or not small() then return offered() end
+  return vim.tbl_filter(function(t) return t.name == "delegate" end, offered())
+end
 
 -- why args don't fit t's schema, or nil: checked before any work
 local function invalid(t, args)
@@ -1021,7 +1063,10 @@ local function invalid(t, args)
   local s = t.inputSchema
   for k, v in pairs(args or {}) do
     if not s.properties[k] then return ("unknown argument %s: %s takes %s"):format(k, t.name, table.concat(vim.fn.sort(vim.tbl_keys(s.properties)), ", ")) end
-    if type(v) ~= s.properties[k].type then return k .. ": a " .. s.properties[k].type end
+    local kind = s.properties[k].type
+    if kind == "array" then
+      if type(v) ~= "table" or not vim.islist(v) then return k .. ": an array" end
+    elseif type(v) ~= kind then return k .. ": a " .. kind end
   end
   for _, k in ipairs(s.required or {}) do
     if (args or {})[k] == nil then return "missing argument " .. k end
@@ -1035,7 +1080,13 @@ M.BYTES = 24000 -- bytes of a whole call's answer: long lines (minified files) c
 function M.instructions()
   local names = vim.tbl_map(function(t) return t.name end, listed())
   if #names == 0 then return nil end
-  return "Cheaper than grep and reading whole files: " .. table.concat(names, ", ") .. "."
+  local note = ""
+  if names[1] == "delegate" then
+    table.remove(names, 1)
+    note = "For complex work use delegate with parallel tasks and after only for dependencies."
+  end
+  if #names == 0 then return note end
+  return vim.trim(note .. " Cheaper than grep and reading whole files: " .. table.concat(names, ", ") .. ".")
 end
 
 -- each tool and item's last answer this session: the same again is a line, not its text (an observation it
@@ -1068,7 +1119,8 @@ function M.handle(msg)
   elseif msg.method == "tools/list" then
     -- alwaysLoad: Claude Code defers MCP tools behind its ToolSearch otherwise, a model turn (~2s) before their first call
     return ok({ tools = vim.tbl_map(function(t)
-      return { name = t.name, description = t.description, inputSchema = t.inputSchema, annotations = READ,
+      return { name = t.name, description = t.description, inputSchema = t.inputSchema,
+        annotations = t.name == "delegate" and { readOnlyHint = false, idempotentHint = false } or READ,
         _meta = { ["anthropic/alwaysLoad"] = true } }
     end, listed()) })
   elseif msg.method == "tools/call" then
@@ -1094,7 +1146,7 @@ function M.handle(msg)
           if not done then text, err = nil, tostring(text) end
           local key = ("%s %s%s"):format(t.name, x == "" and "." or x, t.arg ~= "path" and args.path and " in " .. args.path or "") .. (args.callers and " with callers" or "")
           local was = sent[key]
-          if text then text = again(key, text) end
+          if text and t.name ~= "delegate" then text = again(key, text) end
           local body = text or err or ""
           local n = select(2, body:gsub("\n", "")) + 1
           failed = failed + (text and 0 or 1)

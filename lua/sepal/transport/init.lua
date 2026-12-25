@@ -4,7 +4,7 @@
 --
 -- start(o) -> handle, or nil, why. o: { cwd? (where the agent runs; nil: open(cwd) gives it later),
 -- spawn? (where its process starts when cwd isn't known yet: the worktree is still being made),
--- agent (an agents entry), model?, readonly, resume? (a session id), on_event(ev) }. handle:
+-- agent (an agents entry), model?, readonly, resume? (a session id), delegate? (MCP socket), on_event(ev) }. handle:
 -- { open?(cwd) (its session, after a warm start), prompt(text) (one turn), cancel() (the turn, not
 -- the session), close() (the session and its process), buf()? (a terminal to watch) }.
 -- Events (ev.type): started { session_id?, model? }, message { text } (a chunk), thought { text }

@@ -80,6 +80,18 @@ function M.setup(opts)
 end
 function M.config() return C end
 
+-- The planner rates the work, never names an executable. No scale: the caller keeps its agent.
+function M.delegate_agent(difficulty)
+  local scale = C.models.delegate
+  if not scale then return end
+  if type(scale) ~= "table" then return nil, "models.delegate must map difficulty to agents" end
+  local name = scale[difficulty or "easy"] or scale.easy
+  for _, a in ipairs(C.agents or {}) do
+    if name and (a.key == name or a.name == name or a.model == name) then return a end
+  end
+  return nil, "no agent configured for models.delegate." .. (difficulty or "easy")
+end
+
 -- the models a swarm's tasks are picked from (m in the inbox too): your agents' (agents option), in order
 function M.plan_models()
   local out = {}

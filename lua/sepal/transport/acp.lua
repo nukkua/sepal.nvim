@@ -41,9 +41,10 @@ end
 -- sepal's own MCP server (sepal.transport.mcp) for a session in cwd: its tools save the agent reads
 local DIR = vim.fs.dirname(debug.getinfo(1, "S").source:sub(2))
 local MCP = vim.fs.joinpath(DIR, "mcp.lua")
-function M.servers(cwd)
-  return { { name = "sepal", command = vim.v.progpath, args = { "--clean", "-l", MCP, cwd },
-    env = { { name = "SEPAL_RTP", value = vim.o.runtimepath } } } }
+function M.servers(cwd, delegate)
+  local vars = { { name = "SEPAL_RTP", value = vim.o.runtimepath } }
+  if delegate then vars[2] = { name = "SEPAL_DELEGATE", value = delegate } end
+  return { { name = "sepal", command = vim.v.progpath, args = { "--clean", "-l", MCP, cwd }, env = vars } }
 end
 -- pi-acp passes mcpServers on to pi untouched (it reads only its mcp.json, 2026-12): run pi through
 -- pi/pi, a wrapper loading sepal's extension, which registers the server from $SEPAL_MCP. The
@@ -101,22 +102,25 @@ local function limits(quota)
   end
   return ev
 end
-local function env(agent)
+local function env(agent, delegate)
   if counted(agent) then return vim.tbl_extend("force", { [OWN] = "off" }, agent.env or {}) end
   local argv = require("sepal.transport").argv(agent.cmd)
   if vim.fs.basename(argv[1] or "") ~= "pi-acp" then return agent.env end
   return vim.tbl_extend("force", {
     PI_ACP_PI_COMMAND = WRAPPER,
-    SEPAL_PI = vim.env.PI_ACP_PI_COMMAND or "pi", -- a pi the user already wraps stays wrapped
-    SEPAL_MCP = vim.json.encode({ command = vim.v.progpath, args = { "--clean", "-l", MCP }, env = { SEPAL_RTP = vim.o.runtimepath } }),
+    SEPAL_PI = vim.env.SEPAL_PI or vim.env.PI_ACP_PI_COMMAND or "pi", -- a nested sepal mustn't wrap itself
+    SEPAL_MCP = vim.json.encode({ command = vim.v.progpath, args = { "--clean", "-l", MCP }, env = { SEPAL_RTP = vim.o.runtimepath, SEPAL_DELEGATE = delegate } }),
   }, agent.env or {})
 end
 -- a call of its tools (titled "sepal: outline_file" by claude-agent-acp, mcp__sepal__outline_file by its
--- name): a search of the worktree, allowed like one
+-- name): a search of the worktree, except delegate which can edit it
 -- agy names no server ("MCP Tool outline_file"): only our tools' names count there
 local MINE = { outline_file = true, find_symbol = true, get_definition = true, search_code = true, review_changes = true }
 local function ours(title)
-  return type(title) == "string" and (title:match("^sepal: [%w_]+$") or title:match("^mcp__sepal__[%w_]+$") or MINE[title:match("^MCP Tool ([%w_]+)$")])
+  if type(title) ~= "string" then return end
+  local name = title:match("^sepal: ([%w_]+)$") or title:match("^mcp__sepal__([%w_]+)$") or title:match("^MCP Tool ([%w_]+)$")
+  if name == "delegate" then return "edit" end
+  if MINE[name] then return "search" end
 end
 
 function M.start(o)
@@ -154,7 +158,8 @@ function M.start(o)
     tools[u.toolCallId] = t
     for _, k in ipairs({ "title", "kind", "status" }) do if type(u[k]) == "string" then t[k] = u[k] end end
     if u.locations then t.paths = paths(u.locations) end
-    if ours(t.title) then t.kind, t.paths = "search", { cwd } end
+    local kind = ours(t.title)
+    if kind then t.kind, t.paths = kind, { cwd } end
     emit({ type = "tool", id = t.id, title = t.title or "tool", kind = t.kind or "other", status = t.status, paths = t.paths or {} })
   end
   local function update(u)
@@ -195,8 +200,9 @@ function M.start(o)
       end
       pending[reply] = true -- kept till answered: a cancel answers the asks it leaves (ACP spec)
       local title = tc.title or known.title
-      emit({ type = "permission", title = title or "a tool", kind = ours(title) and "search" or tc.kind or known.kind or "other",
-        paths = ours(title) and { cwd } or tc.locations and paths(tc.locations) or known.paths or {}, options = opts,
+      local kind = ours(title)
+      emit({ type = "permission", title = title or "a tool", kind = kind or tc.kind or known.kind or "other",
+        paths = kind and { cwd } or tc.locations and paths(tc.locations) or known.paths or {}, options = opts,
         respond = function(id) -- nil: cancelled
           pending[reply] = nil
           reply({ outcome = id and { outcome = "selected", optionId = id } or { outcome = "cancelled" } })
@@ -206,7 +212,7 @@ function M.start(o)
       if file then os.remove(file) end
       emit({ type = "exit", code = code, stderr = stderr })
     end,
-  }, env(agent))
+  }, env(agent, o.delegate))
   if not rpc then return nil, "could not run " .. tostring((agent.cmd or {})[1] or agent.cmd) .. ": " .. tostring(why) end
   local function session(r)
     if type(r) == "table" and r.sessionId then sid = r.sessionId end
@@ -378,7 +384,7 @@ function M.start(o)
     end
     local caps = type(init.agentCapabilities) == "table" and init.agentCapabilities or {}
     local function fresh()
-      rpc.request("session/new", { cwd = cwd, mcpServers = M.servers(cwd), _meta = meta }, function(r, e)
+      rpc.request("session/new", { cwd = cwd, mcpServers = M.servers(cwd, o.delegate), _meta = meta }, function(r, e)
         if e or type(r) ~= "table" or not r.sessionId then return fail("no session: " .. tostring(e and e.message)) end
         session(r)
       end)
@@ -386,7 +392,7 @@ function M.start(o)
     opener = function()
       if o.resume and caps.loadSession then
         sid, loading = o.resume, true
-        return rpc.request("session/load", { sessionId = o.resume, cwd = cwd, mcpServers = M.servers(cwd), _meta = meta }, function(r, e)
+        return rpc.request("session/load", { sessionId = o.resume, cwd = cwd, mcpServers = M.servers(cwd, o.delegate), _meta = meta }, function(r, e)
           loading = false
           -- a session it can't load is gone on its side: start over (the task is sent again)
           if e then sid = nil; return fresh() end

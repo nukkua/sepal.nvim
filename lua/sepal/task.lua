@@ -374,12 +374,11 @@ local function busy(buf, label)
 end
 
 -- the kinds :Sepal task picks from; the shown names (the kinds stay: saved inboxes, models keys)
-local KINDS = { f = "implement", b = "btw", s = "orchestrate", g = "guide" }
-local LABEL = { implement = "feat", btw = "btw", orchestrate = "swarm", guide = "guide" }
+local KINDS = { n = "implement", b = "btw", s = "orchestrate", g = "guide" }
+local LABEL = { implement = "new task", btw = "btw", orchestrate = "swarm", guide = "guide" }
 -- the kind picker's one-liners: short, it's a bottom split
-local DESC = { implement = "changes the code in its own worktree, you land it",
+local DESC = { implement = "changes the code, delegating when needed",
   btw = "answers a question, nothing changes",
-  orchestrate = "plans the job as tasks, each with its model",
   guide = "writes a step-by-step guide, you write the code" }
 
 -- :Sepal task: write a task in a buffer above the code, then run it in the background.
@@ -628,8 +627,6 @@ function M.implement(e)
   if vim.b.sepal_task then vim.api.nvim_win_set_cursor(0, { 1, #"Goal: " }) end
 end
 
--- :Sepal task: pick its kind first, s swarm (an orchestrate), f feat (an implement) or b btw
--- (any other key cancels); an open draft just gets the focus (and the range), whatever its kind
 -- a pick in a bottom split like the inbox (here and the inbox's m): one item a row, the key you press (nil: <Esc>, <c-c>)
 local CHOOSE_NS = vim.api.nvim_create_namespace("sepal.choose")
 local function pad(s, w) return s .. (" "):rep(math.max(0, w - vim.api.nvim_strwidth(s))) end
@@ -788,7 +785,7 @@ function M.pick(range)
   -- each kind with its provider's logo and model, unless the agent is picked next
   local agents = C.agents or {}
   local items = {}
-  for _, k in ipairs({ "s", "f", "b", "g" }) do
+  for _, k in ipairs({ "n", "b", "g" }) do
     local item = { key = k, label = LABEL[KINDS[k]], desc = DESC[KINDS[k]], current = k == last.kind }
     if #agents < 2 then
       local l, m, name = who(KINDS[k])
@@ -797,9 +794,10 @@ function M.pick(range)
     items[#items + 1] = item
   end
   local c = M.choose(items)
-  if c == "\r" then c = last.kind end
+  if c == "\r" then c = last.kind or "n" end
+  if c == "f" then c = "n" end -- old keys still work, including s for an explicit plan
   if not KINDS[c] then return end
-  last.kind = c
+  last.kind = c ~= "s" and c or nil
   if #agents < 2 then return M.task(range, nil, KINDS[c]) end
   -- then which agent: its key, else 1, 2… as listed in the agents option (any other key cancels)
   items = {}

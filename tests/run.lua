@@ -1346,6 +1346,28 @@ test(":Sepal panel shows each task as a card at the right, and redraws with the 
   eq(vim.fn.bufwinid(b), -1)
 end)
 
+test("panel fits wide titles and wraps unbroken wide summaries", function()
+  local panel = require("sepal.panel")
+  local root = T .. "/wide-panel"
+  local title, summary = ("界"):rep(40), ("猫"):rep(40)
+  inbox.add({ root = root, id = "wide-text", status = "ready", title = title, summary = summary, task = title })
+  panel.toggle(root)
+  local w = vim.fn.bufwinid("sepal://panel")
+  local width = vim.api.nvim_win_get_width(w)
+  local lines = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(w), 0, -1, false)
+  panel.toggle(root)
+  local parts, widths = {}, {}
+  for _, l in ipairs(lines) do
+    if l:find("界", 1, true) or l:find("猫", 1, true) then widths[#widths + 1] = vim.api.nvim_strwidth(l) end
+    local part = l:match("^ ▎ (猫.*)$")
+    if part then parts[#parts + 1] = part end
+  end
+  eq(#widths, 3)
+  for _, cells in ipairs(widths) do assert(cells <= width, ("%d cells in a %d-column panel"):format(cells, width)) end
+  eq(table.concat(parts), summary)
+  eq(vim.api.nvim_strwidth(inbox.fit(title, 34)), 34)
+end)
+
 test(":Sepal panel nests a swarm's tasks under its swarmer card", function()
   clean(); reset()
   inbox.batch(function()

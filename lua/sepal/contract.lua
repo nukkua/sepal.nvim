@@ -222,9 +222,12 @@ function M.notes(e, again)
     "- Match the codebase: its structure, conventions and comment density. The smallest change that fully does the task:"
       .. " no option, abstraction or \"for later\" code nobody asked for. Other work you notice: list it at the end, leave it alone." }
   if require("sepal.session").delegates(e) then
-    table.insert(n, 4, "- Do small or easy work yourself, however many parts it has: each subagent starts from nothing. Only for two or more sizable independent parts,"
-      .. " call sepal's delegate, if available: one tasks array, each self-contained, with edit: true for changes and its difficulty; parallel parts in separate files,"
-      .. " after only for real dependencies. Review and integrate the results yourself.")
+    -- measured in Go, Python and JavaScript repos (tests/split_tasks.lua, 2026-12): what pays for a subagent's start is the reading
+    -- it keeps out of your context, which every later call pays for again. Not how many parts there are, nor how much there is to write
+    table.insert(n, 4, "- Do the work yourself, however many parts it has, unless you'd have to read about 10,000 lines or more for it and that reading splits into"
+      .. " 2 to 4 shares, none needing what another finds or changes. If it may be that much, count first (wc -l), don't guess. Then call sepal's delegate, if available, before"
+      .. " reading them: one tasks array, small parts grouped into shares of similar size, each self-contained, with edit: true for changes and its difficulty; other files in each."
+      .. " Trust their results: review the diff, don't read it all again.")
   end
   n[#n + 1] = M.notes_for()
   if e.check then n[#n + 1] = ("- Done when `%s` passes. sepal runs it when you end and sends you its failures:"

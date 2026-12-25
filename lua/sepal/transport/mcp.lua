@@ -996,7 +996,7 @@ local PART = { task = { type = "string", description = "self-contained instructi
   difficulty = { type = "string", enum = { "easy", "medium", "hard" } } }
 local TOOLS = {
   { name = "delegate", fn = "delegate", arg = "task", whole = true, git = true,
-    description = "For two or more sizable independent parts; small or easy work is cheaper done yourself. Send tasks together: independent parts run in parallel; after waits for earlier changes. Sepal chooses agents by difficulty. Returns brief results in order. For one part use task instead of tasks.",
+    description = "For work with thousands of lines to read in independent shares; less is cheaper done yourself. Send tasks together: independent parts run in parallel; after waits for earlier changes. Sepal chooses agents by difficulty. Returns brief results in order. For one part use task instead of tasks.",
     inputSchema = schema(vim.tbl_extend("force", PART, { tasks = { type = "array", minItems = 1, maxItems = 16,
       items = schema(vim.tbl_extend("force", PART, { after = { type = "array", items = { type = "integer", minimum = 1 },
         description = "only needed earlier task numbers (1-based)" } }), { "task" }) } })) },
@@ -1083,7 +1083,7 @@ function M.instructions()
   local note = ""
   if names[1] == "delegate" then
     table.remove(names, 1)
-    note = "Use delegate only for sizable independent parts."
+    note = "Use delegate only for thousands of lines to read in independent shares."
   end
   if #names == 0 then return note end
   return vim.trim(note .. " Cheaper than grep and reading whole files: " .. table.concat(names, ", ") .. ".")

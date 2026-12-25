@@ -6,6 +6,8 @@
 -- as often. tests/mcp_bench.lua measures the answers alone, for free. $SEPAL_AGENTS_LOG: a directory that keeps each run's events.
 -- An edit may delegate (sepal.delegate), its subagents run by claude-agent-acp: their cost is in "cost", "subs" counts them, but
 -- "tokens" is only the caller's (ACP doesn't tell theirs): for "easy" and "parts", compare cost and seconds instead.
+-- arms solo and split: the work tree's too, one never given delegate, the other told to use it (a task's split): when each is better
+-- (tests/split_tasks.lua). "": only the work tree's.
 -- $SEPAL_AGENTS_TASKS: a Lua file returning { repo = path, commit = ref (nil: HEAD), tasks = { … } }, tasks as below,
 -- to measure on another repo: find its answers with grep and by reading, not with sepal's tools.
 local model, runs, ref, only = arg[1] or "haiku", tonumber(arg[2]) or 3, arg[3] or "none,HEAD", arg[4] and vim.split(arg[4], ",")
@@ -82,25 +84,26 @@ nvim --clean -l check.lua]] },
 
 sh(("git clone -q '%s' '%s/base' && git -C '%s/base' checkout -q --detach %s"):format(REPO, T, T, COMMIT))
 local ARMS = {}
-for _, r in ipairs(vim.split(ref, ",")) do
-  if r ~= "none" then sh(("mkdir '%s/%s' && git archive %s | tar -x -C '%s/%s'"):format(T, r, r, T, r)) end
-  ARMS[#ARMS + 1] = { name = r, dir = r ~= "none" and T .. "/" .. r or nil }
+for _, r in ipairs(vim.split(ref, ",", { trimempty = true })) do
+  local own = r == "solo" or r == "split"
+  if r ~= "none" and not own then sh(("mkdir '%s/%s' && git archive %s | tar -x -C '%s/%s'"):format(T, r, r, T, r)) end
+  ARMS[#ARMS + 1] = { name = r, dir = own and HERE or r ~= "none" and T .. "/" .. r or nil }
 end
 ARMS[#ARMS + 1] = { name = "now", dir = HERE }
 
 -- what sepal of dir (nil: without the tools) tells an agent with the task; a check, as a real one has: without it, it tries to run
 -- the tests, which isn't allowed here, and what that costs hides the tools' share
-local function notes(dir, kind)
+local function notes(dir, kind, part)
   for k in pairs(package.loaded) do if k:find("^sepal") then package.loaded[k] = nil end end
   local rtp = vim.o.runtimepath
   vim.opt.rtp:prepend(dir or HERE)
-  local text = require("sepal.contract").notes({ kind = kind, check = "nvim -l tests/run.lua", agent = { cmd = { "claude-agent-acp" }, transport = not dir and "term" or nil } })
+  local text = require("sepal.contract").notes({ kind = kind, part = part, check = "nvim -l tests/run.lua", agent = { cmd = { "claude-agent-acp" }, transport = not dir and "term" or nil } })
   vim.o.runtimepath = rtp
   return text
 end
 
 local jobs, results = {}, {}
-for _, a in ipairs(ARMS) do a.notes = { q = notes(a.dir, "btw"), edit = notes(a.dir, "implement") } end
+for _, a in ipairs(ARMS) do a.notes = { q = notes(a.dir, "btw"), edit = notes(a.dir, "implement", a.name == "solo") } end
 vim.opt.rtp:prepend(HERE) -- sepal.delegate runs the subagents of every arm
 -- a subagent's asks: reads, edits and searches only, no command that could reach out of the clone
 local SAFE = { "git grep", "git diff", "git status", "grep", "rg", "ls", "cat", "head", "tail", "wc" }
@@ -122,10 +125,11 @@ local function start(j, done)
   local name = ("%s-%s-%d"):format(j.arm.name:gsub("%W", "_"), j.task.name, j.i)
   local wt = j.task.edit and T .. "/" .. name or T .. "/base" -- questions share one: a big repo's copy each fills the disk
   if j.task.edit then sh(("cp -r --reflink=auto '%s/base' '%s'"):format(T, wt)) end
+  if j.task.setup then sh(j.task.setup, wt) end
   local servers, stop, costs = vim.empty_dict(), nil, {} -- costs: subagent's worktree -> its cost so far
   if j.arm.dir then
     servers.sepal = { command = vim.v.progpath, args = { "--clean", "-l", j.arm.dir .. "/lua/sepal/transport/mcp.lua", wt }, env = { SEPAL_RTP = vim.o.runtimepath } }
-    if j.task.edit then
+    if j.task.edit and j.arm.name ~= "solo" then
       local socket = vim.fn.tempname()
       servers.sepal.env.SEPAL_DELEGATE = socket
       stop = require("sepal.delegate").listen(socket, { root = wt, cwd = wt, model = model, agent = { cmd = { "claude-agent-acp" }, mode = "acceptEdits" },
@@ -142,7 +146,7 @@ local function start(j, done)
   vim.system({ "claude", "-p", "--model", model, "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--strict-mcp-config",
     "--mcp-config", vim.json.encode({ mcpServers = servers }), "--disable-slash-commands", "--no-session-persistence", "--permission-mode", j.task.edit and "acceptEdits" or "default",
     "--tools", "Read,Edit,Write,Bash", "--allowedTools", allowed, "--max-budget-usd", "1" },
-    { cwd = wt, text = true, timeout = 600000, stdin = (j.task.q or j.task.edit) .. "\n" .. j.arm.notes[j.task.q and "q" or "edit"] }, function(out)
+    { cwd = wt, text = true, timeout = 600000, stdin = (j.task.q or j.task.edit) .. (j.arm.name == "split" and "\n" .. (j.task.split or "Call sepal's delegate, a task per part.") or "") .. "\n" .. j.arm.notes[j.task.q and "q" or "edit"] }, function(out)
     vim.schedule(function()
       if stop then stop() end
       local r = { arm = j.arm.name, task = j.task.name, secs = (vim.uv.now() - t0) / 1000, subs = 0, calls = 0, bytes = 0, cost = 0, tokens = 0, turns = 0, out = 0, used = {} }
@@ -165,7 +169,12 @@ local function start(j, done)
         r.right = r.right and vim.iter(type(w) == "table" and w or { w }):any(function(x) return r.reply:find(x) ~= nil end)
       end
       for _, w in ipairs(j.task.hasnt or {}) do r.right = r.right and not r.reply:find(w) end
-      if j.task.check then r.right = r.right and vim.system({ "sh", "-c", j.task.check }, { cwd = wt }):wait().code == 0 end
+      if j.task.check then
+        local c = vim.system({ "sh", "-c", j.task.check }, { cwd = wt, text = true }):wait()
+        r.right = r.right and c.code == 0
+        local n, of = c.stdout:match("^(%d+)/(%d+)\n$") -- a check that counts: its share
+        if n then r.share, r.right = r.right and n / of or 0, r.right and n == of end
+      end
       if j.task.edit then vim.fn.delete(wt, "rf") end
       if vim.env.SEPAL_AGENTS_LOG then vim.fn.writefile(vim.split(out.stdout or "", "\n"), vim.env.SEPAL_AGENTS_LOG .. "/" .. name .. ".jsonl") end
       results[#results + 1] = r
@@ -181,7 +190,7 @@ local function more()
   nextjob = nextjob + 1
   if jobs[nextjob] then start(jobs[nextjob], function() left = left - 1; more() end) end
 end
-for _ = 1, 10 do more() end -- at once: they wait on the API, about 300 MB each
+for _ = 1, 5 do more() end -- at once: they wait on the API, about 300 MB each, and so does each subagent
 vim.wait(3600000, function() return left == 0 end, 100)
 
 print(("\n%-10s %-10s %7s %9s %6s %8s %8s %8s %6s %5s"):format("task", "arm", "right", "tokens", "calls", "answers", "output", "cost", "secs", "subs"))
@@ -190,10 +199,10 @@ local function row(task, arm)
   for _, r in ipairs(results) do
     if r.arm == arm and (not task or r.task == task) then
       n = n + 1
-      for k in pairs(s) do s[k] = s[k] + (k == "right" and (r.right and 1 or 0) or k ~= "right" and r[k]) end
+      for k in pairs(s) do s[k] = s[k] + (k == "right" and (r.share or r.right and 1 or 0) or k ~= "right" and r[k]) end
     end
   end
-  if n > 0 then print(("%-10s %-10s %3d/%-3d %9.0f %6.1f %8.0f %8.0f  $%.5f %6.0f %5.1f"):format(task or "all", arm, s.right, n, s.tokens / n, s.calls / n, s.bytes / n, s.out / n, s.cost / n, s.secs / n, s.subs / n)) end
+  if n > 0 then print(("%-10s %-10s %4.1f/%-2d %9.0f %6.1f %8.0f %8.0f  $%.5f %6.0f %5.1f"):format(task or "all", arm, s.right, n, s.tokens / n, s.calls / n, s.bytes / n, s.out / n, s.cost / n, s.secs / n, s.subs / n)) end
 end
 for _, t in ipairs(TASKS) do for _, a in ipairs(ARMS) do row(t.name, a.name) end end
 for _, a in ipairs(ARMS) do row(nil, a.name) end

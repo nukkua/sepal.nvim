@@ -213,8 +213,11 @@ reads it. Its model is `models.guide` (unset: the agent's default).
 
 ### Delegation
 
-Use **new task** for any size of change. sepal asks the ACP agent to do small or easy work itself,
-however many parts it has, and call `delegate` only for sizable independent parts. The agent decides the split, not a file-count rule.
+Use **new task** for any size of change. You don't decide whether to split it: the ACP agent does the
+work itself, however many parts it has, unless it would have to read about 10,000 lines or more that split into 2 to 4 independent
+shares; then it calls `delegate`. That is where splitting got cheaper in Go, Python and JavaScript repos: under about
+5,000 lines a single agent cost about half, over 11,000 it cost 2 to 3 times more, and in between it depended on the repo
+(`tests/split_tasks.lua` measures it on yours).
 One call takes a `task` or up to 16 `tasks`. Independent parts run in parallel, each with its own chat and
 checkout of the task's current files. `after: [1, 2]` waits for parts 1 and 2 and sees their changes.
 A failed part skips its dependents, not unrelated work. The caller gets brief results in order (about 4 KB

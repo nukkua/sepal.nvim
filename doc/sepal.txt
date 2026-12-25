@@ -170,9 +170,11 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              `transport = "acp"` (default): an Agent Client Protocol adapter
              (protocol version 1). It works in the worktree with its own
              tools and sepal's MCP server's. In a writable task, even
-             in a small repo, the agent is asked to do small or easy
-             work itself, however many parts it has, and call
-             `delegate` only for sizable independent parts. It sends
+             in a small repo, the agent is asked to do the work itself,
+             however many parts it has, and call `delegate` only when
+             it would read about 10,000 lines or more that split into
+             2 to 4 independent shares (measured: under about 5,000 a
+             single agent costs about half). It sends
              a `task` or up to 16 `tasks`. Independent parts run in
              parallel, each in a fresh chat and checkout. `after: [1, 2]` waits for parts 1 and 2
              and sees their changes. A failed part skips its dependents.

@@ -40,7 +40,8 @@ M.transport = transport
 -- the model for e's run: a swarm verifying its tasks (v): its verify model (m on it), else
 -- models.verify, else its own; else its agent's, else its kind's (models option)
 local function model_name(e)
-  return e.verifying and (e.verify_model or (C().models or {}).verify) or e.agent and e.agent.model or (C().models or {})[e.kind or "implement"]
+  local kind = e.kind == "auto" and "implement" or e.kind
+  return e.verifying and (e.verify_model or (C().models or {}).verify) or e.agent and e.agent.model or (C().models or {})[kind or "implement"]
 end
 -- m with e's reasoning level, as the panel shows it: its agent's effort or thought_level option, else its model's ":high"
 local function leveled(e, m)
@@ -53,8 +54,8 @@ local function leveled(e, m)
   return m and th and not m:find(":%a+$") and m .. ":" .. th or m
 end
 local readonly = contract.readonly
--- a task whose agent may split it (sepal.delegate): not a swarm's (e.part), it's a part already
-local function delegates(e) return not readonly(e.kind) and not e.part and transport(e) == "acp" end
+-- Only an explicit auto task gets the delegation socket, never a feat or a swarm's tasks.
+local function delegates(e) return e.kind == "auto" and transport(e) == "acp" end
 M.delegates = delegates
 
 -- running work per entry id: { job (the agent, check or prepare), buf (the agent's terminal), stopped }
@@ -702,14 +703,14 @@ local function queued(e)
 end
 
 -- a new entry for text in root's inbox (see M.start for the rest)
-local function entry(text, root, land, kind, agent, part)
+local function entry(text, root, land, kind, agent)
   local check, title = M.parse(text)
   local btw = kind == "btw" or kind == "guide"
   -- a question has nothing to check (nor the check option); a swarm's is its tasks'
   local e = { id = os.date("%Y%m%d-%H%M%S") .. ("-%04x"):format(vim.uv.hrtime() % 0x10000), root = root, title = title,
     task = text, check = not btw and (check or C().check) or nil, time = os.time(),
     status = not readonly(kind) and full() and "queued" or "running",
-    attempts = 0, land = land, kind = readonly(kind) and kind or nil, part = part }
+    attempts = 0, land = land, kind = (readonly(kind) or kind == "auto") and kind or nil }
   while inbox.find(root, e.id) do e.id = e.id:sub(1, -5) .. ("%04x"):format((tonumber(e.id:sub(-4), 16) + 1) % 0x10000) end -- several at once
   agent = agent or (C().agents or {})[1]
   if agent then e.agent = M.agent_of(agent) end -- kept with the task: r and c use it again
@@ -788,7 +789,7 @@ end
 -- run a new task from cwd; nil, why when it can't. Your work tree is saved in the background, then
 -- it starts (or waits its turn); on_fail(why) if saving fails (the task is gone from the inbox then)
 -- land: "auto" / "manual" for this task, nil: the land option
--- kind: "btw" for a question, "orchestrate" for a swarm (see sepal.task), nil/"implement" for a change
+-- kind: "btw" for a question, "orchestrate" for a swarm (see sepal.task), nil/"implement" for a solo change, "auto" to allow delegation
 -- agent: { cmd, model } from the agents option (nil: its first, or cmd and models when it's not set)
 function M.start(text, cwd, land, on_fail, kind, agent)
   local root = git.root(cwd)
@@ -801,7 +802,7 @@ function M.start(text, cwd, land, on_fail, kind, agent)
   return e
 end
 
--- run several new tasks from cwd at once: specs = { { text, agent, part (one of a swarm) } }, the first one starts first;
+-- run several new tasks from cwd at once: specs = { { text, agent } }, the first one starts first;
 -- your work tree is saved once for all of them. The list of entries, or nil, why
 function M.start_many(specs, cwd, land, on_fail)
   local root = git.root(cwd)
@@ -810,7 +811,7 @@ function M.start_many(specs, cwd, land, on_fail)
   local es = {}
   inbox.batch(function()
     for i = #specs, 1, -1 do -- the inbox is newest first: the first task on top
-      es[i] = entry(specs[i].text, root, land, nil, specs[i].agent, specs[i].part)
+      es[i] = entry(specs[i].text, root, land, nil, specs[i].agent)
       jobs[es[i].id] = {}
       if es[i].status ~= "queued" then warm(es[i]) end
     end

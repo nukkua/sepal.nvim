@@ -5,7 +5,7 @@ an ACP adapter or a terminal UI) works on it in a separate Git worktree, leaving
 result as unstaged changes, or wait for you to review it first. Keep working while the agent runs,
 or open its chat to watch it.
 
-For big tasks, an ACP agent can delegate parts to fresh subagents. You can also ask a read-only question or get an implementation guide.
+In auto mode, an ACP agent can delegate parts of a big task to fresh subagents. You can also ask a read-only question or get an implementation guide.
 The inbox keeps tasks, check results and agent decisions across restarts; review a task's diff there
 or use the Git tools you already use.
 
@@ -58,11 +58,11 @@ vim.keymap.set("n", "<leader>ai", "<cmd>Sepal inbox<cr>", { desc = "Agent: inbox
 ```
 
 **2. Write a task.** Select the code you mean (or don't) and press `<leader>as`, then pick what kind of task it is:
-`n` new task (any size of change), `b` btw (a question, see Btw) or `g` guide (a guide you code from, see Guide).
-Each kind shows a line saying what it does and the
-logo and model of the agent that will run it; with several `agents` you pick the agent next, each shown with its logo
-and model (see Agents). `<CR>` picks the last choice marked with `●` (initially a new task). The old `f` key
-also opens a new task; `s` still opens the explicit planner (see Swarm). A buffer opens above your code:
+`f` feat (one agent, no delegation), `n` auto (the agent can delegate through sepal), `s` swarm (plan
+separate tasks), `b` btw (a question) or `g` guide (a guide you code from).
+Each kind shows what it does and the logo and model of its agent;
+with several `agents` you pick the agent next (see Agents). `<CR>` repeats the last choice marked with `●`
+(initially feat). A buffer opens above your code:
 
 ```
 Goal: Finish queued tasks in ThreadPool::shutdown() before stopping, refuse new ones.
@@ -82,7 +82,7 @@ narrower tests, then runs the check itself after the agent's turn. On failure it
 that fails the same way ends the retries early. Leave the line empty or delete it to use the `check`
 option (unset by default: no check).
 
-A new task (also called a feat below) prefills `Done when:` from `check` when set.
+A feat, an auto task or a swarm with the feat template prefills `Done when:` from `check` when set.
 Otherwise sepal looks for a `Test:` or `Tests:` line with a command in backticks in `AGENTS.md`
 or `CLAUDE.md`, a Makefile `test` target
 (`make test`), a `test` script in `package.json` (`npm test`), `Cargo.toml` (`cargo test`), `go.mod`
@@ -144,7 +144,7 @@ failing check, the `·` decisions, conflict markers it left, its files with thei
 running task shows what its agent is on (`Edit src/pool.cpp`).
 
 - `r` opens a reply to a task with a chat ("the timeout is 200ms on CI"). `<c-c><c-c>` sends it;
-  `<c-c><c-k>` discards it. The agent continues in the same chat. For a feat, sepal checks the
+  `<c-c><c-k>` discards it. The agent continues in the same chat. For a feat or auto task, sepal checks the
   result again and lands only what's new, following the task's landing mode.
 - `c` continues a task that was cut short (Neovim quit, `x`, a timeout, the agent crashed): what it had done
   is kept and the agent picks up in the same chat; one whose agent never started starts over. One cut
@@ -213,9 +213,18 @@ reads it. Its model is `models.guide` (unset: the agent's default).
 
 ### Delegation
 
-Use **new task** for any size of change. You don't decide whether to split it: the ACP agent does the
-work itself, however many parts it has, unless it would have to read about 10,000 lines or more that split into 2 to 4 independent
-shares; then it calls `delegate`. That is where splitting got cheaper in Go, Python and JavaScript repos: under about
+Use **feat** (`f`) to keep the work with one agent. Only **auto** (`n`) gives the agent sepal's
+`delegate` tool. Both use `models.implement` and give you one result. Auto controls delegation, not
+landing: `<c-c><c-w>` still waits for your review. Use **swarm** (`s`) to see the plan and manage
+separate tasks yourself.
+
+In auto, sepal asks the ACP agent to work alone unless it needs to read
+about 10,000 lines or more in 2 to 4 independent parts. Then it should use only sepal's MCP tool
+`delegate`. If the tool is missing or fails, the agent should finish the work itself. Sepal disables
+Claude's built-in `Agent`/`Task` via `claude-agent-acp`; other adapters are instructed not to launch
+subagents, but may not enforce it.
+
+The threshold comes from Go, Python and JavaScript repos: under about
 5,000 lines a single agent cost about half, over 11,000 it cost 2 to 3 times more, and in between it depended on the repo
 (`tests/split_tasks.lua` measures it on yours).
 One call takes a `task` or up to 16 `tasks`. Independent parts run in parallel, each with its own chat and
@@ -241,7 +250,7 @@ The same mapping applies to the explicit swarm planner; you can still change its
 
 ### Swarm
 
-The old `s` shortcut (`orchestrate` in the `models` keys and the Lua API) still lets you plan and review separate tasks explicitly. Write it like a feat
+`s` swarm (`orchestrate` in the `models` keys and the Lua API) lets you plan and review separate tasks. Write it like a feat
 (with `task_sharpen` set it starts as just your idea and `Files:`, and `<c-c><c-s>` writes it) and
 send it: `<c-c><c-c>` plans it, `<c-c><c-w>` plans it and has its tasks wait for `L`. The agent reads
 your repo (read-only, like a btw, on `models.orchestrate`) and plans it. It decides how many tasks
@@ -561,7 +570,7 @@ it does not rerun the check. Dropping a task removes its refs, chat and pasted i
 | `<c-c><c-c>` | send the task and close the buffer; it lands by itself once it passes  |
 | `<c-c><c-w>` | send the task and close the buffer; it waits in the inbox for `L`      |
 | `<c-c><c-n>` | feat: send it as a best of n on the `tournament` models (see Best of n) |
-| `<c-c><c-s>` | feat: have `task_sharpen` sharpen it (clearer, not bigger); swarm: write it (`u` undoes) |
+| `<c-c><c-s>` | feat or auto: have `task_sharpen` sharpen it (clearer, not bigger); swarm: write it (`u` undoes) |
 | `<c-c><c-a>` | pick the model it runs on (your agents' models by each agent's key, as in `:Sepal task`, or its number; the models option's; default `d` or one you type `o`, which move to `-` and `/` when an agent uses those keys; an agents' model runs on that agent) |
 | `<c-c><c-f>` | add a file under `Files:` (fff.nvim if installed, else a prompt)       |
 | `<c-c><c-p>` | paste the clipboard's image (wl-paste, xclip or pngpaste)             |
@@ -609,7 +618,7 @@ sources = { default = { "lsp", "path", "buffer", "sepal" }, providers = { sepal 
 
 Set `task_sharpen` to a command that reads a prompt on stdin and prints the task. sepal writes
 the prompt, so give it only the command. A swarm starts as just your idea and `Files:`, and
-`<c-c><c-s>` has the command write the task from it. A feat keeps its fields, and `<c-c><c-s>`
+`<c-c><c-s>` has the command write the task from it. A feat or auto task keeps its fields, and `<c-c><c-s>`
 sharpens them: clearer, not bigger. The command reads the code, names the real files and functions
 in `Goal:`, adds `Constraints:` only where they must hold, makes `Done when:` one command that
 proves it (keeping yours unless wrong), keeps your `Files:` and a `Selection:` block, and adds
@@ -636,7 +645,7 @@ require("sepal").setup({ prepare = "cp $SEPAL_ROOT/.env . && cargo fetch" })
 
 ## Permissions
 
-A feat's agent works in its own worktree, so sepal answers its permission requests by
+In feat and auto, the agent works in its own worktree, so sepal answers its permission requests by
 `permissions`: `"worktree"` (the default) allows those whose paths are all inside the task's
 worktree (and reads of paths listed as `- @/abs/path`, such as pasted images, and of a forced
 skill's folder) and asks you about the rest, `"ask"` asks about all, `"allow"` allows all. A
@@ -734,7 +743,7 @@ worktrees and the inbox live.
 ## Lua
 
 `require("sepal")`: `.pick(range)` is `:Sepal task`; `.task(range, lines, kind, agent)` opens a draft
-without the picker (`kind`: `"implement"`, `"btw"`, `"guide"` or `"orchestrate"`); `.inbox()`, `.panel()`,
+without the picker (`kind`: `"implement"`, `"auto"`, `"btw"`, `"guide"` or `"orchestrate"`); `.inbox()`, `.panel()`,
 `.land()`, `.undo()`, `.open()`, `.stop()`, `.clean()`, `.qf()`, `.weigh()` and `.models()` are the commands;
 `.status()` is the statusline; `.draft()` is the open task draft's buffer (nil when none).
 

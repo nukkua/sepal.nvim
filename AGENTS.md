@@ -20,7 +20,7 @@ Every module opens with a comment saying what it's for: read that first. What it
 - agent.lua is only a facade over session.lua (a task's life), swarm.lua and contract.lua: put code in those.
 - session.lua reads normalized transport events (listed in transport/init.lua) and `.sepal/` contract files, never anything specific to one agent: that belongs in its transport.
 - transport/mcp.lua is its own process, so it may block. The rest of lua/ runs in the user's editor.
-- Kinds are `implement`/`btw`/`guide`/`orchestrate` in code, feat/btw/guide/swarm in the UI. A saved feat has no `kind`; `verify` is a model override, not a kind.
+- Kinds are `implement`/`auto`/`btw`/`guide`/`orchestrate` in code, feat/auto/btw/guide/swarm in the UI. A saved feat has no `kind`; only `auto` can delegate and it shares `models.implement` with feat; `verify` is a model override, not a kind.
 
 ## Rules
 

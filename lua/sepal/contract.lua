@@ -127,6 +127,8 @@ function M.read_verdict(wt)
   return table.concat(out, "\n"), #bad > 0 and bad or nil
 end
 
+local SOLO = "Work alone. Do not launch subagents."
+
 -- the files the prompt asks for, by kind (feat, orchestrate, verify); a reply in the form after it is the fallback
 function M.notes_for(kind)
   if kind == "orchestrate" then
@@ -137,7 +139,7 @@ function M.notes_for(kind)
       .. ' tasks and must keep exactly, as strings, omit it when none; "after": the numbers of earlier tasks it needs, omit it when none).'
       .. ' sepal checks it: don\'t validate it yourself.'
   elseif kind == "verify" then
-    return '- Write your verdict to .sepal/verdict.json: { "tasks": [ { "id": <its number>, "ok": true|false, "ask": "<what to ask of it>" } ] }.'
+    return SOLO .. '\n- Write your verdict to .sepal/verdict.json: { "tasks": [ { "id": <its number>, "ok": true|false, "ask": "<what to ask of it>" } ] }.'
   end
   return "- Write .sepal/result.md (relative to your cwd; it never lands): its first line a one-line summary, then a \"- \" line"
     .. " per decision the task left open (ending in (path:line) when it is about one line)." -- its fallback: the last notes
@@ -151,7 +153,8 @@ How to answer this (from sepal, not part of the request): produce an implementat
 implementation. The human writes the code; you draw the map and explain the terrain, as a well-written
 onboarding ticket for a senior engineer new to this codebase, not a tutorial.
 
-Don't create, edit or write code, config or tests. Anchor every point to the real code (path +
+]] .. SOLO .. [[ Don't create, edit or write code, config or tests.
+Anchor every point to the real code (path +
 function, lines when stable); explain architecture, intent, trade-offs and coupling, not syntax. If the
 request is too vague to scope, ask up to 3 sharp questions and stop.
 
@@ -186,13 +189,13 @@ function M.notes(e, again)
   if again then return "\n---\n(from sepal: same rules as before, and end the same way)" end
   if e.kind == "btw" then
     return table.concat({ "", "---", "How to answer this (from sepal, not part of the question):",
-      "- A question, not a change: answer from the code as it is now. Read what you need; don't edit files or ask to." .. tools(e) }, "\n")
+      "- " .. SOLO .. " A question, not a change: answer from the code as it is now. Read what you need; don't edit files or ask to." .. tools(e) }, "\n")
   end
   if e.kind == "guide" then return GUIDE end
   if e.kind == "orchestrate" then
     local models = sepal().plan_models()
     return table.concat({ "", "---", "How to plan this (from sepal, not part of the task):",
-      "- Change nothing: read only what you need to plan (search before you open files: each task's agent reads its own"
+      "- " .. SOLO .. " Sepal runs the plan. Change nothing: read only what you need to plan (search before you open files: each task's agent reads its own"
         .. " details) and plan the work as tasks for other agents. Each runs alone in its own git worktree, in parallel,"
         .. " blind to the others' changes: each must stand on its own." .. tools(e),
       "- As few tasks as the work needs, separable ones: split only into independent parts (other files or areas) that"
@@ -224,10 +227,12 @@ function M.notes(e, again)
   if require("sepal.session").delegates(e) then
     -- measured in Go, Python and JavaScript repos (tests/split_tasks.lua, 2026-12): what pays for a subagent's start is the reading
     -- it keeps out of your context, which every later call pays for again. Not how many parts there are, nor how much there is to write
-    table.insert(n, 4, "- Do the work yourself, however many parts it has, unless you'd have to read about 10,000 lines or more for it and that reading splits into"
-      .. " 2 to 4 shares, none needing what another finds or changes. If it may be that much, count first (wc -l), don't guess. Then call sepal's delegate, if available, before"
+    table.insert(n, 4, "- Never launch your own subagents. Work alone unless you'd have to read about 10,000 lines or more and that reading splits into"
+      .. " 2 to 4 independent shares. If it may be that much, count first (wc -l), don't guess. Then use only sepal's delegate MCP tool (mcp__sepal__delegate) before"
       .. " reading them: one tasks array, small parts grouped into shares of similar size, each self-contained, with edit: true for changes and its difficulty; other files in each."
-      .. " Trust their results: review the diff, don't read it all again.")
+      .. " Review the diff, don't read it all again. If delegate is unavailable or fails, do the remaining work yourself.")
+  else
+    table.insert(n, 4, "- " .. SOLO)
   end
   n[#n + 1] = M.notes_for()
   if e.check then n[#n + 1] = ("- Done when `%s` passes. sepal runs it when you end and sends you its failures:"

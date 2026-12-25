@@ -30,9 +30,10 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
    vim.keymap.set({ "n", "x" }, "<leader>as", ":Sepal task<cr>")
    vim.keymap.set("n", "<leader>ai", "<cmd>Sepal inbox<cr>")
 <
-2. Select the code you mean (or don't) and press <leader>as. Pick `n`
-   new task (a change of any size), `b` btw (a question) or `g` guide.
-   For a new task (feat), "Done when:" is a shell check, e.g. `make test`.
+2. Select the code you mean (or don't) and press <leader>as. Pick `f`
+   feat (one agent), `n` auto (the agent may delegate), `s` swarm (plan
+   separate tasks), `b` btw (a question) or `g` guide. For a feat or auto
+   task, "Done when:" is a shell check, e.g. `make test`.
 3. <c-c><c-c> sends it. Keep working; more tasks run in parallel.
 4. "✔ landed: …" means it passed the check and is in your files, unstaged.
    The "·" lines under it are the decisions the agent made alone: read them.
@@ -133,9 +134,10 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                                                              *sepal-models*
 `models`     each task kind's model, set on the agent's session when it
              lists its models: `{ implement = "opus", btw = "haiku" }`.
-             `implement` unset: the agent's default; `btw` unset:
-             "sonnet". Setting one keeps the other's default. `guide`:
-             a guide's model; `orchestrate`: a swarm planner's model.
+             `implement` is shared by feat and auto. Unset: the agent's
+             default. `btw` unset: "sonnet". Setting one keeps the other's
+             default. `guide`: a guide's model; `orchestrate`: a swarm
+             planner's model.
              `verify`: the model `v` verifies a swarm or a ready or landed
              task on (unset: the planner's; on a ready or landed task `v`
              asks which model, set it to skip the question). Set, a swarm
@@ -169,12 +171,13 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              its `transport`.
              `transport = "acp"` (default): an Agent Client Protocol adapter
              (protocol version 1). It works in the worktree with its own
-             tools and sepal's MCP server's. In a writable task, even
-             in a small repo, the agent is asked to do the work itself,
-             however many parts it has, and call `delegate` only when
-             it would read about 10,000 lines or more that split into
-             2 to 4 independent shares (measured: under about 5,000 a
-             single agent costs about half). It sends
+             tools and sepal's MCP server's. In auto, sepal asks it
+             to work alone unless it needs to read about 10,000 lines
+             or more in 2 to 4 independent parts. Then use only sepal's
+             `delegate`. If missing or failed, finish the work alone.
+             Sepal disables Claude's built-in Agent/Task tools through
+             claude-agent-acp. Other adapters are asked not to launch
+             subagents, but may not enforce it. `delegate` takes
              a `task` or up to 16 `tasks`. Independent parts run in
              parallel, each in a fresh chat and checkout. `after: [1, 2]` waits for parts 1 and 2
              and sees their changes. A failed part skips its dependents.
@@ -185,8 +188,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              The caller lends its slot (`max_running = 1`: sequential).
              Workers share its timeout, permissions and reported-cost
              budget. Stopping the task stops its workers too.
-             No delegation by subagents, a swarm's tasks, read-only
-             sessions or terminal agents. The other tools are searches:
+             No delegation by feats, subagents, a swarm's tasks,
+             read-only sessions or terminal agents. The other tools
+             are searches:
              `outline_file` lists a file's functions as
              `start-end: signature` (treesitter, a Vue or Svelte
              file's script included, or keywords and
@@ -291,8 +295,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              |sepal-agents|.
                                                       *sepal-task_sharpen*
 `task_sharpen` argv that gets a prompt on stdin and prints the finished
-             task. <c-c><c-s> runs it. sepal writes the prompt: a feat's
-             filled-in fields to sharpen (clearer, not bigger: the real
+             task. <c-c><c-s> runs it. sepal writes the prompt: the
+             filled-in fields of a feat or auto task to sharpen
+             (clearer, not bigger: the real
              files and functions, Constraints:, a Done when: command,
              Files:, a Selection: kept as it is), or a swarm's idea
              to write as a task. Give it only the command, no prompt of
@@ -365,9 +370,11 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 
                                                                       *:Sepal*
 :[range]Sepal [task]
-                  Pick `n` new task (also the old `f` key), `b` btw
-                  or `g` guide. The agent decides when to delegate
-                  (|sepal-agents|); you needn't plan first. A btw
+                  Pick `f` feat, `n` auto, `s` swarm, `b` btw or `g` guide.
+                  A feat works alone. Only auto lets the agent delegate
+                  parts through sepal (|sepal-agents|). Both give one
+                  result. Auto is about delegation, not landing: use
+                  <c-c><c-w> to review before landing either. A btw
                   is a question about the project,
                   answered on the `btw` model (|sepal-models|), read-only
                   in a throwaway worktree of your work tree (no `prepare`),
@@ -377,8 +384,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   it, r asks a follow-up. `g` guide: a btw that answers
                   with an implementation guide (steps with where, what,
                   why, watch out; verification; open decisions) for you
-                  to write the code from. The old `s` shortcut still
-                  opens an explicit swarm plan: the feat template, or
+                  to write the code from. `s` swarm opens a draft for
+                  a plan of separate tasks: the feat template, or
                   just an idea and Files: with |sepal-task_sharpen| set.
                   The agent (read-only, like a
                   btw, on the `orchestrate` model) plans the job as tasks:
@@ -410,7 +417,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   A plan with only one task doesn't wait for
                   `s`: the task starts at once, landing the same way. <CR>
                   picks the kind (and agent) picked last again, marked
-                  with ● (initially a new task). With a draft open, it goes to the draft.
+                  with ● (initially feat). With a draft open, it goes to the draft.
                   To try it by hand: `nvim -u tests/demo.lua` (a throwaway
                   repo, a fake agent that plans two tasks), or
                   `SEPAL_DEMO_REAL=1 nvim -u tests/demo.lua` uses Claude's
@@ -434,7 +441,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                                 the inbox for L
                     <c-c><c-n>  feat: send it as a best of n on the
                                 |sepal-tournament| models
-                    <c-c><c-s>  feat: have |sepal-task_sharpen| sharpen
+                    <c-c><c-s>  feat or auto: have |sepal-task_sharpen| sharpen
                                 it (its filled-in fields, clearer not bigger);
                                 swarm: write it
                     <c-c><c-a>  pick the model it runs on (your agents'
@@ -476,7 +483,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                           titled like the task on the HEAD it started from
                     r     open a reply to the task's chat: <c-c><c-c>
                           sends it, <c-c><c-k> discards it. The agent
-                          continues in the same chat; a feat is checked
+                          continues in the same chat; a feat or auto task is checked
                           again and lands only what's new, following its
                           landing mode
                     c     continue a task cut short (Neovim quit, x, a
@@ -635,7 +642,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   `check` or the detected test command, and `land`.
 
 Lua: `require("sepal").task(range, lines, kind, agent)` (no picker; kind
-"implement", "btw", "guide" or "orchestrate"; agent: an entry in `agents`).
+"implement", "auto", "btw", "guide" or "orchestrate"; agent: one of `agents`).
 `.pick(range)` is :Sepal task; `.inbox()`, `.land()`, `.undo()`, `.open()`,
 `.panel()`, `.stop()`, `.clean()`, `.qf()`, `.weigh()`, `.models()`, `.graph()` are the other commands.
 `.draft()` returns the open draft buffer or nil.

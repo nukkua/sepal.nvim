@@ -93,17 +93,17 @@ ARMS[#ARMS + 1] = { name = "now", dir = HERE }
 
 -- what sepal of dir (nil: without the tools) tells an agent with the task; a check, as a real one has: without it, it tries to run
 -- the tests, which isn't allowed here, and what that costs hides the tools' share
-local function notes(dir, kind, part)
+local function notes(dir, kind)
   for k in pairs(package.loaded) do if k:find("^sepal") then package.loaded[k] = nil end end
   local rtp = vim.o.runtimepath
   vim.opt.rtp:prepend(dir or HERE)
-  local text = require("sepal.contract").notes({ kind = kind, part = part, check = "nvim -l tests/run.lua", agent = { cmd = { "claude-agent-acp" }, transport = not dir and "term" or nil } })
+  local text = require("sepal.contract").notes({ kind = kind, check = "nvim -l tests/run.lua", agent = { cmd = { "claude-agent-acp" }, transport = not dir and "term" or nil } })
   vim.o.runtimepath = rtp
   return text
 end
 
 local jobs, results = {}, {}
-for _, a in ipairs(ARMS) do a.notes = { q = notes(a.dir, "btw"), edit = notes(a.dir, "implement", a.name == "solo") } end
+for _, a in ipairs(ARMS) do a.notes = { q = notes(a.dir, "btw"), edit = notes(a.dir, a.name == "solo" and "implement" or "auto") } end
 vim.opt.rtp:prepend(HERE) -- sepal.delegate runs the subagents of every arm
 -- a subagent's asks: reads, edits and searches only, no command that could reach out of the clone
 local SAFE = { "git grep", "git diff", "git status", "grep", "rg", "ls", "cat", "head", "tail", "wc" }

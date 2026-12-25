@@ -256,6 +256,7 @@ end
 local function who(kind, agent)
   local panel = require("sepal.panel")
   agent = agent or (C.agents or {})[1]
+  if kind == "auto" then kind = "implement" end
   local m = agent and agent.model or (C.models or {})[kind or "implement"]
   local c = agent and agent.cmd or C.cmd
   c = vim.fs.basename(tostring(type(c) == "table" and c[1] or type(c) == "string" and c:match("^%S+") or ""))
@@ -313,8 +314,8 @@ local function keys(buf, text_only)
   local help = kind == "btw" and { "btw", "<c-c><c-c> ask" }
     or kind == "guide" and { "guide", "<c-c><c-c> guide me" }
     or kind == "orchestrate" and { "swarm", "<c-c><c-c> plan", "<c-c><c-w> plan, its tasks wait", C.task_sharpen and "<c-c><c-s> write" or nil }
-    or vim.tbl_filter(function(x) return x end, { "<c-c><c-c> send", "<c-c><c-w> wait", -- no holes: list_extend stops at one
-      #require("sepal.agent").tournament() > 1 and "<c-c><c-n> best of " .. #require("sepal.agent").tournament() or false, C.task_sharpen and "<c-c><c-s> sharpen" or false })
+    or vim.tbl_filter(function(x) return x end, { kind == "auto" and "auto" or "feat", "<c-c><c-c> send", "<c-c><c-w> wait", -- no holes: list_extend stops at one
+      kind == "implement" and #require("sepal.agent").tournament() > 1 and "<c-c><c-n> best of " .. #require("sepal.agent").tournament() or false, C.task_sharpen and "<c-c><c-s> sharpen" or false })
   vim.list_extend(help, { "<c-c><c-a> model", "<c-c><c-f> file", "<c-c><c-p> image", "<c-c><c-k> discard" })
   local items = vim.tbl_map(function(s) return { { s, "SepalDim" } } end, help)
   local w = vim.b[buf].sepal_who
@@ -374,10 +375,12 @@ local function busy(buf, label)
 end
 
 -- the kinds :Sepal task picks from; the shown names (the kinds stay: saved inboxes, models keys)
-local KINDS = { n = "implement", b = "btw", s = "orchestrate", g = "guide" }
-local LABEL = { implement = "new task", btw = "btw", orchestrate = "swarm", guide = "guide" }
+local KINDS = { f = "implement", n = "auto", b = "btw", s = "orchestrate", g = "guide" }
+local LABEL = { implement = "feat", auto = "auto", btw = "btw", orchestrate = "swarm", guide = "guide" }
 -- the kind picker's one-liners: short, it's a bottom split
-local DESC = { implement = "changes the code, delegating when needed",
+local DESC = { implement = "one agent, no delegation",
+  auto = "can delegate through sepal, one result",
+  orchestrate = "plans separate tasks for you to review",
   btw = "answers a question, nothing changes",
   guide = "writes a step-by-step guide, you write the code" }
 
@@ -388,7 +391,8 @@ local DESC = { implement = "changes the code, delegating when needed",
 -- (implement) it sharpens it: its filled-in fields go with the SHARPEN prompt.
 -- range: { first, last } lines of the current buffer to put in the task (:'<,'>Sepal task)
 -- lines: the text to start from (a task that could not be sent comes back with it)
--- kind: "implement" (nil) changes the code; "btw" asks about the project: it answers, nothing lands;
+-- kind: "implement" (nil) changes the code alone; "auto" may delegate through sepal;
+-- "btw" asks about the project: it answers, nothing lands;
 -- "orchestrate" plans the job as tasks, each with its model, that s in the inbox starts (<c-c><c-c>:
 -- they land by themselves, <c-c><c-w>: they wait for L)
 -- ponytail: a range is whole lines; a charwise selection brings its full lines
@@ -541,6 +545,7 @@ function M.task(range, lines, kind, agent)
     vim.cmd.stopinsert()
     vim.api.nvim_buf_delete(buf, { force = true })
   end, vim.tbl_extend("force", o, { desc = "Discard the task" }))
+  local sharpen = kind == "implement" or kind == "auto"
   local job -- the running task_sharpen
   vim.api.nvim_create_autocmd("BufUnload", { buffer = buf, once = true, callback = function()
     if job then pcall(job.kill, job, 15) end -- sent or discarded before it answered: don't leave it running
@@ -551,7 +556,7 @@ function M.task(range, lines, kind, agent)
     if job then return M.notify("still writing the task") end
     local text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
     if vim.trim((text:gsub("Files:", ""))) == "" then return M.notify("write the idea first", vim.log.levels.WARN) end
-    if kind == "implement" then
+    if sharpen then
       local filled, err = M.tidy(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
       if not filled then return M.notify(err:gsub(", nothing sent", ", nothing to sharpen"), vim.log.levels.WARN) end
       text = SHARPEN .. table.concat(filled, "\n")
@@ -559,7 +564,7 @@ function M.task(range, lines, kind, agent)
       text = WRITE .. text
     end
     vim.cmd.stopinsert()
-    local label = kind == "implement" and "sharpening the task" or "writing the task"
+    local label = sharpen and "sharpening the task" or "writing the task"
     local tick, finish, stop = vim.b[buf].changedtick, M.progress(label), busy(buf, label .. "…")
     local function done(final) stop(); finish(final) end
     local ok, j = pcall(vim.system, C.task_sharpen, { stdin = text, text = true }, vim.schedule_wrap(function(r)
@@ -583,7 +588,7 @@ function M.task(range, lines, kind, agent)
       return M.notify("could not run " .. tostring(C.task_sharpen[1]) .. "\n" .. tostring(j):match("[^\n]*"), vim.log.levels.ERROR)
     end
     job = j
-  end, vim.tbl_extend("force", o, { desc = kind == "implement" and "Sharpen the task with task_sharpen" or "Write the task with task_sharpen" }))
+  end, vim.tbl_extend("force", o, { desc = sharpen and "Sharpen the task with task_sharpen" or "Write the task with task_sharpen" }))
   vim.keymap.set({ "n", "i" }, "<c-c><c-f>", function()
     vim.cmd.stopinsert()
     local fff = M._optional("fff")
@@ -785,7 +790,7 @@ function M.pick(range)
   -- each kind with its provider's logo and model, unless the agent is picked next
   local agents = C.agents or {}
   local items = {}
-  for _, k in ipairs({ "n", "b", "g" }) do
+  for _, k in ipairs({ "f", "n", "s", "b", "g" }) do
     local item = { key = k, label = LABEL[KINDS[k]], desc = DESC[KINDS[k]], current = k == last.kind }
     if #agents < 2 then
       local l, m, name = who(KINDS[k])
@@ -794,10 +799,9 @@ function M.pick(range)
     items[#items + 1] = item
   end
   local c = M.choose(items)
-  if c == "\r" then c = last.kind or "n" end
-  if c == "f" then c = "n" end -- old keys still work, including s for an explicit plan
+  if c == "\r" then c = last.kind or "f" end
   if not KINDS[c] then return end
-  last.kind = c ~= "s" and c or nil
+  last.kind = c
   if #agents < 2 then return M.task(range, nil, KINDS[c]) end
   -- then which agent: its key, else 1, 2… as listed in the agents option (any other key cancels)
   items = {}

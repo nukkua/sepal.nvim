@@ -1928,7 +1928,7 @@ test("<c-c><c-a> picks the model a draft runs on, from the list or typed", funct
   vim.api.nvim_feedkeys(vim.keycode("<c-c><c-a>"), "tx", false)
   eq(#shots, 1)
   eq(shots[1].lines, { "  1  ✻ sonnet", "", "  d    default  ●", "  o    other…" })
-  eq(shots[1].title, "sepal · new task model")
+  eq(shots[1].title, "sepal · feat model")
   picker_closed(shots[1])
   eq(who(), { "✻", "SepalClaude", " sonnet" })
   vim.env.SEPAL_EDIT = [[echo x > a.txt]]
@@ -2697,14 +2697,16 @@ test(":Sepal task shows who works on it: each kind's or agent's provider logo an
   sepal.pick()
   local btw = draft()
   eq(#shots, 1)
-  eq(shots[1].lines, { "  n  new task  ✻ opus 5.5  changes the code, delegating when needed",
-    "  b  btw       ✻ sonnet    answers a question, nothing changes",
-    "  g  guide     ◇ nvim      writes a step-by-step guide, you write the code" }) -- no model: the cmd's name
+  eq(shots[1].lines, { "  f  feat   ✻ opus 5.5  one agent, no delegation",
+    "  n  auto   ✻ opus 5.5  can delegate through sepal, one result",
+    "  s  swarm  ◇ nvim      plans separate tasks for you to review",
+    "  b  btw    ✻ sonnet    answers a question, nothing changes",
+    "  g  guide  ◇ nvim      writes a step-by-step guide, you write the code" }) -- no model: the cmd's name
   eq({ shots[1].title, shots[1].config.relative }, { "sepal", "" })
   eq(shots[1].wrap, false)
-  eq(vim.tbl_contains(marked_texts(shots[1], 0, "SepalAccent"), "n"), true)
+  eq(vim.tbl_contains(marked_texts(shots[1], 0, "SepalAccent"), "f"), true)
   eq(vim.tbl_contains(marked_texts(shots[1], 0, "SepalClaude"), "✻"), true)
-  eq(vim.tbl_contains(marked_texts(shots[1], 0, "SepalDim"), "changes the code, delegating when needed"), true)
+  eq(vim.tbl_contains(marked_texts(shots[1], 2, "SepalDim"), "plans separate tasks for you to review"), true)
   picker_closed(shots[1])
   sepal.setup({ agents = { { cmd = "claude", name = "claude" },
     { cmd = "pi", model = "devin/fusion", name = "fusion review" }, { cmd = "pi", model = "devin/fusion:high" },
@@ -2719,13 +2721,15 @@ test(":Sepal task shows who works on it: each kind's or agent's provider logo an
   local gpt = draft()
   sepal.setup({ models = {} }); sepal.config().agents = nil
   eq(#shots, 2)
-  eq(shots[1].lines, { "  n  new task  changes the code, delegating when needed",
-    "  b  btw       answers a question, nothing changes  ●",
-    "  g  guide     writes a step-by-step guide, you write the code" }) -- b, picked above
+  eq(shots[1].lines, { "  f  feat   one agent, no delegation",
+    "  n  auto   can delegate through sepal, one result",
+    "  s  swarm  plans separate tasks for you to review",
+    "  b  btw    answers a question, nothing changes  ●",
+    "  g  guide  writes a step-by-step guide, you write the code" }) -- b, picked above
   eq(shots[2].lines, { "  1  ✻ claude", "  2  ❖ fusion review  fusion",
     "  3  ❖ pi-acp" .. (" "):rep(9) .. "fusion high", "  t  ֎ pi-acp" .. (" "):rep(9) .. "gpt 5",
     "  5  π pi-acp", "  6  ✻ opus" .. (" "):rep(11) .. "opus 5.5" })
-  eq(shots[2].title, "sepal · new task")
+  eq(shots[2].title, "sepal · auto")
   eq({ shots[2].width, shots[2].height, shots[2].wrap }, { 40, 8, false })
   local function detail_col(line, detail)
     return vim.fn.strdisplaywidth(line:sub(1, assert(line:find(detail, 1, true)) - 1))
@@ -2745,8 +2749,8 @@ test(":Sepal task's kind picker says what each kind does", function()
   if task_buf() then vim.api.nvim_buf_delete(task_buf(), { force = true }) end
   eq(#shots, 1)
   local text = table.concat(shots[1].lines, "\n")
-  for _, d in ipairs({ "changes the code, delegating when needed", "answers a question, nothing changes",
-    "writes a step-by-step guide, you write the code" }) do
+  for _, d in ipairs({ "one agent, no delegation", "can delegate through sepal, one result", "plans separate tasks for you to review",
+    "answers a question, nothing changes", "writes a step-by-step guide, you write the code" }) do
     assert(text:find(d, 1, true), d)
   end
 end)
@@ -2773,13 +2777,13 @@ end)
 test(":Sepal task: <CR> picks the kind and agent picked last again", function()
   clean(); reset()
   sepal.setup({ agents = { { cmd = { "claude-agent-acp" }, name = "claude" }, { cmd = { "pi-acp" }, name = "pi" } } })
-  key("g", "2")
+  key("s", "2")
   sepal.pick()
   vim.api.nvim_feedkeys(vim.keycode("<c-c><c-k>"), "tx", false)
   key("\r", "\r")
   sepal.pick()
   local b = task_buf()
-  eq({ vim.b[b].sepal_kind, vim.b[b].sepal_who[3] }, { "guide", "pi" })
+  eq({ vim.b[b].sepal_kind, vim.b[b].sepal_who[3] }, { "orchestrate", "pi" })
   vim.api.nvim_feedkeys(vim.keycode("<c-c><c-k>"), "tx", false)
   sepal.config().agents = nil
 end)
@@ -3789,6 +3793,20 @@ test("a feat's notes say how much to test and how long it has", function()
   eq(ok, true)
 end)
 
+test("mcp delegate: only n auto gets the tool, not f feat, regardless of landing mode", function()
+  for _, k in ipairs({ "f", "n" }) do
+    clean(); reset()
+    vim.env.SEPAL_ACP_DELEGATE = '{"task":"look around"}'
+    key(k)
+    sepal.pick()
+    eq(vim.b[task_buf()].sepal_kind, k == "n" and "auto" or "implement")
+    run({ "Goal: test delegation" }, k == "n" and "<c-c><c-w>" or "<c-c><c-c>")
+    eq(newest().kind, k == "n" and "auto" or nil)
+    eq(read(T .. "/delegated") ~= nil, k == "n", prompts())
+  end
+  clean(); reset()
+end)
+
 test("mcp delegate: fresh context, current files, only requested edits join the parent's check and land", function()
   for _, edit in ipairs({ false, true }) do
     clean(); reset()
@@ -3796,7 +3814,7 @@ test("mcp delegate: fresh context, current files, only requested edits join the 
     vim.env.SEPAL_EDIT = "if test -f parent; then cp parent child; else echo hello > parent; fi"
     vim.env.SEPAL_USAGE = '{"used":100,"cost":{"amount":0.25,"currency":"USD"}}'
     local check = edit and "grep -q hello child" or "test ! -e child"
-    local e = start("Goal: private goal\nDone when: " .. check)
+    local e = start("Goal: private goal\nDone when: " .. check, "auto")
     local result = vim.json.decode(assert(read(T .. "/delegated"))).result
     eq(result.isError, false, vim.inspect(result))
     eq(result.content[1].text:find("Did it.", 1, true) ~= nil, true)
@@ -3804,6 +3822,7 @@ test("mcp delegate: fresh context, current files, only requested edits join the 
     eq({ file("child"), file("parent") }, {})
     local child = assert(prompts():match("\n%-%-\n(look at parent.*)"), prompts())
     eq(child:find("private goal", 1, true), nil)
+    assert(child:find("No delegation", 1, true), child)
     eq(#vim.split(vim.trim(read(T .. "/cwd")), "\n"), 2)
     notified(function() agent.land(e); settled() end)
     eq({ file("parent"), file("child") }, { "hello\n", edit and "hello\n" or nil })
@@ -3829,7 +3848,7 @@ test("mcp swarm: easy and medium run together, hard sees both, one check and no 
     { task = "one", difficulty = "easy", edit = true }, { task = "two", difficulty = "medium", edit = true },
     { task = "join", difficulty = "hard", after = { 1, 2 }, edit = true },
   } })
-  local e = assert(agent.start("Goal: split it\nDone when: test $(grep -c cheap combined) = 2", work, "manual", error, nil, ACP))
+  local e = assert(agent.start("Goal: split it\nDone when: test $(grep -c cheap combined) = 2", work, "manual", error, "auto", ACP))
   local dirs
   local parallel = vim.wait(5000, function()
     dirs = vim.split(vim.trim(read(T .. "/cwd") or ""), "\n")
@@ -3859,7 +3878,7 @@ test("mcp swarm: a part starts when what it needs ends, not when the others do; 
   c.agents = { { cmd = FAKE, key = "d" }, { cmd = FAKE, key = "o", env = { SEPAL_HOLD = "1" } } }
   vim.env.SEPAL_ACP_SAY = ("narration "):rep(500)
   vim.env.SEPAL_ACP_DELEGATE = '{"tasks":[{"task":"quick"},{"task":"slow","difficulty":"hard"},{"task":"next","after":[1]}]}'
-  local e = assert(agent.start("Goal: roll", work, "manual", error, nil, vim.tbl_extend("force", ACP, { model = "opus" })))
+  local e = assert(agent.start("Goal: roll", work, "manual", error, "auto", vim.tbl_extend("force", ACP, { model = "opus" })))
   local rolled = vim.wait(5000, function() return prompts():find("\nnext\n", 1, true) ~= nil end, 10)
   local slow = prompts():find("\nslow\n", 1, true) ~= nil
   if rolled and slow then
@@ -3880,8 +3899,15 @@ end)
 
 test("a swarm's task isn't told to delegate nor given the tool", function()
   local notes = require("sepal.contract").notes
-  local function told(e) return notes(e):find("sepal's delegate", 1, true) ~= nil end
-  eq({ told({ agent = ACP }), told({ agent = ACP, part = true }) }, { true, false })
+  local parent = notes({ kind = "auto", agent = ACP })
+  for _, rule in ipairs({ "Never launch your own subagents", "mcp__sepal__delegate", "If delegate is unavailable or fails" }) do
+    assert(parent:find(rule, 1, true), parent)
+  end
+  for _, e in ipairs({ {}, { kind = "implement" }, { kind = "orchestrate" }, { kind = "btw" }, { kind = "guide" },
+    { kind = "auto", agent = { cmd = "pi", transport = "term" } } }) do
+    local prompt = notes(e)
+    assert(prompt:find("Do not launch subagents", 1, true) and not prompt:find("mcp__sepal__delegate", 1, true), prompt)
+  end
   clean(); reset()
   vim.env.SEPAL_ACP_DELEGATE = '{"task":"split again"}'
   local e = agent._entry("Do two things", work, "manual", "orchestrate", ACP)
@@ -3889,7 +3915,7 @@ test("a swarm's task isn't told to delegate nor given the tool", function()
   agent.swarm(e)
   idle()
   eq(#e.swarm, 2)
-  for _, id in ipairs(e.swarm) do eq(inbox.find(work, id).part, true) end
+  for _, id in ipairs(e.swarm) do eq(inbox.find(work, id).kind, nil) end
   eq(read(T .. "/delegated"), nil)
   eq(prompts():find("sepal's delegate", 1, true), nil)
   clean(); reset()
@@ -3916,7 +3942,7 @@ end)
 test("mcp swarm: invalid dependencies start nothing, failures skip dependents without blocking other work", function()
   clean(); reset()
   vim.env.SEPAL_ACP_DELEGATE = '{"tasks":[{"task":"one"},{"task":"two","after":[2]}]}'
-  start("Goal: invalid")
+  start("Goal: invalid", "auto")
   local r = vim.json.decode(read(T .. "/delegated")).result
   eq({ r.isError, r.content[1].text, select(2, acp():gsub("session/new", "")) },
     { true, "task 2 can only follow earlier tasks", 1 })
@@ -3927,7 +3953,7 @@ test("mcp swarm: invalid dependencies start nothing, failures skip dependents wi
   c.agents = { { cmd = FAKE, key = "d", env = { SEPAL_FAIL = "quit" } },
     { cmd = FAKE, key = "o", env = { SEPAL_EDIT = "echo ok > other" } } }
   vim.env.SEPAL_ACP_DELEGATE = '{"tasks":[{"task":"failed"},{"task":"skipped","after":[1]},{"task":"independent","difficulty":"hard","edit":true}]}'
-  local e = start("Goal: partial\nDone when: test -f other")
+  local e = start("Goal: partial\nDone when: test -f other", "auto")
   c.agents, c.max_running, c.models.delegate = agents, max, nil
   r = vim.json.decode(read(T .. "/delegated")).result
   eq({ r.isError, e.checked, select(2, acp():gsub("session/new", "")) }, { true, true, 3 })
@@ -3941,7 +3967,7 @@ test("mcp delegate rejects overlapping edits without applying the rest", functio
   vim.env.SEPAL_EDIT = [[if test -f parent; then
     echo child > parent; echo child > extra; echo concurrent > "$(head -1 "$SEPAL_T/cwd")/parent"
   else echo base > parent; fi]]
-  local e = start("Goal: concurrent edit\nDone when: grep -q concurrent parent && test ! -e extra")
+  local e = start("Goal: concurrent edit\nDone when: grep -q concurrent parent && test ! -e extra", "auto")
   local result = vim.json.decode(assert(read(T .. "/delegated"))).result
   eq({ result.isError, result.content[1].text, e.checked }, { true, "overlap in parent: nothing applied", true })
   clean(); reset()
@@ -4409,7 +4435,10 @@ test("a claude-agent-acp run is told its context and quota left by a hook, unles
   local function told(cmd, env)
     use(cmd, env)
     run({ "Goal: anything" })
-    return { vim.trim(read(T .. "/countdown") or ""), read(T .. "/meta") ~= nil }
+    local meta = read(T .. "/meta")
+    local opts = meta and vim.json.decode(meta).claudeCode.options
+    if cmd == FAKE then eq(opts, nil) else eq(opts.disallowedTools, { "Agent", "Task" }) end
+    return { vim.trim(read(T .. "/countdown") or ""), opts ~= nil and opts.settings ~= nil }
   end
   local claude = { bin .. "/claude-agent-acp" }
   local got = { told(claude), told({ "env", bin .. "/claude-agent-acp" }), told(claude, { [OWN] = "padded-countdown" }), told(FAKE) }

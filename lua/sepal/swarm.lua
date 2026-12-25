@@ -89,7 +89,7 @@ local function spec(e, i)
   local p, a = e.plan[i], nil
   for _, x in ipairs(p.model and C().agents or {}) do if x.model == p.model then a = vim.deepcopy(x); break end end
   a = a or vim.tbl_extend("force", e.agent or {}, { model = p.model }) -- no model: the agent's, else models.implement
-  return { text = M.subtask(e, i), agent = next(a) and a or nil, part = true }
+  return { text = M.subtask(e, i), agent = next(a) and a or nil }
 end
 
 -- s: a planned orchestrate becomes its tasks, one per item of its plan, each run by the agent with

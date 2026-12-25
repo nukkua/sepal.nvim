@@ -62,16 +62,16 @@ local function claude(agent)
   return false
 end
 local function counted(agent) return not (vim.env[OWN] or (agent.env or {})[OWN]) and claude(agent) end
--- the session's _meta: the hooks that print file. A subagent's calls (agent_id in the hook's input) have
+-- the hooks that print file. A subagent's calls (agent_id in the hook's input) have
 -- their own window: nothing for them
 local function hooks(file)
   local function run(cmd) return { type = "command", command = cmd, timeout = 5 } end
-  return { claudeCode = { options = { settings = { hooks = {
+  return { hooks = {
     SessionStart = { { matcher = "startup|compact", hooks = { run("echo 'After your tool calls you are told the tokens left in your context window and, when known, in the plan."
       .. " Pace long work by them. A full context is compacted and you go on: never stop or cut work short for it."
       .. " A plan limit that runs out stops you: when one is nearly used up, get what you have working first.'") } } },
     PostToolBatch = { { hooks = { run(([[grep '"agent_id":' >/dev/null || cat %s 2>/dev/null || true]]):format(vim.fn.shellescape(file))) } } },
-  } } } } }
+  } }
 end
 -- what the hook prints; usage: the last usage_update, quota: the last quota/status_update
 local function left(usage, quota)
@@ -130,7 +130,10 @@ function M.start(o)
   local settle -- after a new session: called on each update until the adapter's startup ones stop
   local rpc, why
   local file, usage, quota = counted(agent) and vim.fn.tempname() or nil, nil, nil
-  local meta = file and hooks(file) or nil
+  -- Only sepal can account for the workers it starts. Task is the old name of Claude's Agent tool.
+  local meta = claude(agent) and { claudeCode = { options = {
+    disallowedTools = { "Agent", "Task" }, settings = file and hooks(file),
+  } } } or nil
   local function tell() if file then pcall(vim.fn.writefile, { left(usage, quota) }, file) end end
   local cwd, opened, opener = o.cwd -- the session's cwd: open() gives it on a warm start (o.spawn, o.cwd nil)
   -- session/new or session/load on a cwd, once there is one and initialize is answered

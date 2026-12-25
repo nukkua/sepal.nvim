@@ -513,6 +513,9 @@ run = function(e, prompt, wt)
   end
   if delegates(e) then
     j.socket = j.socket or vim.fn.tempname()
+    local cards = {} -- delegated part -> its row under e's card in the panel (e.subagents, never saved)
+    -- whose agent and model a part runs on: the one its difficulty maps to, else e's
+    local function owner(p) return p.agent and { agent = p.agent, kind = "subagent" } or e end
     stop_delegate = require("sepal.delegate").listen(j.socket, { root = e.root, cwd = wt, agent = agent_of(e), model = model_name(e),
       reserve = function(n)
         -- The waiting parent lends its own slot, even with max_running = 1. Reserve the rest before snapshotting.
@@ -523,9 +526,27 @@ run = function(e, prompt, wt)
         for _ = j.width + 1, previous do vim.schedule(M._next) end
         return width
       end,
-      event = function(ev, dir, read_only, task)
+      plan = function(parts)
+        e.subagents = e.subagents or {}
+        local n, free = #e.subagents, 0
+        for _, p in ipairs(parts) do if #(p.after or {}) == 0 then free = free + 1 end end
+        for i, p in ipairs(parts) do
+          local after = vim.tbl_map(function(k) return n + k end, p.after or {})
+          cards[p] = { part = n + i, status = "queued", title = first(p.task, 100), agent = agent_of(owner(p)),
+            model = leveled(owner(p), model_name(owner(p))),
+            order = #after > 0 and "after " .. table.concat(after, ", ") .. " · " or free > 1 and "in parallel · " or "" }
+          e.subagents[n + i] = cards[p]
+        end
+      end,
+      state = function(part, changed)
+        for k, v in pairs(changed) do cards[part][k] = v end
+        inbox.render_soon()
+      end,
+      event = function(ev, dir, read_only, part)
         if ev.type == "started" then
-          said("\n↳ " .. (ev.model or "subagent") .. ": " .. first(task, 100) .. "\n")
+          said("\n↳ " .. (ev.model or "subagent") .. ": " .. first(part.task, 100) .. "\n")
+          if ev.model then cards[part].model = leveled(owner(part), ev.model) end
+          inbox.render_soon()
         elseif ev.type == "permission" then permission(ev, dir, read_only)
         elseif ev.type == "usage" then
           -- A child has its own session counter and context window. Only its spend adds to ours.

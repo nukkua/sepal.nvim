@@ -231,6 +231,8 @@ One call takes a `task` or up to 16 `tasks`. Independent parts run in parallel, 
 checkout of the task's current files. `after: [1, 2]` waits for parts 1 and 2 and sees their changes.
 A failed part skips its dependents, not unrelated work. The caller gets brief results in order (about 4 KB
 total), not the workers' conversations. The task's chat (`o`) shows which models took which parts.
+The panel lists the parts under the task's card while they work and after, until you quit Neovim: number, logo, model
+and state, then `in parallel` or `after 1, 2` (the parts it waits for) and its files.
 
 Workers only investigate unless given `edit: true`. Successful edits without conflicts go back to the
 **task's worktree**, never directly to your files. You get one check, diff and undo. The waiting parent
@@ -700,7 +702,7 @@ checking; the rest wait as `queued`. Btw, guide and swarm planning/verification 
 header counts the tasks by state (running, queued, need you, ready, answered, planned, landed).
 Each task is a card behind a rail in its state's color: its title and age, the logo and model
 working on it, its state with what to do about it (`r in :Sepal inbox to fix it`), the try
-(`try 2/2`) and the check, its `+`/`−` counts, what the agent is doing right now, a swarm's tasks with their models (once swarmed, the plan's card says `swarmer` and its tasks sit under it, two lines each: logo, model with its thinking level and state, then the files it changes, instead of as their own cards), why it needs you or its error, a short summary of
+(`try 2/2`) and the check, its `+`/`−` counts, what the agent is doing right now, a swarm's tasks with their models (once swarmed, the plan's card says `swarmer` and its tasks sit under it, two lines each: logo, model with its thinking level and state, then the files it changes, instead of as their own cards), the parts an auto task delegated (the same two lines, see Delegation), why it needs you or its error, a short summary of
 what the agent said, and how many decisions there are to read. A working card's icon spins and a
 light runs down its rail and over its state. `o` opens the chat of the task under the cursor, `q` closes the panel. To act on a task, use the inbox.
 

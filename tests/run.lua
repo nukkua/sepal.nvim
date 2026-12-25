@@ -3850,20 +3850,33 @@ test("mcp swarm: three agents by difficulty, hard sees both parallel edits, one 
     { task = "join", difficulty = "hard", after = { 1, 2 }, edit = true },
   } })
   local e = assert(agent.start("Goal: split it\nDone when: grep -qx easy combined && grep -qx medium combined", work, "manual", error, "auto", ACP))
-  local dirs
+  local dirs, board, after
   local parallel = vim.wait(5000, function()
     dirs = vim.split(vim.trim(read(T .. "/cwd") or ""), "\n")
     return #dirs == 3
   end, 10)
   if parallel then
+    vim.cmd("Sepal panel")
+    board = table.concat(panel_lines(), "\n")
     for i = 2, 3 do go({ id = vim.fs.basename(dirs[i]), title = "part" }) end
   else agent.stop(e) end
   idle()
+  if parallel then
+    vim.wait(5000, function() return e.subagents[1].stat and e.subagents[2].stat and e.subagents[3].stat ~= nil end, 10)
+    inbox.render()
+    after = table.concat(panel_lines(), "\n")
+    vim.cmd("Sepal panel")
+  end
   local plan = agent.plan("Plan:\n1. [easy] one\n2. [medium] two\n3. [hard] three")
   agent.known_models(plan)
   c.agents, c.max_running, c.models.delegate = agents, max, nil
   eq(parallel, true, prompts())
   eq({ plan[1].model, plan[2].model, plan[3].model }, { "haiku", "sonnet", "opus" })
+  -- the panel nests the parts under the task: who works on each, and which go together or wait
+  assert(board:find("├ 1 %S+ ✻ haiku%s+running\n[^\n]*│   in parallel · one\n[^\n]*├ 2 %S+ ✻ sonnet%s+running\n[^\n]*in parallel · two\n"
+    .. "[^\n]*└ 3 %S+ ✻ opus%s+queued\n[^\n]*after 1, 2 · join"), board)
+  assert(after:find("├ 1 %S+ ✻ haiku%s+done\n[^\n]*in parallel · one%.part %+1 −0\n[^\n]*├ 2 %S+ ✻ sonnet%s+done\n[^\n]*in parallel · two%.part %+1 −0\n"
+    .. "[^\n]*└ 3 %S+ ✻ opus%s+done\n[^\n]*after 1, 2 · combined %+2 −0"), after)
   eq({ e.status, e.checked, e.stat.files, #inbox.list(work) }, { "ready", true, 3, 1 }, read(T .. "/delegated"))
   eq(select(2, acp():gsub("set_config_option haiku", "")), 1)
   eq(select(2, acp():gsub("set_config_option sonnet", "")), 1)
@@ -3961,6 +3974,7 @@ test("mcp swarm: invalid dependencies start nothing, failures skip dependents wi
   c.agents, c.max_running, c.models.delegate = agents, max, nil
   r = vim.json.decode(read(T .. "/delegated")).result
   eq({ r.isError, e.checked, select(2, acp():gsub("session/new", "")) }, { true, true, 3 })
+  eq(vim.tbl_map(function(s) return s.status end, e.subagents), { "error", "skipped", "done" })
   assert(r.content[1].text:find("skipped: task 1 failed", 1, true), r.content[1].text)
   clean(); reset()
 end)

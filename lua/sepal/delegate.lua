@@ -29,6 +29,7 @@ local function run(o, base, part, reply)
         local ok, why = pcall(git.apply, changes)
         if not ok then return finish(nil, "could not apply all changes: " .. tostring(why)) end
         finish(("Applied changes to %d files.\n"):format(#changes) .. text)
+        git.stat_bg(o.root, base, result, function(stat) o.state(part, { stat = stat }) end)
       end)
     end)
   end
@@ -36,7 +37,7 @@ local function run(o, base, part, reply)
   local function event(ev)
     if over or not child then return end
     if ev.type == "started" then
-      o.event(ev, dir, not edit, task)
+      o.event(ev, dir, not edit, part)
       child.prompt(task .. "\n\n---\nYou are a subagent in a temporary worktree. "
         .. (edit and "Edit only what was requested, here. Don't commit, push or switch branches. The parent checks the combined result."
           or "Read only. Don't edit anything.") .. " Reply briefly with findings, relative paths and anything unfinished. No delegation.")
@@ -103,6 +104,7 @@ local function plan(a)
 end
 
 local function batch(o, parts, reply)
+  o.plan(parts)
   local results, cancel, started, running, stopped = {}, {}, {}, 0, false
   -- run each part as soon as a slot and what it needs are there: one that ends starts the next, without waiting for the others
   local function fill()
@@ -112,14 +114,21 @@ local function batch(o, parts, reply)
         local wait = false
         for _, k in ipairs(p.after or {}) do
           if not results[k] then wait = true
-          elseif results[k].error then results[i] = { error = "skipped: task " .. k .. " failed" }; break end
+          elseif results[k].error then
+            results[i] = { error = "skipped: task " .. k .. " failed" }
+            o.state(p, { status = "skipped" })
+            break
+          end
         end
         if not wait and not results[i] then ready[#ready + 1] = i end
       end
     end
     local now = vim.list_slice(ready, 1, o.reserve(running + #ready) - running)
     if #now == 0 then return running == 0 and reply(results) end
-    for _, i in ipairs(now) do started[i] = true end
+    for _, i in ipairs(now) do
+      started[i] = true
+      o.state(parts[i], { status = "running" })
+    end
     running = running + #now
     git.snapshot(o.cwd, nil, function(base)
       if stopped then return end
@@ -127,6 +136,7 @@ local function batch(o, parts, reply)
         local function done(text, err)
           if stopped then return end
           results[i], cancel[i], running = { text = text, error = err }, nil, running - 1
+          o.state(parts[i], { status = err and "error" or "done", title = err })
           fill()
         end
         if base then cancel[i] = run(o, base, parts[i], done)
@@ -138,6 +148,7 @@ local function batch(o, parts, reply)
   return function()
     stopped = true
     for _, stop in pairs(cancel) do stop() end
+    for i, p in ipairs(parts) do if not results[i] then o.state(p, { status = "stopped" }) end end
     o.reserve(0)
   end
 end

@@ -286,6 +286,35 @@ local function card(e, w, now, C)
   return baked
 end
 
+-- how a delegated part ended, for those no task ends like: { icon, label, hl, the icons option's name }
+local PART = { done = { "✔", "done", "SepalOk", "landed" }, skipped = { "○", "skipped", "SepalDim", "nochange" } }
+-- t under its card, a swarm's task or a part an auto task delegated (e.subagents), as two rows: tree, a part's
+-- number, state, logo, model, state's label; then a part's order and its files
+local function nested(t, last, width, C)
+  local st = PART[t.status] or inbox.STATUS[t.status] or { "?", t.status, "Normal" }
+  local live = inbox.LIVE[t.status]
+  local icon = live and inbox.spin() or require("sepal").icon(st[4] or t.status, st[1])
+  local l, hl, name = who(t, C)
+  local tree, under = (last and "└ " or "├ ") .. (t.part and t.part .. " " or ""), last and "  " or "│ "
+  local lead = tree .. icon .. " " .. l .. " "
+  local head = bake({ { " ", "Normal" }, { "▎ ", "SepalDim" }, { tree, "SepalDim" },
+    { icon, st[3], spin = live }, { " " .. l .. " ", hl },
+    { inbox.fit(name, width - 4 - dw(lead) - dw(st[2]) - 1), "Normal" }, { " " .. st[2], st[3] } })
+  -- what it changes, not what it said: its files once it has some, else what it was asked
+  local s, names, order = t.stat, {}, t.order or ""
+  for _, f in ipairs(s and s.paths or {}) do names[#names + 1] = vim.fs.basename(f) end
+  local chunks = { { " ", "Normal" }, { "▎ ", "SepalDim" }, { under .. "  " .. order, "SepalDim" } }
+  if #names > 0 then
+    local nums = (" +%d −%d"):format(s.add, s.del)
+    chunks[#chunks + 1] = { (inbox.fit(table.concat(names, ", "), width - 8 - dw(order .. nums)):gsub("%s+$", "")), "SepalDim" }
+    chunks[#chunks + 1] = { " +" .. s.add, "SepalAdded" }
+    chunks[#chunks + 1] = { " −" .. s.del, "SepalRemoved" }
+  else
+    chunks[#chunks + 1] = { (inbox.fit(t.title or "", width - 8 - dw(order)):gsub("%s+$", "")), "SepalDim" }
+  end
+  return { head, bake(chunks) }
+end
+
 -- the light on a working card: only highlights, redrawn every tick — never the text, so the rows stay put
 local function animate(b)
   vim.api.nvim_buf_clear_namespace(b, ANIM, 0, -1)
@@ -405,33 +434,16 @@ function M.render()
         all_rows[#all_rows + 1] = r
         new_rows[#all_rows] = e.id
       end
-      local subs = e.status == "swarmed" and vim.tbl_filter(function(id) return byid[id] end, e.swarm or {}) or {}
-      for i, id in ipairs(subs) do -- two rows each: tree, state, logo, model, state's label; then its files; o watches it
-        local t = byid[id]
-        local st = inbox.STATUS[t.status] or { "?", t.status, "Normal" }
-        local live = inbox.LIVE[t.status]
-        local icon = live and inbox.spin() or require("sepal").icon(t.status, st[1])
-        local l, hl, name = who(t, C)
-        local tree, under = i == #subs and "└ " or "├ ", i == #subs and "  " or "│ "
-        local lead = tree .. icon .. " " .. l .. " "
-        all_rows[#all_rows + 1] = bake({ { " ", "Normal" }, { "▎ ", "SepalDim" }, { tree, "SepalDim" },
-          { icon, st[3], spin = live }, { " " .. l .. " ", hl },
-          { inbox.fit(name, width - 4 - dw(lead) - dw(st[2]) - 1), "Normal" }, { " " .. st[2], st[3] } })
-        new_rows[#all_rows] = id
-        -- what it changes, not what it said: its files once it has some, else what it was asked
-        local s, names = t.stat, {}
-        for _, f in ipairs(s and s.paths or {}) do names[#names + 1] = vim.fs.basename(f) end
-        local chunks = { { " ", "Normal" }, { "▎ ", "SepalDim" }, { under .. "  ", "SepalDim" } }
-        if #names > 0 then
-          local nums = (" +%d −%d"):format(s.add, s.del)
-          chunks[#chunks + 1] = { (inbox.fit(table.concat(names, ", "), width - 8 - dw(nums)):gsub("%s+$", "")), "SepalDim" }
-          chunks[#chunks + 1] = { " +" .. s.add, "SepalAdded" }
-          chunks[#chunks + 1] = { " −" .. s.del, "SepalRemoved" }
-        else
-          chunks[#chunks + 1] = { (inbox.fit(t.title or "", width - 8):gsub("%s+$", "")), "SepalDim" }
+      local subs = e.subagents or {}
+      if e.status == "swarmed" then
+        subs = {}
+        for _, id in ipairs(e.swarm or {}) do subs[#subs + 1] = byid[id] end
+      end
+      for i, t in ipairs(subs) do
+        for _, r in ipairs(nested(t, i == #subs, width, C)) do
+          all_rows[#all_rows + 1] = r
+          new_rows[#all_rows] = t.id or e.id -- a subagent has no chat of its own: o opens its task's
         end
-        all_rows[#all_rows + 1] = bake(chunks)
-        new_rows[#all_rows] = id
       end
     end
   end

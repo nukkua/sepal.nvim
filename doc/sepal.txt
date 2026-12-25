@@ -182,7 +182,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              parallel, each in a fresh chat and checkout. `after: [1, 2]` waits for parts 1 and 2
              and sees their changes. A failed part skips its dependents.
              The caller gets brief results in order (about 4 KB total),
-             not the workers' chats. `o` shows who took each part.
+             not the workers' chats. `o` shows who took each part;
+             |:Sepal-panel| lists them under the task's card.
              Read-only unless `edit: true`: non-conflicting successful
              edits go into the task's worktree. One check, diff and undo.
              The caller lends its slot (`max_running = 1`: sequential).
@@ -590,6 +591,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   what it said. A swarmed plan says swarmer, its tasks
                   under it rather than as their own cards: each its logo,
                   model with thinking level and state, then its files.
+                  The parts an auto task delegates show the same way,
+                  numbered, with "in parallel" or "after 1, 2" (the
+                  parts it waits for), until you quit Neovim.
                   It redraws with the inbox and keeps your cursor where it
                   is. Again: hides it. In it:
                     o     open the task's chat

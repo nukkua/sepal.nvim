@@ -53,6 +53,9 @@ local function leveled(e, m)
   return m and th and not m:find(":%a+$") and m .. ":" .. th or m
 end
 local readonly = contract.readonly
+-- a task whose agent may split it (sepal.delegate): not a swarm's (e.part), it's a part already
+local function delegates(e) return not readonly(e.kind) and not e.part and transport(e) == "acp" end
+M.delegates = delegates
 
 -- running work per entry id: { job (the agent, check or prepare), buf (the agent's terminal), stopped }
 local jobs = {}
@@ -123,6 +126,15 @@ local function wtdir(e)
   -- legacy fallback for worktrees made before inbox.key, don't copy: new paths use inbox.key
   local legacy = vim.fs.joinpath(C().worktrees, (e.root:gsub("[^%w]", "-")), e.id)
   return not vim.uv.fs_stat(dir) and vim.uv.fs_stat(legacy) and legacy or dir
+end
+
+-- e's worktree goes, with those its subagents left (sepal.delegate) when nvim died before they ended
+local function clear(e, wt)
+  if vim.uv.fs_stat(wt) then git.remove_worktree(e.root, wt) end
+  local dir, prefix = vim.fs.dirname(wt), vim.fs.basename(wt) .. "-sub-"
+  for name in vim.fs.dir(dir) do
+    if vim.startswith(name, prefix) and not name:find(".old-", 1, true) then git.remove_worktree(e.root, vim.fs.joinpath(dir, name)) end
+  end
 end
 
 -- the task's check ("Done when: make test") and title (Goal, else its first line)
@@ -498,7 +510,7 @@ run = function(e, prompt, wt)
         or "the agent didn't start: " .. (why or ("exit " .. tostring(ev.code))) })
     end
   end
-  if not ro and transport(e) == "acp" then
+  if delegates(e) then
     j.socket = j.socket or vim.fn.tempname()
     stop_delegate = require("sepal.delegate").listen(j.socket, { root = e.root, cwd = wt, agent = agent_of(e), model = model_name(e),
       reserve = function(n)
@@ -523,8 +535,9 @@ run = function(e, prompt, wt)
           budget((e.session_cost or 0) + delegated)
         elseif ev.type == "quota" then event(ev)
         elseif ev.type == "tool" and not j.asking then
+          local was = e.activity
           e.activity = "subagent: " .. ev.title:gsub(vim.pesc(dir .. "/"), "")
-          inbox.render_soon()
+          if e.activity ~= was then inbox.render_soon() end
         end
       end })
   end
@@ -581,7 +594,7 @@ end
 local function warm(e)
   local j = jobs[e.id]
   if transport(e) ~= "acp" or not j then return end
-  if not readonly(e.kind) then j.socket = vim.fn.tempname() end
+  if delegates(e) then j.socket = vim.fn.tempname() end
   local h = require("sepal.transport").start("acp", { spawn = e.root, agent = agent_of(e), model = model_name(e),
     readonly = readonly(e.kind), resume = e.session, delegate = j.socket,
     on_event = function(ev)
@@ -624,7 +637,7 @@ local function launch(e, prompt, from, warmed)
     return inbox.changed(e)
   end
   local wt = wtdir(e)
-  if vim.uv.fs_stat(wt) then git.remove_worktree(e.root, wt) end
+  clear(e, wt)
   jobs[e.id] = warmed or {} -- from here it counts as running: x stops it, max_running counts it
   jobs[e.id].t0 = vim.uv.now()
   e.status = "running"
@@ -689,14 +702,14 @@ local function queued(e)
 end
 
 -- a new entry for text in root's inbox (see M.start for the rest)
-local function entry(text, root, land, kind, agent)
+local function entry(text, root, land, kind, agent, part)
   local check, title = M.parse(text)
   local btw = kind == "btw" or kind == "guide"
   -- a question has nothing to check (nor the check option); a swarm's is its tasks'
   local e = { id = os.date("%Y%m%d-%H%M%S") .. ("-%04x"):format(vim.uv.hrtime() % 0x10000), root = root, title = title,
     task = text, check = not btw and (check or C().check) or nil, time = os.time(),
     status = not readonly(kind) and full() and "queued" or "running",
-    attempts = 0, land = land, kind = readonly(kind) and kind or nil }
+    attempts = 0, land = land, kind = readonly(kind) and kind or nil, part = part }
   while inbox.find(root, e.id) do e.id = e.id:sub(1, -5) .. ("%04x"):format((tonumber(e.id:sub(-4), 16) + 1) % 0x10000) end -- several at once
   agent = agent or (C().agents or {})[1]
   if agent then e.agent = M.agent_of(agent) end -- kept with the task: r and c use it again
@@ -788,7 +801,7 @@ function M.start(text, cwd, land, on_fail, kind, agent)
   return e
 end
 
--- run several new tasks from cwd at once: specs = { { text, agent } }, the first one starts first;
+-- run several new tasks from cwd at once: specs = { { text, agent, part (one of a swarm) } }, the first one starts first;
 -- your work tree is saved once for all of them. The list of entries, or nil, why
 function M.start_many(specs, cwd, land, on_fail)
   local root = git.root(cwd)
@@ -797,7 +810,7 @@ function M.start_many(specs, cwd, land, on_fail)
   local es = {}
   inbox.batch(function()
     for i = #specs, 1, -1 do -- the inbox is newest first: the first task on top
-      es[i] = entry(specs[i].text, root, land, nil, specs[i].agent)
+      es[i] = entry(specs[i].text, root, land, nil, specs[i].agent, specs[i].part)
       jobs[es[i].id] = {}
       if es[i].status ~= "queued" then warm(es[i]) end
     end
@@ -1147,8 +1160,7 @@ function M.drop_many(list)
       else
         if weigh then weigh.forget(e) end
         if package.loaded["sepal.chat"] then require("sepal.chat").forget(e.id) end
-        local wt = wtdir(e)
-        if vim.uv.fs_stat(wt) then git.remove_worktree(e.root, wt) end
+        clear(e, wtdir(e))
         dropped[#dropped + 1] = e
         if e.task:find(M.PASTES, 1, true) then for p in e.task:gmatch(pastes) do os.remove(p) end end
         inbox.remove(e)

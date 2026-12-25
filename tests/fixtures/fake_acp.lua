@@ -16,6 +16,7 @@
 -- answers an error. $SEPAL_ACP_REFUSE=method: that method (a set_* request) answers an error.
 -- $SEPAL_ACP_VERSION: the protocol version it answers. $SEPAL_ACP_NOMODELS: offers no model option
 -- (none is set). $SEPAL_ACP_DELEGATE: arguments for a call to the session's real MCP delegate tool.
+-- $SEPAL_ACP_SAY: text it says before its first tool call.
 local env, T = os.getenv, os.getenv("SEPAL_T")
 local stdout, stderr = io.stdout, io.stderr
 local function log(name, s)
@@ -82,6 +83,7 @@ end
 local function turn(m)
   cancelled = false
   log("prompts", m.params.prompt[1].text .. "\n--")
+  if env("SEPAL_ACP_SAY") then update({ sessionUpdate = "agent_message_chunk", content = { type = "text", text = env("SEPAL_ACP_SAY") } }) end
   -- like the real adapters: a bare tool name first, what it does in an update
   update({ sessionUpdate = "tool_call", toolCallId = "t1", title = "edit", kind = "edit", status = "pending" })
   update({ sessionUpdate = "tool_call_update", toolCallId = "t1", title = "Edit " .. cwd .. "/a.txt",

@@ -170,11 +170,11 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              `transport = "acp"` (default): an Agent Client Protocol adapter
              (protocol version 1). It works in the worktree with its own
              tools and sepal's MCP server's. In a writable task, even
-             in a small repo, the agent is asked to handle a focused
-             change itself and call `delegate` for complex work or
-             independent parts. It sends a `task` or up to 16 `tasks`.
-             Independent parts run in parallel, each in a fresh chat
-             and checkout. `after: [1, 2]` waits for parts 1 and 2
+             in a small repo, the agent is asked to do small or easy
+             work itself, however many parts it has, and call
+             `delegate` only for sizable independent parts. It sends
+             a `task` or up to 16 `tasks`. Independent parts run in
+             parallel, each in a fresh chat and checkout. `after: [1, 2]` waits for parts 1 and 2
              and sees their changes. A failed part skips its dependents.
              The caller gets brief results in order (about 4 KB total),
              not the workers' chats. `o` shows who took each part.
@@ -183,7 +183,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              The caller lends its slot (`max_running = 1`: sequential).
              Workers share its timeout, permissions and reported-cost
              budget. Stopping the task stops its workers too.
-             No delegation by subagents, read-only
+             No delegation by subagents, a swarm's tasks, read-only
              sessions or terminal agents. The other tools are searches:
              `outline_file` lists a file's functions as
              `start-end: signature` (treesitter, a Vue or Svelte

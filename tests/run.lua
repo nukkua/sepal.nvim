@@ -55,7 +55,7 @@ local function reset()
   for _, f in ipairs({ "acp", "prompts", "cwd", "outcomes", "startup", "pid", "mcp", "pi", "countdown", "meta", "cost", "delegated" }) do os.remove(T .. "/" .. f) end
   for _, f in ipairs(vim.fn.glob(T .. "/go-*", false, true)) do os.remove(f) end
   for _, k in ipairs({ "SEPAL_EDIT", "SEPAL_FIX", "SEPAL_HOLD", "SEPAL_FAIL", "SEPAL_ASK", "SEPAL_REPLY", "SEPAL_USAGE", "SEPAL_QUOTA",
-    "SEPAL_ACP_ASK", "SEPAL_ACP_TOOL", "SEPAL_ACP_DELEGATE", "SEPAL_ACP_ROGUE", "SEPAL_ACP_RESULT", "SEPAL_ACP_PLAN", "SEPAL_ACP_VERDICT", "SEPAL_ACP_NOLOAD",
+    "SEPAL_ACP_ASK", "SEPAL_ACP_TOOL", "SEPAL_ACP_DELEGATE", "SEPAL_ACP_SAY", "SEPAL_ACP_ROGUE", "SEPAL_ACP_RESULT", "SEPAL_ACP_PLAN", "SEPAL_ACP_VERDICT", "SEPAL_ACP_NOLOAD",
     "SEPAL_ACP_VERSION", "SEPAL_ACP_NOMODELS", "SEPAL_ACP_LOADFAIL", "SEPAL_ACP_REFUSE", "SEPAL_COST" }) do vim.env[k] = nil end
   local last = require("sepal")._last
   last.kind, last.agent = nil, nil
@@ -3848,6 +3848,68 @@ test("mcp swarm: easy and medium run together, hard sees both, one check and no 
   eq(select(2, acp():gsub("set_config_option haiku", "")), 2)
   eq(select(2, acp():gsub("set_config_option opus", "")), 1)
   eq(file("combined"), nil)
+  clean(); reset()
+end)
+
+test("mcp swarm: a part starts when what it needs ends, not when the others do; only final answers come back", function()
+  clean(); reset()
+  local c = sepal.config()
+  local agents, max = c.agents, c.max_running
+  c.max_running, c.models.delegate = 2, { easy = "d", hard = "o" }
+  c.agents = { { cmd = FAKE, key = "d" }, { cmd = FAKE, key = "o", env = { SEPAL_HOLD = "1" } } }
+  vim.env.SEPAL_ACP_SAY = ("narration "):rep(500)
+  vim.env.SEPAL_ACP_DELEGATE = '{"tasks":[{"task":"quick"},{"task":"slow","difficulty":"hard"},{"task":"next","after":[1]}]}'
+  local e = assert(agent.start("Goal: roll", work, "manual", error, nil, vim.tbl_extend("force", ACP, { model = "opus" })))
+  local rolled = vim.wait(5000, function() return prompts():find("\nnext\n", 1, true) ~= nil end, 10)
+  local slow = prompts():find("\nslow\n", 1, true) ~= nil
+  if rolled and slow then
+    for _, dir in ipairs(vim.split(vim.trim(read(T .. "/cwd")), "\n")) do
+      if dir:find("-sub-", 1, true) then io.open(T .. "/go-" .. vim.fs.basename(dir), "w"):close() end
+    end
+  else agent.stop(e) end
+  idle()
+  c.agents, c.max_running, c.models.delegate = agents, max, nil
+  eq({ rolled, slow }, { true, true }, prompts())
+  local r = vim.json.decode(read(T .. "/delegated")).result
+  eq(r.isError, false, vim.inspect(r))
+  eq(select(2, r.content[1].text:gsub("Did it%.", "")), 3)
+  eq(r.content[1].text:find("narration", 1, true), nil)
+  eq(select(2, acp():gsub("set_config_option opus", "")), 1) -- the parent's model isn't forced on a mapped agent
+  clean(); reset()
+end)
+
+test("a swarm's task isn't told to delegate nor given the tool", function()
+  local notes = require("sepal.contract").notes
+  local function told(e) return notes(e):find("sepal's delegate", 1, true) ~= nil end
+  eq({ told({ agent = ACP }), told({ agent = ACP, part = true }) }, { true, false })
+  clean(); reset()
+  vim.env.SEPAL_ACP_DELEGATE = '{"task":"split again"}'
+  local e = agent._entry("Do two things", work, "manual", "orchestrate", ACP)
+  e.plan, e.status = { { title = "one", task = "Goal: one" }, { title = "two", task = "Goal: two" } }, "planned"
+  agent.swarm(e)
+  idle()
+  eq(#e.swarm, 2)
+  for _, id in ipairs(e.swarm) do eq(inbox.find(work, id).part, true) end
+  eq(read(T .. "/delegated"), nil)
+  eq(prompts():find("sepal's delegate", 1, true), nil)
+  clean(); reset()
+end)
+
+test("worktrees a crash left behind for subagents go when their task is dropped or continued", function()
+  local git = require("sepal.git")
+  for _, how in ipairs({ "drop", "continue" }) do
+    clean(); reset()
+    vim.env.SEPAL_EDIT = "echo x > left"
+    local e = start("Goal: crashed")
+    local dir = vim.fs.joinpath(sepal.config().worktrees, inbox.key(work), e.id)
+    local sub, other = dir .. "-sub-1", dir .. "0-sub-1"
+    for _, d in ipairs({ sub, other }) do assert(git.run(work, { "worktree", "add", "--detach", d, e.base }).code == 0) end
+    if how == "drop" then agent.drop_many({ e }) else agent.continue(e, "go on") end
+    idle()
+    eq({ vim.uv.fs_stat(sub), vim.uv.fs_stat(other) ~= nil }, { nil, true })
+    eq(git.run(work, { "worktree", "list" }).stdout:find(sub .. " ", 1, true), nil)
+    git.remove_worktree(work, other)
+  end
   clean(); reset()
 end)
 

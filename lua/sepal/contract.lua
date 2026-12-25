@@ -221,11 +221,10 @@ function M.notes(e, again)
     "- The same edit in several places: one sed over the files, not a read and an edit each.",
     "- Match the codebase: its structure, conventions and comment density. The smallest change that fully does the task:"
       .. " no option, abstraction or \"for later\" code nobody asked for. Other work you notice: list it at the end, leave it alone." }
-  if require("sepal.session").transport(e) == "acp" then
-    table.insert(n, 4, "- Before editing, choose: do a single focused change yourself. For complex work OR two or more independently implementable parts,"
-      .. " call sepal's delegate first if available, even if each part is easy. Send one tasks array, each with a self-contained task, edit: true for changes (default research only),"
-      .. " and difficulty easy, medium or hard. Sepal picks the agents. Give parallel parts separate files; set after to earlier task numbers (1-based) only for real dependencies."
-      .. " Review and integrate the results yourself.")
+  if require("sepal.session").delegates(e) then
+    table.insert(n, 4, "- Do small or easy work yourself, however many parts it has: each subagent starts from nothing. Only for two or more sizable independent parts,"
+      .. " call sepal's delegate, if available: one tasks array, each self-contained, with edit: true for changes and its difficulty; parallel parts in separate files,"
+      .. " after only for real dependencies. Review and integrate the results yourself.")
   end
   n[#n + 1] = M.notes_for()
   if e.check then n[#n + 1] = ("- Done when `%s` passes. sepal runs it when you end and sends you its failures:"

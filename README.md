@@ -5,7 +5,7 @@ an ACP adapter or a terminal UI) works on it in a separate Git worktree, leaving
 result as unstaged changes, or wait for you to review it first. Keep working while the agent runs,
 or open its chat to watch it.
 
-For complex tasks, an ACP agent can delegate parts to fresh subagents. You can also ask a read-only question or get an implementation guide.
+For big tasks, an ACP agent can delegate parts to fresh subagents. You can also ask a read-only question or get an implementation guide.
 The inbox keeps tasks, check results and agent decisions across restarts; review a task's diff there
 or use the Git tools you already use.
 
@@ -213,8 +213,8 @@ reads it. Its model is `models.guide` (unset: the agent's default).
 
 ### Delegation
 
-Use **new task** for any size of change. sepal asks the ACP agent to do a focused change itself and
-call `delegate` for complex work or independent parts. The agent decides the split, not a file-count rule.
+Use **new task** for any size of change. sepal asks the ACP agent to do small or easy work itself,
+however many parts it has, and call `delegate` only for sizable independent parts. The agent decides the split, not a file-count rule.
 One call takes a `task` or up to 16 `tasks`. Independent parts run in parallel, each with its own chat and
 checkout of the task's current files. `after: [1, 2]` waits for parts 1 and 2 and sees their changes.
 A failed part skips its dependents, not unrelated work. The caller gets brief results in order (about 4 KB
@@ -223,7 +223,8 @@ total), not the workers' conversations. The task's chat (`o`) shows which models
 Workers only investigate unless given `edit: true`. Successful edits without conflicts go back to the
 **task's worktree**, never directly to your files. You get one check, diff and undo. The waiting parent
 lends its slot, so `max_running = 1` runs the parts sequentially. The task's permissions, timeout, reported-cost
-budget and stop apply to its workers too. Workers, read-only sessions and terminal agents can't delegate.
+budget and stop apply to its workers too. Workers, a swarm's tasks, read-only
+sessions and terminal agents can't delegate.
 
 By default workers use the caller's agent. To route them automatically, set `models.delegate` to agent keys,
 names or model IDs from your `agents`. For example, with DeepSeek keyed `d` and Opus keyed `o`:

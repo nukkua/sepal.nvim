@@ -4,6 +4,8 @@
 -- this repo, with no MCP ("none"), with the server and prompt of a git ref (HEAD: the last commit's) and with the work tree's ("now").
 -- Prints what each arm costs and gets right: a change to the tools is a gain when "now" costs less and is right
 -- as often. tests/mcp_bench.lua measures the answers alone, for free. $SEPAL_AGENTS_LOG: a directory that keeps each run's events.
+-- An edit may delegate (sepal.delegate), its subagents run by claude-agent-acp: their cost is in "cost", "subs" counts them, but
+-- "tokens" is only the caller's (ACP doesn't tell theirs): for "easy" and "parts", compare cost and seconds instead.
 -- $SEPAL_AGENTS_TASKS: a Lua file returning { repo = path, commit = ref (nil: HEAD), tasks = { … } }, tasks as below,
 -- to measure on another repo: find its answers with grep and by reading, not with sepal's tools.
 local model, runs, ref, only = arg[1] or "haiku", tonumber(arg[2]) or 3, arg[3] or "none,HEAD", arg[4] and vim.split(arg[4], ",")
@@ -55,6 +57,27 @@ nvim --clean -l check.lua]] },
     check = "! git grep -qw stat_bg && test $(git grep -ow stats_bg -- lua tests | wc -l) -eq 4" },
   { name = "signature", edit = "Goal: swap the first two parameters of delete_refs_bg in lua/sepal/git.lua (prefixes first, then root) and update every caller.",
     check = "git grep -q 'function M.delete_refs_bg(prefixes, root, cb)' && git grep -q 'git.delete_refs_bg(prefixes, root)' && ! git grep -q 'delete_refs_bg(root'" },
+  -- independent but trivial: a subagent for each costs more than doing them
+  { name = "easy", edit = "Goal: three independent changes: M.MAX in lua/sepal/transport/mcp.lua goes from 60 to 70; M.TOTAL in the same file from 300 to 350;"
+      .. " and the default of max_running in lua/sepal/init.lua from 3 to 5 (only there, not the docs).",
+    check = "grep -q '^M.MAX = 70' lua/sepal/transport/mcp.lua && grep -q '^M.TOTAL = 350' lua/sepal/transport/mcp.lua && grep -q 'max_running = 5,' lua/sepal/init.lua" },
+  -- independent and sizable
+  { name = "parts", edit = "Goal: three new, unrelated, pure Lua modules, each with all its edge cases handled. lua/sepal/csv.lua: parse(s) returns a list of rows,"
+      .. " each a list of strings, per RFC 4180 (quoted fields with commas, newlines and doubled quotes, CRLF or LF, a last newline adds no row), and format(rows), its inverse."
+      .. " lua/sepal/semver.lua: compare(a, b) returns -1, 0 or 1 per SemVer 2.0.0 precedence (prereleases, build metadata ignored), and satisfies(v, range) for space-separated"
+      .. " comparators with >=, >, <, <=, =, ^ and ~. lua/sepal/template.lua: render(s, data) replaces {{a.b}} with data's value (missing: empty), {{#list}}...{{/list}} once per item,"
+      .. " with the item's fields in scope ({{.}}: the item itself), and {{^x}}...{{/x}} when x is nil, false or empty; sections nest.",
+    check = [[cat > check.lua <<'X'
+vim.opt.rtp:prepend(vim.uv.cwd())
+local csv, sem, tpl = require("sepal.csv"), require("sepal.semver"), require("sepal.template")
+local rows = { { "a", 'b "q", c' }, { "", "x\ny" } }
+assert(vim.deep_equal(csv.parse('a,"b ""q"", c"\r\n,"x\ny"\r\n'), rows))
+assert(vim.deep_equal(csv.parse(csv.format(rows)), rows))
+assert(sem.compare("1.0.0-alpha.2", "1.0.0-alpha.10") == -1 and sem.compare("1.0.0", "1.0.0-rc.1") == 1 and sem.compare("1.0.0+a", "1.0.0+b") == 0)
+assert(sem.satisfies("1.9.0", "^1.2.3") and not sem.satisfies("0.3.0", "^0.2.3") and sem.satisfies("1.2.9", "~1.2.3") and not sem.satisfies("2.0.0", ">=1.0.0 <2.0.0"))
+assert(tpl.render("{{a.b}}{{no}}{{#l}}<{{n}}{{#m}}{{.}}{{/m}}>{{/l}}{{^e}}none{{/e}}", { a = { b = 1 }, l = { { n = "x", m = { 1, 2 } }, { n = "y" } }, e = {} }) == "1<x12><y>none")
+X
+nvim --clean -l check.lua]] },
 }
 
 sh(("git clone -q '%s' '%s/base' && git -C '%s/base' checkout -q --detach %s"):format(REPO, T, T, COMMIT))
@@ -78,6 +101,16 @@ end
 
 local jobs, results = {}, {}
 for _, a in ipairs(ARMS) do a.notes = { q = notes(a.dir, "btw"), edit = notes(a.dir, "implement") } end
+vim.opt.rtp:prepend(HERE) -- sepal.delegate runs the subagents of every arm
+-- a subagent's asks: reads, edits and searches only, no command that could reach out of the clone
+local SAFE = { "git grep", "git diff", "git status", "grep", "rg", "ls", "cat", "head", "tail", "wc" }
+local function answer(ev)
+  local cmd = ev.title:gsub("^`(.*)`$", "%1")
+  local safe = ev.kind ~= "fetch" and ev.kind ~= "other" and (ev.kind ~= "execute"
+    or not cmd:find("[;&|$`<>\n]") and vim.iter(SAFE):any(function(c) return vim.startswith(cmd, c .. " ") end))
+  for _, o in ipairs(ev.options) do if o.kind == (safe and "allow_once" or "reject_once") then return ev.respond(o.id) end end
+  ev.respond()
+end
 -- the arms in turns: one after another, the last finds the others' prompt cached and looks cheaper
 for i = 1, runs do
   for _, t in ipairs(TASKS) do
@@ -89,18 +122,30 @@ local function start(j, done)
   local name = ("%s-%s-%d"):format(j.arm.name:gsub("%W", "_"), j.task.name, j.i)
   local wt = j.task.edit and T .. "/" .. name or T .. "/base" -- questions share one: a big repo's copy each fills the disk
   if j.task.edit then sh(("cp -r --reflink=auto '%s/base' '%s'"):format(T, wt)) end
-  local servers = vim.empty_dict()
+  local servers, stop, costs = vim.empty_dict(), nil, {} -- costs: subagent's worktree -> its cost so far
   if j.arm.dir then
     servers.sepal = { command = vim.v.progpath, args = { "--clean", "-l", j.arm.dir .. "/lua/sepal/transport/mcp.lua", wt }, env = { SEPAL_RTP = vim.o.runtimepath } }
+    if j.task.edit then
+      local socket = vim.fn.tempname()
+      servers.sepal.env.SEPAL_DELEGATE = socket
+      stop = require("sepal.delegate").listen(socket, { root = wt, cwd = wt, model = model, agent = { cmd = { "claude-agent-acp" }, mode = "acceptEdits" },
+        reserve = function(n) return math.min(n, 3) end, -- max_running's default
+        event = function(ev, dir)
+          costs[dir] = ev.type == "usage" and ev.cost and ev.cost.amount or costs[dir] or 0
+          if ev.type == "permission" then answer(ev) end
+        end })
+    end
   end
+  local t0 = vim.uv.now()
   local allowed = "Read,mcp__sepal" .. (j.task.edit and ",Edit,Write" or "")
   for _, c in ipairs({ "git grep", "git diff", "git status", "grep", "rg", "ls", "cat", "head", "tail", j.task.edit and "sed" or "sed -n", "wc", "mkdir", "printf", "echo" }) do allowed = allowed .. (",Bash(%s:*)"):format(c) end
   vim.system({ "claude", "-p", "--model", model, "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--strict-mcp-config",
     "--mcp-config", vim.json.encode({ mcpServers = servers }), "--disable-slash-commands", "--no-session-persistence", "--permission-mode", j.task.edit and "acceptEdits" or "default",
     "--tools", "Read,Edit,Write,Bash", "--allowedTools", allowed, "--max-budget-usd", "1" },
-    { cwd = wt, text = true, timeout = 300000, stdin = (j.task.q or j.task.edit) .. "\n" .. j.arm.notes[j.task.q and "q" or "edit"] }, function(out)
+    { cwd = wt, text = true, timeout = 600000, stdin = (j.task.q or j.task.edit) .. "\n" .. j.arm.notes[j.task.q and "q" or "edit"] }, function(out)
     vim.schedule(function()
-      local r = { arm = j.arm.name, task = j.task.name, calls = 0, bytes = 0, cost = 0, tokens = 0, turns = 0, out = 0, used = {} }
+      if stop then stop() end
+      local r = { arm = j.arm.name, task = j.task.name, secs = (vim.uv.now() - t0) / 1000, subs = 0, calls = 0, bytes = 0, cost = 0, tokens = 0, turns = 0, out = 0, used = {} }
       for l in (out.stdout or ""):gmatch("[^\n]+") do
         local ok, m = pcall(vim.json.decode, l, { luanil = { object = true, array = true } })
         for _, c in ipairs(ok and m.message and type(m.message.content) == "table" and m.message.content or {}) do
@@ -114,6 +159,7 @@ local function start(j, done)
           r.error = m.is_error
         end
       end
+      for _, c in pairs(costs) do r.subs, r.cost = r.subs + 1, r.cost + c end
       r.right = r.reply ~= nil and not r.error
       for _, w in ipairs(j.task.has or {}) do
         r.right = r.right and vim.iter(type(w) == "table" and w or { w }):any(function(x) return r.reply:find(x) ~= nil end)
@@ -123,7 +169,7 @@ local function start(j, done)
       if j.task.edit then vim.fn.delete(wt, "rf") end
       if vim.env.SEPAL_AGENTS_LOG then vim.fn.writefile(vim.split(out.stdout or "", "\n"), vim.env.SEPAL_AGENTS_LOG .. "/" .. name .. ".jsonl") end
       results[#results + 1] = r
-      print(("%s %-34s %7d tokens %2d calls %6d bytes $%.4f  %s%s"):format(r.right and "ok  " or "MISS", name, r.tokens, r.calls, r.bytes, r.cost, table.concat(r.used, " "),
+      print(("%s %-34s %7d tokens %2d calls %6d bytes $%.4f %4ds %d subs  %s%s"):format(r.right and "ok  " or "MISS", name, r.tokens, r.calls, r.bytes, r.cost, r.secs, r.subs, table.concat(r.used, " "),
         r.right and "" or "\n     " .. vim.inspect((r.reply or out.stderr or ""):sub(1, 300))))
       done()
     end)
@@ -138,16 +184,16 @@ end
 for _ = 1, 10 do more() end -- at once: they wait on the API, about 300 MB each
 vim.wait(3600000, function() return left == 0 end, 100)
 
-print(("\n%-10s %-10s %7s %9s %6s %8s %8s %8s"):format("task", "arm", "right", "tokens", "calls", "answers", "output", "cost"))
+print(("\n%-10s %-10s %7s %9s %6s %8s %8s %8s %6s %5s"):format("task", "arm", "right", "tokens", "calls", "answers", "output", "cost", "secs", "subs"))
 local function row(task, arm)
-  local n, s = 0, { right = 0, tokens = 0, calls = 0, bytes = 0, out = 0, cost = 0 }
+  local n, s = 0, { right = 0, tokens = 0, calls = 0, bytes = 0, out = 0, cost = 0, secs = 0, subs = 0 }
   for _, r in ipairs(results) do
     if r.arm == arm and (not task or r.task == task) then
       n = n + 1
       for k in pairs(s) do s[k] = s[k] + (k == "right" and (r.right and 1 or 0) or k ~= "right" and r[k]) end
     end
   end
-  if n > 0 then print(("%-10s %-10s %3d/%-3d %9.0f %6.1f %8.0f %8.0f  $%.5f"):format(task or "all", arm, s.right, n, s.tokens / n, s.calls / n, s.bytes / n, s.out / n, s.cost / n)) end
+  if n > 0 then print(("%-10s %-10s %3d/%-3d %9.0f %6.1f %8.0f %8.0f  $%.5f %6.0f %5.1f"):format(task or "all", arm, s.right, n, s.tokens / n, s.calls / n, s.bytes / n, s.out / n, s.cost / n, s.secs / n, s.subs / n)) end
 end
 for _, t in ipairs(TASKS) do for _, a in ipairs(ARMS) do row(t.name, a.name) end end
 for _, a in ipairs(ARMS) do row(nil, a.name) end

@@ -32,37 +32,44 @@ local function run(o, base, part, reply)
       end)
     end)
   end
+  local answer, tools, stale = "", {}, false
+  local function event(ev)
+    if over or not child then return end
+    if ev.type == "started" then
+      o.event(ev, dir, not edit, task)
+      child.prompt(task .. "\n\n---\nYou are a subagent in a temporary worktree. "
+        .. (edit and "Edit only what was requested, here. Don't commit, push or switch branches. The parent checks the combined result."
+          or "Read only. Don't edit anything.") .. " Reply briefly with findings, relative paths and anything unfinished. No delegation.")
+    elseif ev.type == "message" then
+      if stale then answer, stale = "", false end -- what it said before its last tool call is narration, not the answer
+      if #answer <= 4000 then answer = answer .. ev.text end -- MCP clips the last chunk at a character
+    elseif ev.type == "exit" then finish(nil, "subagent exited before finishing")
+    elseif ev.type == "turn_end" then
+      child.close(); child = nil
+      if ev.reason ~= "end_turn" then return finish(nil, ev.error or ev.reason or "subagent failed") end
+      local text = vim.trim(answer)
+      if edit then merge(base, text)
+      elseif text == "" then finish(nil, "subagent gave no answer")
+      else finish(text) end
+    else
+      if ev.type == "tool" and not tools[ev.id] then tools[ev.id], stale = true, true end
+      o.event(ev, dir, not edit)
+    end
+  end
+  -- warm, like a task's agent: it initializes while its worktree is made. A mapped agent without a model runs on its own default
+  local err
+  child, err = require("sepal.transport").start("acp", { spawn = o.root, agent = agent, model = agent.model or not part.agent and o.model or nil,
+    readonly = not edit, on_event = event })
+  if not child then finish(nil, err); return function() end end
   checking_out = true
-  local started, why = pcall(git.add_worktree, o.root, dir, base, function(ok, err)
+  local started, why = pcall(git.add_worktree, o.root, dir, base, function(ok, failed)
     checking_out = false
     if over then
       if vim.uv.fs_stat(dir) then git.remove_worktree(o.root, dir) end
       return
     end
-    if not ok then return finish(nil, err) end
-    local answer = ""
-    local function event(ev)
-      if over or not child then return end
-      if ev.type == "started" then
-        o.event(ev, dir, not edit, task)
-        child.prompt(task .. "\n\n---\nYou are a subagent in a temporary worktree. "
-          .. (edit and "Edit only what was requested, here. Don't commit, push or switch branches. The parent checks the combined result."
-            or "Read only. Don't edit anything.") .. " Reply briefly with findings, relative paths and anything unfinished. No delegation.")
-      elseif ev.type == "message" then
-        if #answer <= 4000 then answer = answer .. ev.text end -- MCP clips the last chunk at a character
-      elseif ev.type == "exit" then finish(nil, "subagent exited before finishing")
-      elseif ev.type == "turn_end" then
-        child.close(); child = nil
-        if ev.reason ~= "end_turn" then return finish(nil, ev.error or ev.reason or "subagent failed") end
-        local text = vim.trim(answer)
-        if edit then merge(base, text)
-        elseif text == "" then finish(nil, "subagent gave no answer")
-        else finish(text) end
-      else o.event(ev, dir, not edit) end
-    end
-    child, err = require("sepal.transport").start("acp", { cwd = dir, agent = agent, model = agent.model or o.model,
-      readonly = not edit, on_event = event })
-    if not child then finish(nil, err) end
+    if not ok then return finish(nil, failed) end
+    child.open(dir)
   end)
   if not started then checking_out = false; finish(nil, tostring(why)) end
   return function() finish(nil, "cancelled") end
@@ -96,11 +103,12 @@ local function plan(a)
 end
 
 local function batch(o, parts, reply)
-  local results, cancel, stopped = {}, {}, false
-  local function wave()
+  local results, cancel, started, running, stopped = {}, {}, {}, 0, false
+  -- run each part as soon as a slot and what it needs are there: one that ends starts the next, without waiting for the others
+  local function fill()
     local ready = {}
     for i, p in ipairs(parts) do
-      if not results[i] then
+      if not started[i] and not results[i] then
         local wait = false
         for _, k in ipairs(p.after or {}) do
           if not results[k] then wait = true
@@ -109,22 +117,24 @@ local function batch(o, parts, reply)
         if not wait and not results[i] then ready[#ready + 1] = i end
       end
     end
-    local left = o.reserve(#ready)
-    if left == 0 then return reply(results) end
+    local now = vim.list_slice(ready, 1, o.reserve(running + #ready) - running)
+    if #now == 0 then return running == 0 and reply(results) end
+    for _, i in ipairs(now) do started[i] = true end
+    running = running + #now
     git.snapshot(o.cwd, nil, function(base)
       if stopped then return end
-      if not base then o.reserve(0); return reply(nil, "could not snapshot your worktree") end
-      for n = 1, left do
-        local i = ready[n]
-        cancel[i] = run(o, base, parts[i], function(text, err)
+      for _, i in ipairs(now) do
+        local function done(text, err)
           if stopped then return end
-          results[i], cancel[i], left = { text = text, error = err }, nil, left - 1
-          if left == 0 then wave() end
-        end)
+          results[i], cancel[i], running = { text = text, error = err }, nil, running - 1
+          fill()
+        end
+        if base then cancel[i] = run(o, base, parts[i], done)
+        else done(nil, "could not snapshot your worktree") end
       end
     end)
   end
-  wave()
+  fill()
   return function()
     stopped = true
     for _, stop in pairs(cancel) do stop() end

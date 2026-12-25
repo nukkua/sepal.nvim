@@ -277,7 +277,9 @@ as `planned`, its plan unfolded:
   themselves, `<c-c><c-w>` on `L`). The swarm stays as `swarmed`.
 - A task that needs another's changes waits for it: the planner lists the earlier tasks it needs
   in `"after"` (plan.json), shown as `(after 1)` on its line. It starts once all of those have
-  landed, from your work tree with their changes in it; the rest start at `s`. Reordering or
+  landed, from your work tree with their changes in it; the rest start at `s`. Example: 1 adds
+  retry to the client, 2 adds the `--retry` flag to the CLI, 3 documents both and is
+  `"after": [1, 2]`: 1 and 2 start together at `s`, 3 once both have landed. Reordering or
   dropping items with `:w` renumbers them, and a task is never after a later one. The planner keeps
   tasks separable when it can (one task does both halves rather than two chained) and uses `"after"`
   only when a task can't do without another's changes.

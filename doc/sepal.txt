@@ -401,8 +401,12 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   <c-c><c-w> on L). A task the planner put "after"
                   earlier ones (plan.json, `(after 1)` on its line)
                   starts once those have landed, from your work tree
-                  with their changes. Once all have landed, the
-                  swarm's check runs once on them together (a throwaway
+                  with their changes. Example: 1 adds retry to the
+                  client, 2 adds the `--retry` flag to the CLI, both
+                  start together; 3 documents both and is
+                  "after": [1, 2], so it starts once 1 and 2 have
+                  landed. Once all have landed, the swarm's check runs
+                  once on them together (a throwaway
                   worktree of your work tree, with `prepare`): ✔ when it
                   passes, else the swarm needs you, with the end of its
                   output; nothing is taken back. With `models.verify`

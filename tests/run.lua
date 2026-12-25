@@ -3554,8 +3554,8 @@ test("a swarm task after another starts once that one lands, from your work tree
   clean(); reset()
   local wt = vim.fs.joinpath(T, "contract-after")
   vim.fn.mkdir(wt .. "/.sepal", "p")
-  put(wt .. "/.sepal/plan.json", '[{"goal":"one"},{"goal":"two","after":[1,2,3,"x"]},{"goal":"three","after":[2]}]')
-  eq(vim.tbl_map(function(p) return p.after or false end, require("sepal.contract").read_plan(wt)), { false, { 1 }, { 2 } })
+  put(wt .. "/.sepal/plan.json", '[{"goal":"one"},{"goal":"two","after":[1,2,3,"x"]},{"goal":"three","after":[0,1,2,1.5,3,4,"x"]}]')
+  eq(vim.tbl_map(function(p) return p.after or false end, require("sepal.contract").read_plan(wt)), { false, { 1 }, { 1, 2 } })
   local e = agent._entry("Goal: b then c", work, "auto", "orchestrate")
   e.status, e.check = "planned", nil
   e.plan = { { title = "add b", task = "Goal: add b" }, { title = "add c", task = "Goal: add c\nDone when: test -f b.txt", after = { 1 } } }
@@ -3834,13 +3834,14 @@ test("mcp delegate: fresh context, current files, only requested edits join the 
   clean(); reset()
 end)
 
-test("mcp swarm: easy and medium run together, hard sees both, one check and no model choice", function()
+test("mcp swarm: three agents by difficulty, hard sees both parallel edits, one check", function()
   clean(); reset()
   local c = sepal.config()
   local agents, max = c.agents, c.max_running
-  c.models.delegate = { easy = "d", medium = "d", hard = "o" }
+  c.models.delegate = { easy = "d", medium = "s", hard = "o" }
   c.agents = {
-    { cmd = FAKE, model = "haiku", key = "d", env = { SEPAL_HOLD = "1", SEPAL_EDIT = [[echo cheap > "$(basename "$PWD").part"]] } },
+    { cmd = FAKE, model = "haiku", key = "d", env = { SEPAL_HOLD = "1", SEPAL_EDIT = "echo easy > one.part" } },
+    { cmd = FAKE, model = "sonnet", key = "s", env = { SEPAL_HOLD = "1", SEPAL_EDIT = "echo medium > two.part" } },
     { cmd = FAKE, model = "opus", key = "o", env = { SEPAL_EDIT = "cat *.part > combined" } },
   }
   c.max_running = 2
@@ -3848,7 +3849,7 @@ test("mcp swarm: easy and medium run together, hard sees both, one check and no 
     { task = "one", difficulty = "easy", edit = true }, { task = "two", difficulty = "medium", edit = true },
     { task = "join", difficulty = "hard", after = { 1, 2 }, edit = true },
   } })
-  local e = assert(agent.start("Goal: split it\nDone when: test $(grep -c cheap combined) = 2", work, "manual", error, "auto", ACP))
+  local e = assert(agent.start("Goal: split it\nDone when: grep -qx easy combined && grep -qx medium combined", work, "manual", error, "auto", ACP))
   local dirs
   local parallel = vim.wait(5000, function()
     dirs = vim.split(vim.trim(read(T .. "/cwd") or ""), "\n")
@@ -3858,14 +3859,17 @@ test("mcp swarm: easy and medium run together, hard sees both, one check and no 
     for i = 2, 3 do go({ id = vim.fs.basename(dirs[i]), title = "part" }) end
   else agent.stop(e) end
   idle()
-  local plan = agent.plan("Plan:\n1. [easy] one\n2. [hard] two")
+  local plan = agent.plan("Plan:\n1. [easy] one\n2. [medium] two\n3. [hard] three")
   agent.known_models(plan)
   c.agents, c.max_running, c.models.delegate = agents, max, nil
   eq(parallel, true, prompts())
-  eq({ plan[1].model, plan[2].model }, { "haiku", "opus" })
+  eq({ plan[1].model, plan[2].model, plan[3].model }, { "haiku", "sonnet", "opus" })
   eq({ e.status, e.checked, e.stat.files, #inbox.list(work) }, { "ready", true, 3, 1 }, read(T .. "/delegated"))
-  eq(select(2, acp():gsub("set_config_option haiku", "")), 2)
+  eq(select(2, acp():gsub("set_config_option haiku", "")), 1)
+  eq(select(2, acp():gsub("set_config_option sonnet", "")), 1)
   eq(select(2, acp():gsub("set_config_option opus", "")), 1)
+  local result = vim.json.decode(read(T .. "/delegated")).result
+  eq({ result.isError, select(2, result.content[1].text:gsub("Applied changes", "")) }, { false, 3 })
   eq(file("combined"), nil)
   clean(); reset()
 end)

@@ -125,10 +125,14 @@ vim.schedule(function()
     local l = inbox.list(root)
     assert(l[1].status == "landed" and l[2].status == "landed",
       ("expected both landed, got %s, %s"):format(l[1] and l[1].status, l[2] and l[2].status))
-    local f = assert(io.open(vim.fs.joinpath(root, "greet.txt")))
-    local s = f:read("a"); f:close()
-    assert(s:find("HELLO", 1, true), "greet.txt wasn't shouted: " .. s)
-    assert(vim.uv.fs_stat(vim.fs.joinpath(root, "NOTES.md")), "NOTES.md wasn't added")
+    local function expect(file, want)
+      local h = io.open(vim.fs.joinpath(root, file))
+      local got = h and h:read("a")
+      if h then h:close() end
+      assert(got == want, ("%s landed wrong:\n  expected: %q\n  got: %q"):format(file, want, got))
+    end
+    expect("greet.txt", "HELLO\n")
+    expect("NOTES.md", "demo notes\n")
   end)
   if not ok then
     print("sepal demo check failed: " .. tostring(err))

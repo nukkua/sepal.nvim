@@ -374,8 +374,10 @@ run = function(e, prompt, wt)
     if reason == "cancelled" then j.stopped = true end
     close()
     if reason == "error" and not j.stopped then return finish(e, wt, "error", { error = "the agent failed: " .. tostring(err) }) end
-    local c = {}
-    c.summary, c.decisions = contract.read_result(wt)
+    local c, written = {}, nil
+    c.summary, c.decisions, written = contract.read_result(wt)
+    -- its worktree goes, and its reply is told not to repeat the file: the chat is where all of it can be read
+    if not ro and (written or "") ~= "" then said("\n\n" .. written .. "\n") end
     if e.verifying then c.verdict, c.rejected = contract.read_verdict(wt)
     elseif e.kind == "orchestrate" then c.plan, c.plan_error = contract.read_plan(wt) end
     local reply = table.concat(text)

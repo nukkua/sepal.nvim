@@ -569,7 +569,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                                                                 *:Sepal-open*
 :Sepal open       The newest running task's or finished task's chat in a
                   float: your prompt, the agent's messages and tool
-                  calls (not for a btw or guide), live while it runs. `q` hides it, the
+                  calls (not for a btw or guide), live while it runs, then
+                  the result.md it wrote, whole. `q` hides it, the
                   agent keeps going. Its winbar shows the task, what it's
                   doing, its model and `q hides`. The chat is kept while
                   Neovim runs; after a restart, a swarm shows its answer

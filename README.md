@@ -633,7 +633,8 @@ With one agent it's used without asking, like `cmd`. A mode the agent doesn't ha
 
 Each task runs its agent as a process sepal talks to, no tmux needed. `o` in the inbox, or
 `:Sepal open`, shows the run's chat in a float: your prompt, the agent's messages and its tool
-calls (`● Edit src/pool.cpp`; a btw's or guide's chat leaves them out), following along while it works. `q` hides it and the agent keeps
+calls (`● Edit src/pool.cpp`; a btw's or guide's chat leaves them out), following along while it works, then the
+`result.md` it wrote, whole. `q` hides it and the agent keeps
 going, and so does `:Sepal open` itself, so one key toggles it. Its top line shows the task, what
 it's doing, its model and `q hides`. The chat is kept while Neovim runs; after a restart, a swarm
 shows its answer and `r` continues the task in its session. A `term` agent's `o` shows its

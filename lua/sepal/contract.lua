@@ -37,7 +37,7 @@ function M.clear(wt)
   for _, n in ipairs({ "result.md", "plan.json", "verdict.json" }) do os.remove(path(wt, n)) end
 end
 
--- result.md: summary, decisions
+-- result.md: summary, decisions, all of it as written
 function M.read_result(wt)
   local s = read(path(wt, "result.md"))
   if not s then return nil end
@@ -47,7 +47,7 @@ function M.read_result(wt)
     if d then decisions[#decisions + 1] = vim.trim(d)
     elseif not summary and vim.trim(l) ~= "" then summary = vim.trim((l:gsub("^#+%s*", ""))) end
   end
-  return summary, decisions
+  return summary, decisions, vim.trim(s)
 end
 
 -- plan.json: { { title, model, task, after } } as sepal.agent.plan makes them, or nil, why. context:

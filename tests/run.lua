@@ -3114,7 +3114,7 @@ test("contract: plan.json and result.md are read, a bad plan says why", function
     { { model = "opus" }, {}, {} } })
   C.agents = agents
   put(wt .. "/.sepal/result.md", "# Done\n\n- one\n- two (a.txt:3)\n")
-  eq({ contract.read_result(wt) }, { "Done", { "one", "two (a.txt:3)" } })
+  eq({ contract.read_result(wt) }, { "Done", { "one", "two (a.txt:3)" }, "# Done\n\n- one\n- two (a.txt:3)" })
   -- verdict.json: the task list as text; an empty or unparseable one is nil, not an empty verdict
   eq(contract.read_verdict(wt), nil)
   put(wt .. "/.sepal/verdict.json", '{"tasks":[{"id":1,"ok":true},{"id":2,"ok":false,"ask":"redo it"}]}')
@@ -3216,6 +3216,7 @@ test("an ACP agent runs a feat in its worktree: result.md over its reply, .sepal
   local text = table.concat(vim.api.nvim_buf_get_lines(b, 0, -1, false), "\n")
   assert(text:find("● Edit a.txt", 1, true) and text:find("no new deps", 1, true), text)
   assert(text:find("\n> Thinking it\n> over\n\nDid it.", 1, true), text) -- its thinking, quoted, then its reply
+  assert(text:find("no new deps\n\nDid it, from the file.\n- kept the old API\n- no new deps (a.txt:2)", 1, true), text) -- then its result.md
   sepal.close()
   clean()
 end)

@@ -423,6 +423,7 @@ local function decide(root, files, blob, on_done)
     elseif cur == old then c.content = new -- you didn't touch it: take theirs (or delete)
     elseif new == nil or cur == nil then c.conflict, c.content = true, cur -- deleted on one side, changed on the other
     elseif (old or ""):find("\0", 1, true) or new:find("\0", 1, true) or cur:find("\0", 1, true) then c.conflict, c.content = true, cur -- binary
+    elseif old == new then c.content = cur -- mode-only change: keep your text
     else
       pending = pending + 1
       merge3(root, c, cur, old or "", new, function()

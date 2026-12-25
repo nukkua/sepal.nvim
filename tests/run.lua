@@ -579,6 +579,29 @@ test("manual landing and undo preserve executable modes", function()
   eq(file("added.sh"), nil)
 end)
 
+test("chmod land and undo keep local edits without merge-file", function()
+  clean(); reset()
+  vim.env.SEPAL_EDIT = "chmod +x a.txt"
+  run({ "Goal: make executable" }, "<c-c><c-w>")
+  local e = newest()
+  local system, merges = vim.system, 0
+  vim.system = function(argv, ...)
+    if vim.tbl_contains(argv, "merge-file") then merges = merges + 1 end
+    return system(argv, ...)
+  end
+  put("a.txt", "local\n")
+  notified(function() agent.land(e); settled() end)
+  local landed, executable = file("a.txt"), vim.fn.executable(work .. "/a.txt")
+  put("a.txt", "edited again\n")
+  notified(function() agent.undo(e); settled() end)
+  vim.system = system
+  eq(landed, "local\n")
+  eq(executable, 1)
+  eq(file("a.txt"), "edited again\n")
+  eq(vim.fn.executable(work .. "/a.txt"), 0)
+  eq(merges, 0)
+end)
+
 test("landing does not delete a file whose executable bit you changed", function()
   clean(); reset()
   local contents = "#!/bin/sh\necho keep\n"
@@ -1393,6 +1416,27 @@ test("inbox tasks are folds: j/k move over closed ones", function()
   vim.cmd("normal kza")
   eq(vim.fn.foldclosed(3), 3)
   vim.cmd("close")
+end)
+
+test("inbox :w saves multiple plan edits and a drop once", function()
+  clean(); reset()
+  for _, id in ipairs({ "one", "two" }) do
+    inbox.add({ id = id, root = work, title = id, task = id, status = "planned", kind = "orchestrate",
+      plan = { { title = "implement", model = "opus" } } })
+  end
+  inbox.add({ id = "gone", root = work, title = "gone", task = "gone", status = "landed" })
+  inbox.open(work)
+  vim.cmd("3delete")
+  vim.cmd("%s/\\[opus\\]/[sonnet]/g")
+  local encode, saves = vim.json.encode, 0
+  vim.json.encode = function(...) saves = saves + 1; return encode(...) end
+  local ok, err = pcall(vim.cmd, "write")
+  vim.json.encode = encode
+  assert(ok, err)
+  vim.cmd("close")
+  eq(saves, 1)
+  local saved = vim.json.decode(read(vim.fs.joinpath(T, "state", inbox.key(work) .. ".json")))
+  eq(vim.tbl_map(function(e) return e.plan[1].model end, saved), { "sonnet", "sonnet" })
 end)
 
 test("the inbox is edited like oil: dd drops on :w, u takes it back, yyp opens a copy to add to", function()

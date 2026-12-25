@@ -107,12 +107,12 @@ end
 
 function M.shown() return win() ~= nil end -- sepal.fidget checks on every BufEnter/WinClosed
 
-local memo_n, dw_c, wrap_c, card_c = 0, {}, {}, {} -- card() measures a lot of text per redraw: memoized
+local memo_n, dw_c, wrap_c = 0, {}, {} -- card() measures a lot of text per redraw: memoized
 local function dw(s)
   if not s:find("[^\32-\126]") then return #s end
   local v = dw_c[s]
   if not v then
-    if memo_n > 4096 then memo_n, dw_c, wrap_c, card_c = 0, {}, {}, {} end
+    if memo_n > 4096 then memo_n, dw_c, wrap_c = 0, {}, {} end
     dw_c[s], memo_n = vim.api.nvim_strwidth(s), memo_n + 1
     v = dw_c[s]
   end
@@ -123,7 +123,7 @@ local function wrap(s, w)
   local k = w .. "\0" .. s
   local out = wrap_c[k]
   if out then return out end
-  if memo_n > 4096 then memo_n, dw_c, wrap_c, card_c = 0, {}, {}, {} end
+  if memo_n > 4096 then memo_n, dw_c, wrap_c = 0, {}, {} end
   out, memo_n = {}, memo_n + 1
   local line = ""
   for word in s:gmatch("%S+") do
@@ -223,11 +223,7 @@ end
 
 -- a task as rows of { text, hl } chunks, behind a rail in its status's color (each row starts
 -- with the " " margin chunk: rows are cached whole by card_sig)
-local function card(e, w, now, C, icons_sig)
-  local sig = card_sig(e, w, now, C, icons_sig)
-  local cached = card_c[sig]
-  if cached then return cached end
-  if memo_n > 4096 then memo_n, dw_c, wrap_c, card_c = 0, {}, {}, {} end
+local function card(e, w, now, C)
   local st = inbox.STATUS[e.status] or { "?", e.status, "Normal" }
   local live = inbox.LIVE[e.status]
   local icon = live and inbox.spin() or require("sepal").icon(e.status, st[1])
@@ -287,7 +283,6 @@ local function card(e, w, now, C, icons_sig)
   if n > 0 then row({ ("· %d decision%s to read"):format(n, n == 1 and "" or "s"), "SepalDim" }) end
   local baked = {}
   for i, r in ipairs(out) do baked[i] = bake(r) end
-  card_c[sig], memo_n = baked, memo_n + 1
   return baked
 end
 
@@ -388,7 +383,7 @@ function M.render()
   header[#header + 1] = { { " " .. string.rep("─", width - 2), "SepalDim" } }
   local all_rows = {}
   for i, r in ipairs(header) do all_rows[i] = bake(r) end
-  local new_rows = {}
+  local new_rows, cards = {}, {} -- keep just this draw's cards, independent of the text cache limit
   if #list == 0 then -- the empty state: centered under the divider, saying how to start
     all_rows[#all_rows + 1] = EMPTY_ROW
     for _, l in ipairs({ { "◇", "SepalDim" }, {}, { "no tasks yet", "SepalPanelTitle" }, { "start one with :Sepal task", "SepalDim" } }) do
@@ -403,7 +398,10 @@ function M.render()
   for _, e in ipairs(list) do
     if not owned[e.id] then
       all_rows[#all_rows + 1] = EMPTY_ROW
-      for _, r in ipairs(card(e, width - 1, now, C, icons_sig)) do
+      local sig = card_sig(e, width - 1, now, C, icons_sig)
+      local baked = (prev and prev.cards[sig]) or cards[sig] or card(e, width - 1, now, C)
+      cards[sig] = baked
+      for _, r in ipairs(baked) do
         all_rows[#all_rows + 1] = r
         new_rows[#all_rows] = e.id
       end
@@ -459,7 +457,11 @@ function M.render()
     if unchanged and (rows[i] ~= prev.task_rows[i] or not same_row(r, prev.rows[i])) then unchanged = false end
   end
   spun, glows, shines = spins, glow, shine
-  if unchanged then M.spin(); return #spins > 0 end
+  if unchanged then
+    prev.cards, prev.rows = cards, all_rows
+    M.spin()
+    return #spins > 0
+  end
   drawn = true
   local mopts = {}
   local function set_row_marks(i, r)
@@ -502,7 +504,7 @@ function M.render()
     vim.api.nvim_buf_clear_namespace(b, NS, 0, -1)
     for i, r in ipairs(all_rows) do set_row_marks(i, r) end
   end
-  prev = { buf = b, win = w, root = root, lines = lines, rows = all_rows, task_rows = rows, width = width, spin = cur_spin }
+  prev = { buf = b, win = w, root = root, cards = cards, lines = lines, rows = all_rows, task_rows = rows, width = width, spin = cur_spin }
   if #glows > 0 or #shines > 0 or anim_lit then animate(b) end -- the lines changed, so its marks may have moved
   return #spins > 0
 end
@@ -546,6 +548,7 @@ function M.toggle(root)
       if e then require("sepal.agent").open(e) end
     end, o("Watch the agent, open the task's chat, or a swarm's graph"))
     local g = vim.api.nvim_create_augroup("sepal.panel", {})
+    vim.api.nvim_create_autocmd("BufHidden", { group = g, buffer = b, callback = function() drawn, prev = nil, nil end })
     vim.api.nvim_create_autocmd("WinResized", { group = g, callback = function()
       local pw = win()
       if pw and vim.api.nvim_win_get_width(pw) - 1 ~= (prev and prev.width) then M.render() end

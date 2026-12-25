@@ -3,7 +3,7 @@
 
 local M = {}
 local bufs = {} -- task id -> its chat buffer
-local pend = {} -- task id -> the text its chunks added, written once on the next tick
+local pend = {} -- task id -> chunks batched for 10 ms from the first arrival
 local str = vim.fn.has("nvim-0.13") == 1 -- the buffer API takes a string itself, no split table
 
 local function live(id)
@@ -53,8 +53,11 @@ function M.add(id, text)
     p[#p + 1] = text
     return
   end
-  pend[id] = { text }
-  vim.schedule(function() flush(id) end)
+  p = { text }
+  pend[id] = p
+  vim.defer_fn(function()
+    if pend[id] == p then flush(id) end -- get or forget may have ended this batch
+  end, 10)
 end
 
 function M.forget(id)

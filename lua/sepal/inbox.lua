@@ -225,11 +225,14 @@ function M.keys(e)
   add(true, "m model")
   return table.concat(k, "  ") .. "  M models  C clean  · a buffer: dd, yyp, :w"
 end
+local row_ids = {} -- keep the inbox's row map in Lua: reading vim.b copies it on every cursor move
+local heads = {} -- row -> true for each task's first line, where its fold starts
+
 -- over the help line: the keys for the task under the cursor (every key on no task)
 local function keys_hint(b, w)
   vim.api.nvim_buf_clear_namespace(b, KEYS_NS, 0, 1)
   if not vim.api.nvim_win_is_valid(w) or vim.api.nvim_win_get_buf(w) ~= b or vim.bo[b].modified then return end
-  local id = (vim.b[b].sepal_rows or {})[vim.api.nvim_win_get_cursor(w)[1]]
+  local id = row_ids[vim.api.nvim_win_get_cursor(w)[1]]
   local e = id and M.find(vim.b[b].sepal_inbox, id)
   if not e then return end
   local text = M.keys(e)
@@ -338,7 +341,6 @@ local function details(e)
 end
 
 local opened = {} -- task id -> true when you opened its fold: tasks start folded
-local heads = {} -- row -> true for each task's first line, where its fold starts
 local drawn -- true once drawn: the timer may move its spinners
 local next_age, last_now = math.huge, 0 -- when the first shown age rolls over, and when the draw happened
 local spun = {} -- the rows drawn with a spinner
@@ -518,17 +520,16 @@ draw = function()
     for row, id in pairs(rows) do
       if marks[row] then local k = tkey(lines[row]); ids[k] = ids[k] or {}; table.insert(ids[k], id) end
     end
-    vim.b[b].sepal_rows = rows
+    row_ids, heads = rows, new_heads
     keys_hint(b, w)
-    heads = new_heads
     prev_inbox = { buf = b, win = w, root = root, lines = lines, rows = rows, heads = heads, row_marks = row_marks }
     return
   end
   -- each task is a fold (za/zc/zo/zM/zR); the lines change on every redraw, so its state is kept by task
-  local old = vim.b[b].sepal_rows or {}
   vim.api.nvim_win_call(w, function()
     for row in pairs(heads) do
-      if heads[row] and old[row] then opened[old[row]] = vim.fn.foldclosed(row) == -1 end
+      local id = row_ids[row]
+      if id then opened[id] = vim.fn.foldclosed(row) == -1 end
     end
   end)
   local planned = {} -- a plan starts unfolded: its tasks and their models are what you act on
@@ -540,9 +541,8 @@ draw = function()
   end
   vim.api.nvim_buf_clear_namespace(b, NS, 0, -1)
   for row = 1, #lines do set_marks(row) end
-  vim.b[b].sepal_rows = rows
+  row_ids, heads = rows, new_heads
   keys_hint(b, w)
-  heads = new_heads
   prev_inbox = { buf = b, win = w, root = root, lines = lines, rows = rows, heads = heads, row_marks = row_marks }
   vim.api.nvim_win_call(w, function()
     local cmds = { "silent! normal! zE" }
@@ -567,8 +567,9 @@ end
 -- the entry under the cursor in the inbox
 function M.current()
   local b = vim.api.nvim_get_current_buf()
+  if b ~= inbox_buf then return end
   local row = vim.api.nvim_win_get_cursor(0)[1]
-  local id = (vim.b[b].sepal_rows or {})[row]
+  local id = row_ids[row]
   if vim.bo[b].modified then -- edited: rows moved, find the task line at or above the cursor
     id = nil
     for r = row, 1, -1 do if head(b, r) then id = head(b, r)[1] break end end
@@ -615,36 +616,38 @@ function M.write(b)
   local by = {}
   for _, e in ipairs(M.list(root)) do by[e.id] = e end
   local agent = require("sepal.agent")
-  for id, got in pairs(plans) do
-    local e = by[id]
-    if e and e.status == "planned" and e.plan then
-      local plan, used = {}, {} -- used: old number -> new
-      for _, g in ipairs(got) do
-        local p = e.plan[g[1]]
-        if p and not used[g[1]] then
-          p = vim.deepcopy(p)
-          p.model = agent.model_of(g[2])
-          plan[#plan + 1] = p
-          used[g[1]] = #plan
+  M.batch(function()
+    for id, got in pairs(plans) do
+      local e = by[id]
+      if e and e.status == "planned" and e.plan then
+        local plan, used = {}, {} -- used: old number -> new
+        for _, g in ipairs(got) do
+          local p = e.plan[g[1]]
+          if p and not used[g[1]] then
+            p = vim.deepcopy(p)
+            p.model = agent.model_of(g[2])
+            plan[#plan + 1] = p
+            used[g[1]] = #plan
+          end
         end
+        for i, p in ipairs(plan) do -- renumbered; one dropped or moved below it isn't waited for
+          local after = vim.tbl_filter(function(k) return k < i end, vim.tbl_map(function(k) return used[k] or i end, p.after or {}))
+          p.after = #after > 0 and after or nil
+        end
+        if not vim.deep_equal(plan, e.plan) then e.plan = plan; save(root) end
       end
-      for i, p in ipairs(plan) do -- renumbered; one dropped or moved below it isn't waited for
-        local after = vim.tbl_filter(function(k) return k < i end, vim.tbl_map(function(k) return used[k] or i end, p.after or {}))
-        p.after = #after > 0 and after or nil
-      end
-      if not vim.deep_equal(plan, e.plan) then e.plan = plan; save(root) end
     end
-  end
-  local gone = {}
-  for k, list in pairs(ids) do
-    for i = (seen[k] or 0) + 1, #list do gone[#gone + 1] = list[i] end
-  end
-  vim.bo[b].modified = false
-  local dropping = {}
-  for _, id in ipairs(gone) do local e = by[id]; if e then dropping[#dropping + 1] = e end end
-  agent.drop_many(dropping) -- a running one stays
-  drawn, prev_inbox = nil, nil
-  render()
+    local gone = {}
+    for k, list in pairs(ids) do
+      for i = (seen[k] or 0) + 1, #list do gone[#gone + 1] = list[i] end
+    end
+    vim.bo[b].modified = false
+    local dropping = {}
+    for _, id in ipairs(gone) do local e = by[id]; if e then dropping[#dropping + 1] = e end end
+    agent.drop_many(dropping) -- a running one stays
+    drawn, prev_inbox = nil, nil
+    render()
+  end)
   local notify = require("sepal").notify
   for id, got in pairs(decs) do
     local e, was = by[id], by[id] and by[id].assumptions or {}
@@ -726,6 +729,7 @@ function M.open(root)
   if not b then
     b = vim.api.nvim_create_buf(false, true)
     inbox_buf = b
+    row_ids, heads = {}, {}
     vim.bo[b].bufhidden = "hide"
     vim.bo[b].filetype, vim.bo[b].buftype = "sepal-inbox", "acwrite"
     vim.api.nvim_buf_set_name(b, "sepal://inbox")
@@ -779,6 +783,7 @@ end
 M._t = { sha256 = sha256, reset = function()
   for k in pairs(cache) do cache[k] = nil end
   drawn, ids, prev_inbox = nil, {}, nil
+  row_ids, heads = {}, {}
   roots_version = roots_version + 1
 end }
 

@@ -370,10 +370,14 @@ run = function(e, prompt, wt)
     if h then h.close() end
     j.handle = nil -- this turn's process is gone: a later one (a retry) starts its own
   end
+  local function failed(why)
+    local keep = sent and e.session and not ro
+    return finish(e, not keep and wt or nil, "error", { error = why })
+  end
   local function ended(reason, err)
     if reason == "cancelled" then j.stopped = true end
     close()
-    if reason == "error" and not j.stopped then return finish(e, wt, "error", { error = "the agent failed: " .. tostring(err) }) end
+    if reason == "error" and not j.stopped then return failed("the agent failed: " .. tostring(err)) end
     local c = {}
     c.summary, c.decisions = contract.read_result(wt)
     if e.verifying then c.verdict, c.rejected = contract.read_verdict(wt)
@@ -477,8 +481,8 @@ run = function(e, prompt, wt)
       if j.stopped then return ended("cancelled") end -- x: what it did so far is kept
       close()
       local why = first(ev.stderr, 200)
-      finish(e, wt, "error", { error = sent and "the agent quit before it was done (exit " .. tostring(ev.code) .. ")"
-        or "the agent didn't start: " .. (why or ("exit " .. tostring(ev.code))) })
+      failed(sent and "the agent quit before it was done (exit " .. tostring(ev.code) .. ")"
+        or "the agent didn't start: " .. (why or ("exit " .. tostring(ev.code))))
     end
   end
   local err

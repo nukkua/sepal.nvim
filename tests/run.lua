@@ -681,6 +681,23 @@ test("manual landing never writes through a symlinked parent directory", functio
   eq(e.conflicts, { "dir/file" })
 end)
 
+test("landing and undo don't leave empty directories behind", function()
+  clean(); reset()
+  vim.env.SEPAL_EDIT = [[mkdir -p new/deep; echo x > new/deep/x]]
+  run({ "Goal: new dir" })
+  local e = newest()
+  eq(file("new/deep/x"), "x\n")
+  notified(function() agent.undo(e); settled() end)
+  eq(e.status, "undone")
+  eq(vim.uv.fs_stat(work .. "/new") == nil, true, "undo left new/")
+  vim.fn.mkdir(work .. "/old/keep", "p")
+  put("old/x", "x\n")
+  vim.env.SEPAL_EDIT = [[rm -r old/x]]
+  run({ "Goal: drop old/x" })
+  eq(newest().status, "landed")
+  eq({ vim.uv.fs_stat(work .. "/old/x") == nil, vim.uv.fs_stat(work .. "/old/keep") ~= nil }, { true, true })
+end)
+
 test("landing runs off the main loop: the file is yours until the plan is checked fresh", function()
   clean(); reset()
   vim.env.SEPAL_EDIT = [[echo landed-async > a.txt]]

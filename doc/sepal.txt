@@ -480,7 +480,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                           change, gf the file in your work tree, gW weighs
                           hunks (|:Sepal-weigh|), gc comments on a line, gC
                           sends the comments to its chat as a reply (r),
-                          q closes);
+                          q closes); the list escapes control characters
+                          in file names without changing which file opens;
                           a decision ending in (path:line) shows above
                           that line. For a btw or guide, it reads the
                           answer; for a swarm, the plan reply and verdict

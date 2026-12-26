@@ -171,7 +171,8 @@ running task shows what its agent is on (`Edit src/pool.cpp`).
   `HEAD` it started from (with what you hadn't committed then), ready to push for a PR.
 - `<CR>` reviews what the task changed in a new tab: each file's `base` and `result` side by side, all of them
   in a location list (it looks like the quickfix one) with their `+`/`−` counts (`]q` `[q` or `]l` `[l` next file, `]c` next change, `gf` the file in
-  your work tree, `q` closes). A decision that ends in `(path:line)` shows above that line.
+  your work tree, `q` closes). The list escapes control characters in file names without changing
+  which file opens. A decision that ends in `(path:line)` shows above that line.
   `gc` comments on the line under the cursor, `gC` sends the comments to the task's chat as a reply
   (`path:line: comment` each), like `r`: the agent addresses them and the check runs again.
   With [diff-ribbons.nvim](https://github.com/nukkua/diff-ribbons.nvim), ribbons connect matching

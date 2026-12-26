@@ -513,6 +513,7 @@ test("review preserves non-ASCII and escaped filenames and their first changed l
   clean(); reset()
   local git = require("sepal.git")
   local paths = { "日本語.txt", 'quote"tab\tback\\slash.txt', "with space.txt", "a\nnewline.txt", "100%.txt" }
+  paths[#paths + 1] = "a\r\nnewline.txt"
   local before, after = {}, {}
   for i, path in ipairs(paths) do
     before[path], after[path] = "one\nbefore " .. i .. "\n", "one\nafter " .. i .. "\n"
@@ -531,6 +532,7 @@ test("review preserves non-ASCII and escaped filenames and their first changed l
   inbox.add(e)
   inbox.open(work)
   assert(table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n"):find("a\\nnewline.txt", 1, true))
+  assert(table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n"):find("a\\r\\nnewline.txt", 1, true))
   vim.cmd.close()
   for _, path in ipairs(paths) do
     assert(vim.tbl_contains(st.paths, path), "quoted path in review: " .. vim.inspect(st.paths))

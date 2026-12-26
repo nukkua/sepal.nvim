@@ -726,6 +726,9 @@ end
 
 function M.open(root)
   local b = buf()
+  if b and vim.bo[b].modified and vim.b[b].sepal_inbox ~= root then
+    return require("sepal").notify("write or undo your inbox edits before switching repos", vim.log.levels.WARN)
+  end
   if not b then
     b = vim.api.nvim_create_buf(false, true)
     inbox_buf = b

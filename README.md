@@ -137,7 +137,7 @@ The inbox is edited like a buffer, as in oil.nvim: `dd` a task's line (it takes 
 to add to and send. Several copies open their drafts one after another, each once the one before is
 sent or discarded. For a ready, landed, check-failed, needs-you or stopped task with a chat, edit a
 `·` decision and `:w` sends the change back to that chat. `u` before `:w` takes it back; changing
-the number of `·` lines doesn't send anything.
+the number of `·` lines doesn't send anything. Write or undo your edits before opening another repo's inbox.
 
 Under each task are the lines worth reading: why it needs you, the error, the first lines of a
 failing check, the `·` decisions, conflict markers it left, its files with their `+`/`−` counts. A

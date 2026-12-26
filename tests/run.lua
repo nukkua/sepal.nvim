@@ -1006,6 +1006,31 @@ test("gc in the review comments a line; gC sends the comments to the agent's cha
   eq(#vim.api.nvim_list_tabpages(), 1, "the review stayed open")
 end)
 
+test("review comments identify the before side even in a second tab", function()
+  local root = T .. "/comment-side"
+  vim.fn.mkdir(root, "p")
+  local r = sh([[cd "$SEPAL_T/comment-side" && git init -q &&
+    printf 'original\n' > a.txt && git add a.txt && git -c user.name=t -c user.email=t@t commit -qm base &&
+    printf 'changed\n' > a.txt && git add a.txt && git -c user.name=t -c user.email=t@t commit -qm review &&
+    git rev-parse HEAD^ HEAD]])
+  eq(r.code, 0, r.stderr)
+  local revs = vim.split(vim.trim(r.stdout), "\n")
+  local e = { id = "comment-side", root = root, base = revs[1], result = revs[2] }
+  require("sepal.review").show(e)
+  require("sepal.review").show(e)
+  local input, prompts = vim.ui.input, {}
+  vim.ui.input = function(opts) prompts[#prompts + 1] = opts.prompt end
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  vim.api.nvim_feedkeys("gc", "x", false)
+  vim.cmd("wincmd h")
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  vim.api.nvim_feedkeys("gc", "x", false)
+  vim.ui.input = input
+  vim.cmd.tabclose()
+  vim.cmd.tabclose()
+  eq(prompts, { "a.txt:1: ", "a.txt:1 (before): " })
+end)
+
 test("B makes a branch of a task's result: one commit on the HEAD it started from", function()
   local e = newest()
   local said

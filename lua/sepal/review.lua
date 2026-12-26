@@ -81,9 +81,8 @@ function M.show(e)
     pcall(vim.api.nvim_win_set_cursor, 0, { l, 0 })
   end
   local comments, cns = {}, vim.api.nvim_create_namespace("sepal.comments")
-  local function comment() -- gc: a note on this line, for gC to send back to the agent
+  local function comment(before) -- gc: a note on this line, for gC to send back to the agent
     local b, l = vim.api.nvim_get_current_buf(), vim.fn.line(".")
-    local before = vim.startswith(vim.api.nvim_buf_get_name(b), ("sepal://%s/base/"):format(e.id))
     local at = vim.b[b].sepal_path .. ":" .. l .. (before and " (before)" or "")
     vim.ui.input({ prompt = at .. ": " }, function(text)
       text = vim.trim(text or "")
@@ -104,9 +103,9 @@ function M.show(e)
     pcall(vim.cmd.tabclose)
     agent.continue(e, text)
   end
-  local function keys(b) -- the list is the after window's: from the before side too
+  local function keys(b, before) -- the list is the after window's: from the before side too
     vim.keymap.set("n", "gf", gf, { buffer = b, desc = "The file in your work tree" })
-    vim.keymap.set("n", "gc", comment, { buffer = b, desc = "Comment on this line" })
+    vim.keymap.set("n", "gc", function() comment(before) end, { buffer = b, desc = "Comment on this line" })
     vim.keymap.set("n", "gC", send, { buffer = b, desc = "Send the comments to the agent" })
     vim.keymap.set("n", "gW", M.weigh, { buffer = b, desc = "Weigh hunks or cancel weighing" })
     for k, d in pairs({ ["]q"] = "lnext", ["[q"] = "lprevious" }) do
@@ -138,7 +137,7 @@ function M.show(e)
   for i, path in ipairs(st.paths) do
     local b = scratch(content(z, i), ("sepal://%s/result/%s"):format(e.id, path))
     vim.bo[b].bufhidden, vim.b[b].sepal_path = "hide", path
-    keys(b)
+    keys(b, false)
     after[i], idx[b] = b, i
   end
   local dns, at = vim.api.nvim_create_namespace("sepal.decisions"), {}
@@ -165,7 +164,7 @@ function M.show(e)
     local w = vim.api.nvim_get_current_win()
     local before = scratch(content(a, i), ("sepal://%s/base/%s"):format(e.id, path), vim.bo[b].filetype)
     vim.b[before].sepal_path = path
-    keys(before)
+    keys(before, true)
     -- after on the right, before on the left, whichever window the quickfix list opened it in
     local filename = path:gsub("%%", "%%%%")
     for _, s in ipairs({ { old, before, "base" }, { new, b, "result" } }) do

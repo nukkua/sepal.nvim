@@ -18,7 +18,9 @@ local function row(a)
     local p, m = a.model:match("^([^/]+)/(.+)$")
     if p then provider, model = p, m else model = a.model end
   end
-  return { a.key or "-", a.name or "-", cmd or "-", provider, model, a.transport or "-" }
+  local name = a.name or "-"
+  if name:find("%s") or name:sub(1, 1) == '"' then name = vim.json.encode(name) end
+  return { a.key or "-", name, cmd or "-", provider, model, a.transport or "-" }
 end
 
 local mbuf -- kept, not searched for, like the inbox's
@@ -60,15 +62,39 @@ end
 
 local TRANSPORTS = { acp = true, term = true }
 
+local function quoted_name(line, start)
+  local pos = start + 1
+  while true do
+    local at = line:find('["\\]', pos)
+    if not at then return end
+    if line:sub(at, at) == '"' then
+      if line:sub(at + 1, at + 1):match("%S") then return end
+      local ok, name = pcall(vim.json.decode, line:sub(start, at))
+      if ok then return name, at + 1 end
+      return
+    end
+    pos = at + 2
+  end
+end
+
 -- :w: parse every line back into an agent; on any error nothing is saved and the buffer
 -- stays modified, so u brings the old lines back
 function M.write(b)
   local sepal, rows = require("sepal"), {}
   for n, l in ipairs(vim.api.nvim_buf_get_lines(b, 0, -1, false)) do
     if vim.trim(l) ~= "" then
-      local f = {}
-      for w in l:gmatch("%S+") do f[#f + 1] = w end
       local function bad(why) sepal.notify(("line %d: %s"):format(n, why), vim.log.levels.ERROR) end
+      local f, pos = {}, 1
+      while true do
+        local start, last = l:find("%S+", pos)
+        if not start then break end
+        if #f == 1 and l:sub(start, start) == '"' then
+          f[2], pos = quoted_name(l, start)
+          if not pos then return bad("invalid quoted name") end
+        else
+          f[#f + 1], pos = l:sub(start, last), last + 1
+        end
+      end
       if #f > 6 then return bad("too many fields: key name cmd provider model transport") end
       for i = 1, 6 do if f[i] == "-" then f[i] = nil end end
       local key, name, cmd, provider, model, transport = f[1], f[2], f[3], f[4], f[5], f[6]

@@ -160,7 +160,8 @@ running task shows what its agent is on (`Edit src/pool.cpp`).
   can't resume it. On a planned swarm, `m` picks a plan item's model (all of them on the plan's own
   line); on a swarmed plan, it picks the verification model.
 - `M` edits the agents themselves (`:Sepal models`), in a buffer edited like the inbox: one line per
-  agent as `key name cmd provider model transport` (`-` for an empty field; the provider is the part of
+  agent as `key name cmd provider model transport` (`-` for an empty field; double-quote names with spaces;
+  the provider is the part of
   the model before the `/`, as in `devin/fusion`; transport `acp` (`-`) or `term`; a dim header names
   each field). Edit lines, `dd` one to delete the agent, add a line for a new one; `:w` checks every
   line (a cmd, a known transport, no provider without a model) and saves the list, keeping each

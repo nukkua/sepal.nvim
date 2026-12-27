@@ -221,18 +221,24 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              labels alternatives. A single existing path
              can contain spaces; in a list or for a deleted file,
              double-quote it (`"app config.lua":10-20 other.lua`).
-             Both `find_symbol` and `search_code` accept `path`:
-             files, directories or globs (`lua/` for just the plugin,
-             `file:10` from line 10, `file:10-40` for that range).
+             `find_symbol`, `get_definition` and `search_code` accept
+             `path`: files, directories or globs (`lua/` for just the
+             plugin, `file:10` from line 10, `file:10-40,90-120` for
+             those ranges); one that isn't there is said. `code: true`
+             leaves docs out of `find_symbol` and `search_code`,
+             `context: 2` shows that many lines around each match of
+             `search_code`.
              `search_code` greps a Perl regex (one
              that matches nothing is searched as text, and another
              dialect's escapes are pointed out) and
              says which definition or doc section each match is
              in, with its lines (too many: some of every file, and
              the `path:<line>` to go on from). `review_changes` sums up the
-             uncommitted changes as the definitions they touch,
+             uncommitted changes (`base`: those since another commit
+             or branch) as the definitions they touch,
              after the uses left to check: those of a definition
-             whose signature changed or that is gone, but for the
+             whose signature changed or that is gone, a top-level
+             constant's too, but for the
              lines you changed (by name, so
              another's of the same name may be among them; a Lua
              local's only where it was in scope, a bare name's not

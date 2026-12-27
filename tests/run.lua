@@ -4042,7 +4042,7 @@ test("every ACP session gets sepal's MCP server: outline and symbols", function(
     work .. "/g.lua: 6 lines\n2-4: function M.greet(name)", work .. "/g.lua: 3 lines\n2-3: local function hi()" })
   eq(got, { "sepal", "g.lua: 6 lines, short: all of it\n1: local M = {}\n2: function M.greet(name)\n3:   return name\n4: end\n5: local x = M.greet(1)\n6: return M",
     "defined:\ng.lua:2: function M.greet(name)\nused (1):\ng.lua:5: local x = M.greet(1)", "no such file: nope.lua",
-    "g.lua:2-4\nfunction M.greet(name)\n  return name\nend", "greet: no definition in nope.lua; defined at: g.lua:2",
+    "g.lua:2-4\nfunction M.greet(name)\n  return name\nend", "greet: no such file: nope.lua; defined at: g.lua:2",
     "nope: not found in the repo\n\nM:\ndefined:\ng.lua:\n  1: local M = {}\n  2: function M.greet(name)\nused (2):\ng.lua:\n  5: local x = M.greet(1)\n  6: return M" })
 end)
 
@@ -4426,6 +4426,92 @@ test("mcp: a Vue file's script, whose a nested use is, a C definition, data file
     eq(mcp.outline("v.vue"), "v.vue: 12 lines\n7-9: pay(n) {")
     eq(mcp.definition("pay"), "v.vue:7-9\n    pay(n) {\n      return n\n    },\nused in: v.vue:2")
   end
+  mcp.cwd, mcp.SHORT = was, short
+end)
+
+test("mcp: paths and ranges in every tool, all callers, whole signatures, constants, strings, typos, a base", function()
+  local mcp = require("sepal.transport.mcp")
+  local was, short = mcp.cwd, mcp.SHORT
+  local dir = vim.fs.joinpath(T, "mcpjourney")
+  vim.fn.mkdir(dir .. "/lib", "p")
+  local function write(p, s) local f = assert(io.open(dir .. "/" .. p, "w")); f:write(s); f:close() end
+  local function git(...)
+    local r = vim.system({ "git", "-c", "user.name=t", "-c", "user.email=t@t", ... }, { cwd = dir, text = true }):wait()
+    assert(r.code == 0, r.stderr)
+  end
+  local function call(name, args) return mcp.handle({ id = 1, method = "tools/call", params = { name = name, arguments = args } }).result end
+  local function text(name, args) return call(name, args).content[1].text end
+  git("init", "-q")
+  mcp.cwd = dir
+  write("a.lua", "hit 1\nhit 2\nhit 3\nhit 4\nhit 5\nhit 6\n")
+  write("lib/b.lua", "hit b\nno\n")
+  -- several ranges of a file, in both forms; a whole file or directory beside its range
+  local some = "a.lua:\n  1: hit 1\n  4: hit 4\n  5: hit 5"
+  eq({ text("search_code", { pattern = "hit", path = "a.lua:1-1 a.lua:4-5" }), text("search_code", { pattern = "hit", path = "a.lua:1-1,4-5" }) }, { some, some })
+  eq(text("find_symbol", { name = "hit", path = "a.lua:1-1,4-5" }), "used (3):\n" .. some)
+  for _, p in ipairs({ "a.lua a.lua:4-5", ". a.lua:4-5", "*.lua a.lua:4-5" }) do
+    eq(select(2, text("search_code", { pattern = "hit \\d", path = p }):gsub("hit", "")), 6, p)
+  end
+  -- what isn't there is said, beside an answer too; so is a backwards range
+  eq(text("search_code", { pattern = "hit", path = "lib/b.lua nope.lua" }), "lib/b.lua:1: hit b\nno such file: nope.lua")
+  eq(text("find_symbol", { name = "hit", path = "lib nope.lua" }), "used (1):\nlib/b.lua:1: hit b\nno such file: nope.lua")
+  for _, c in ipairs({ call("search_code", { pattern = "hit", path = "nope.lua" }), call("find_symbol", { name = "hit", path = "nope.lua" }) }) do
+    eq({ c.isError, c.content[1].text }, { true, "no such file: nope.lua" })
+  end
+  local back = "a.lua:5-1: a range goes from its first line to its last"
+  eq({ text("search_code", { pattern = "hit", path = "a.lua:5-1" }), text("outline_file", { path = "a.lua:5-1" }), text("get_definition", { name = "hit", path = "a.lua:5-1" }) }, { back, back, back })
+  eq(text("outline_file", { path = "a.lua:99" }), "a.lua: no such lines, it has 6")
+  eq({ text("outline_file", { path = "lib/*.lua" }), text("outline_file", { path = "*.zig" }) }, { "lib/*.lua (file lines: top-level names)\nlib/b.lua 2", "no such file: *.zig" })
+  -- lines around, once each
+  eq(text("search_code", { pattern = "hit [24]", path = "a.lua", context = 1 }), "a.lua:\n  1- hit 1\n  2: hit 2\n  3- hit 3\n  4: hit 4\n  5- hit 5")
+  eq(text("search_code", { pattern = "x", context = 1.5 }), "context: a whole number")
+
+  -- callers after a page of docs; a definition's path: a directory, several files, a line
+  write("AAA.md", ("the target here, l.target()\n"):rep(25))
+  write("lib/t.lua", "local M = {}\nfunction M.target() end\nreturn M\n")
+  write("u.lua", "local l = require('lib.t')\nlocal function caller()\n  l.target()\nend\n")
+  local def = "lib/t.lua:2-2\nfunction M.target() end\nused in: caller (u.lua:3)"
+  eq(text("get_definition", { name = "M.target" }), def)
+  for _, p in ipairs({ "lib", "u.lua lib/t.lua", "lib/t.lua:2", "lib/*.lua" }) do eq(mcp.definition("target", { path = p }), def, p) end
+  eq(mcp.definition("target", { path = "lib/t.lua:3" }), "target: no definition in lib/t.lua:3; defined at: lib/t.lua:2")
+  eq(text("find_symbol", { name = "target", code = true }), "defined:\nlib/t.lua:2: function M.target() end\nused (1):\nu.lua:3 in caller (2-4): l.target()")
+  eq({ text("search_code", { pattern = "the target", code = true }), text("find_symbol", { name = "here", code = true }) }, { "no line matches, 25 in docs", "here: only in docs, 25 lines" })
+  write("v.lua", "l.target()\n") -- its other uses: code before docs
+  eq(mcp.definition("target", { callers = true }):match("its other uses:\n([^\n]+)"), "v.lua:1: l.target()")
+  -- a caller inside another: its source once; C's ->
+  write("n.lua", "local function save() end\nlocal function outer()\n  local function inner()\n    save()\n  end\n  save()\nend\n")
+  eq(select(2, mcp.definition("save", { callers = true }):gsub("local function inner", "")), 1)
+  write("a.c", "int land(int a)\n{\n  return a;\n}\nint fly(struct ops *o)\n{\n  return o->land(3);\n}\n")
+  eq(mcp.definition("ops.land"):match("[^\n]+$"), "used in: fly (a.c:7)")
+  -- in a string, or declared ahead: uses
+  write("s.lua", "local go, stop -- below\nlocal text = 'function go() end'\nfunction go() end\nlocal solo\n")
+  eq(mcp.symbols("go"), "defined:\ns.lua:3: function go() end\nused (2):\ns.lua:\n  1: local go, stop -- below\n  2: local text = 'function go() end'")
+  write("q.lua", "local text = [[\nlocal function go() end\n]]\n")
+  eq(mcp.definition("go", { path = "q.lua" }):match("^[^\n]+"), "q.lua:2-3") -- all there is of it in that file
+  eq(mcp.definition("go"), "s.lua:3-3\nfunction go() end")
+  eq(mcp.symbols("solo"), "defined:\ns.lua:4: local solo") -- all there is of it
+  -- a typo; a Ruby name
+  write("r.rb", "def vacant?(a)\n  a\nend\nvacant?(1)\n")
+  eq({ mcp.symbols("callerr"), mcp.symbols("tagret") }, { "callerr: not found in the repo; near it: caller", "tagret: not found in the repo; near it: target" })
+  eq({ mcp.symbols("vacant?"), text("find_symbol", { name = "vacant? go" }):match("^vacant%?:\ndefined:\nr.rb:1") }, { "defined:\nr.rb:1: def vacant?(a)\nused (1):\nr.rb:4: vacant?(1)", "vacant?:\ndefined:\nr.rb:1" })
+
+  -- a parameter past the cut, one of many lines; laid out another way, a comment: the same; a constant gone
+  local long = ("a"):rep(60) .. ", " .. ("b"):rep(60)
+  local function sig(last, many, same) return "local M = {}\nfunction M.long(" .. long .. last .. ")\n  return 1\nend\nfunction M.multi(\n  a, -- one\n  b,\n  c,\n  d,\n  e,\n  f,\n  g,\n  h"
+    .. many .. "\n)\n  return 1\nend\n" .. same .. "\n  return 1\nend\n" end
+  write("sig.lua", sig("", "", "function M.same(a, b)") .. "M.LIMIT = 5\nM.KEPT = 1\nM.MADE = 1\nreturn M\n")
+  write("w.lua", "s.long(1, 2)\ns.multi(1)\ns.same(1, 2)\nprint(s.LIMIT, s.KEPT, s.MADE)\n")
+  git("add", "."); git("commit", "-qm", "x")
+  eq(text("review_changes", { path = "nope.lua" }), "no such file: nope.lua")
+  write("sig.lua", sig(", more", ",\n  i", "function M.same(\n  a,\n  b\n) -- as it was") .. "M.KEPT = 2\nfunction M.MADE() end\nreturn M\n")
+  local review = text("review_changes", {})
+  eq({ review:find("w.lua:1: s.long(1, 2)", 1, true) ~= nil, review:find(", more), was …", 1, true) ~= nil, review:find("w.lua:2: s.multi(1)", 1, true) ~= nil,
+    review:find("M.LIMIT: gone from sig.lua\n  w.lua:4: print(", 1, true) ~= nil, review:find("M.same: ", 1, true), review:find("M.KEPT", 1, true), review:find("M.MADE:", 1, true) },
+    { true, true, true, true, nil, nil, nil }, review)
+  -- since another commit: what's committed too
+  git("commit", "-qam", "y")
+  eq({ text("review_changes", {}), text("review_changes", { base = "HEAD~1" }), text("review_changes", { base = "nope" }), call("review_changes", { base = "--output=x" }).isError },
+    { "no changes since HEAD", (review:gsub("since HEAD", "since HEAD~1")), "no such commit: nope", true })
   mcp.cwd, mcp.SHORT = was, short
 end)
 

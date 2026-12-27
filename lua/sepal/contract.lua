@@ -179,8 +179,8 @@ Answer in exactly this form (markdown):
 -- an ACP agent has sepal's MCP tools (sepal.transport.mcp); unasked, it never calls them (haiku, 2026-12)
 local function tools(e)
   return require("sepal.session").transport(e) == "acp"
-    and " Prefer the sepal tools, if you have them (small repos skip search tools), to a grep and reading whole files: find_symbol (every use) or get_definition"
-      .. " (the code; callers: true before changing a signature: every use too) for a name, search_code for other text, outline_file for a directory or a long file; then read only the lines you need (its path:10-40,90-120: several ranges at once). review_changes finds the uses you left of a"
+    and " Prefer the sepal tools, if you have them (small repos skip search tools), to a grep and reading whole files: find_symbol (locations) or get_definition"
+      .. " (source; callers: true before changing a signature) for a name, search_code for other text or to follow … more, outline_file for a directory or a long file; then read only the lines you need (its path:10-40,90-120: several ranges at once). review_changes finds the uses you left of a"
       .. " changed signature or a removed name." or ""
 end
 

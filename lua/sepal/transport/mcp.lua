@@ -52,7 +52,27 @@ local seen = {}
 local sent = {} -- "tool item" → its last answer (again, below)
 local function rel(p)
   local pre = M.cwd .. "/"
-  return p:sub(1, #pre) == pre and p:sub(#pre + 1) or p
+  if p:sub(1, #pre) == pre then p = p:sub(#pre + 1) end
+  return (p:gsub("^%./", ""))
+end
+-- A single path copied from an answer can contain the separators, even before :10-20,30.
+local function split_paths(s, sep)
+  if s:find(sep) then
+    local function exists(p) return vim.uv.fs_stat(vim.fs.joinpath(M.cwd, rel(p))) end
+    if exists(s) then return { s } end
+    local file, ranges = s:match("^(.+)(:%d+[%d,%-]*)$")
+    if file and exists(file) then
+      local parts = vim.split(ranges, ",", { trimempty = true })
+      parts[1] = file .. parts[1]
+      return parts
+    end
+  end
+  local out, start = {}, 1
+  for i, path, range, after in s:gmatch('()"([^"]+)"(:?[%d%-]*)()') do
+    vim.list_extend(out, vim.split(s:sub(start, i - 1), sep, { trimempty = true }))
+    out[#out + 1], start = path .. range, after
+  end
+  return vim.list_extend(out, vim.split(s:sub(start), sep, { trimempty = true }))
 end
 local function capped(lines, what)
   if #lines <= M.MAX then return table.concat(lines, "\n") end
@@ -434,7 +454,8 @@ local function git_grep(words)
   local by = {}
   for _, w in ipairs(words) do
     by[w] = vim.tbl_filter(function(l) -- l has w as a whole word, like -w: no word character around it
-      local i = 1
+      local i = l:match("^.-:%d+:()") -- only the text, not a match in the path or line number
+      if not i then return false end
       while true do
         local s, e = l:find(w, i, true)
         if not s then return false end
@@ -501,12 +522,23 @@ end
 
 -- where word is defined and used, as git grep sees it: two lists of path:lnum:text
 M.ROWS = 5000 -- lines with a word looked at: an answer shows 60, and a `return` has a line in every function
-local function grep(word)
-  local by, err = ahead and ahead[word] and ahead or git_grep({ word })
+local function grep(word, only)
+  local by, err = ahead
+  if not by or not by[word] then by, err = git_grep({ word }) end
   if not by then return nil, err end
   local defs, uses = {}, {}
-  for i, l in ipairs(by[word]) do
-    if i > M.ROWS then uses.more = #by[word] - M.ROWS; break end
+  local lines = by[word]
+  if #lines > M.ROWS then uses.more = #lines - M.ROWS end
+  if only and uses.more then -- a frequent name: don't lose the requested file to the cap
+    local first, rest, prefix = {}, {}, only .. ":"
+    for _, l in ipairs(lines) do
+      local part = vim.startswith(l, prefix) and first or rest
+      if #part < M.ROWS then part[#part + 1] = l end
+    end
+    lines = vim.list_extend(first, rest)
+  end
+  for i, l in ipairs(lines) do
+    if i > M.ROWS then break end
     local p, n, text = l:match("^(.-):(%d+):(.*)$")
     if p then
       local row = { path = p, lnum = tonumber(n), text = text }
@@ -515,6 +547,10 @@ local function grep(word)
     end
   end
   return defs, uses
+end
+
+local function unexamined(uses)
+  return ("%d matches not examined; narrow with search_code"):format(uses.more)
 end
 
 -- the word of a name (M.foo: foo), or nil and why it isn't one
@@ -580,9 +616,10 @@ local function placed(out, rows, word, max, paged)
     end
     i = j + 1
   end
-  if #rest > 0 then out[#out + 1] = (paged and "… more (path:<line> goes on from it): " or "… more: ") .. table.concat(rest, ", ") end
+  if #rest > 0 then out[#out + 1] = (paged and "… more (" .. paged .. "): " or "… more: ") .. table.concat(rest, ", ") end
 end
 
+local NEXT_PAGE = "search_code path:<line>"
 function M.symbols(name)
   local word, why = word_of(name)
   if not word then return nil, why end
@@ -602,8 +639,12 @@ function M.symbols(name)
   end
   local dirs, out = {}, {}
   for _, d in ipairs(defs) do dirs[vim.fs.dirname(d.path)] = true end
-  if #defs > 0 then out[#out + 1] = "defined:"; placed(out, defs, word, fit(defs, dirs, M.MAX)) end
-  if #uses > 0 then out[#out + 1] = ("used (%d):"):format(#uses + (uses.more or 0)); placed(out, uses, word, fit(uses, dirs, math.max(M.MAX - #defs, 10))) end
+  if #defs > 0 then out[#out + 1] = "defined:"; placed(out, defs, word, fit(defs, dirs, M.MAX), NEXT_PAGE) end
+  if #uses > 0 then
+    out[#out + 1] = ("used (%d):"):format(#uses)
+    placed(out, uses, word, fit(uses, dirs, math.max(M.MAX - #defs, 10)), NEXT_PAGE)
+  end
+  if uses.more then out[#out + 1] = "… more: " .. unexamined(uses) end
   return table.concat(out, "\n")
 end
 
@@ -723,17 +764,18 @@ end
 function M.definition(name, args)
   local word, why = word_of(name)
   if not word then return nil, why end
-  local defs, uses = grep(word)
+  local only = type(args) == "table" and type(args.path) == "string" and rel(vim.fs.normalize(args.path, { expand_env = false })) or nil
+  local defs, uses = grep(word, only)
   if not defs then return nil, uses end
   local lines_with = #defs + #uses + (uses.more or 0)
-  local only = type(args) == "table" and type(args.path) == "string" and args.path or nil
   local other
   if word ~= name then -- M.greet: the definitions saying M.greet, if any, not every greet
     local exact = vim.tbl_filter(function(d) return d.text:find("%f[%w_$]" .. vim.pesc(name) .. "%f[^%w_$-]") ~= nil end, defs)
     if #exact > 0 then defs = exact
-    elseif not only then -- a name it got nearly right (M.stat, there is M.stat_bg): said, before some other stat
-      local like = near(name)
-      if like ~= "" and not (like .. ","):find(" " .. name .. ",", 1, true) then other = ("no %s%s. Others named %s:"):format(name, like, word) end
+    else -- a name it got nearly right (M.stat, there is M.stat_bg): said, before some other stat
+      local like = not only and near(name) or ""
+      if (like .. ","):find(" " .. name .. ",", 1, true) then like = "" end
+      other = ("no %s%s. Others named %s:"):format(name, like, word)
     end
   end
   -- the definitions defines() can't see (a C function, a Go method: no keyword before the name): the lines a
@@ -814,6 +856,7 @@ function M.definition(name, args)
     end
   end
   if #out == 0 then -- why, and the next step: an answer that only says no costs a turn
+    if uses.more then return name .. ": no definition in the matches examined\n" .. unexamined(uses) end
     if #defs > 0 and only then
       local at = {}
       for i = 1, math.min(#defs, 5) do at[i] = ("%s:%d"):format(defs[i].path, defs[i].lnum) end
@@ -855,22 +898,23 @@ function M.definition(name, args)
       for _, s in ipairs(shown) do if s[4] and s[1] == u.path and s[2] <= u.lnum and u.lnum <= s[5] then return false end end
       return word == name or u.text:find(pat) ~= nil
     end, uses)
-    if #left > 0 then out[#out + 1] = "its other uses:"; placed(out, left, word, 20) end
+    if #left > 0 then out[#out + 1] = "its other uses:"; placed(out, left, word, 20, NEXT_PAGE) end
     if word == name and not only and #rest == 0 and #left <= 20 and not uses.more then -- unsaid, it asks find_symbol to be sure: a turn
       out[#out + 1] = ("That is every line with %s in the repo, docs and tests too: no search needed."):format(word)
     end
   end
+  if uses.more then out[#out + 1] = "… more: " .. unexamined(uses) end
   return table.concat(out, "\n")
 end
 
 -- the lines a regex matches, each with the definition it's in: a grep, and the read that asks what it hit
 function M.search(pattern, args)
   if not pattern:find("%S") then return nil, "a pattern: a regex, or text" end
-  local paths = vim.split(type(args) == "table" and args.path or "", "%s+", { trimempty = true })
+  local paths = split_paths(type(args) == "table" and args.path or "", "%s+")
   local from = {} -- path:<line>: that file's matches from there on
   for i, p in ipairs(paths) do
     local f, n = p:match("^(.-):(%d+)$")
-    if f and not vim.uv.fs_stat(vim.fs.joinpath(M.cwd, p)) then paths[i], from[rel(f):gsub("^%./", "")] = f, tonumber(n) end
+    if f and not vim.uv.fs_stat(vim.fs.joinpath(M.cwd, p)) then paths[i], from[rel(f)] = f, tonumber(n) end
   end
   local r, how
   for _, kind in ipairs({ "-P", "-E", "-F" }) do -- a git without PCRE; then no regex at all (`foo(`): its text
@@ -894,14 +938,15 @@ function M.search(pattern, args)
   -- a name find_symbol just listed (agents ask both at once before a rename): the same lines, once
   local name = #paths == 0 and pattern:gsub("\\b", ""):match("^[%w_]+$")
   local told = name and sent["find_symbol " .. name]
-  if told and not vim.iter(rows):any(function(x) return not x.text:find(use_of(name)) end) and told.text == M.symbols(name) then
+  if told and #told.text <= M.BYTES and not told.text:find("\n… more", 1, true)
+    and not vim.iter(rows):any(function(x) return not x.text:find(use_of(name)) end) and told.text == M.symbols(name) then
     return ("%s: the lines find_symbol listed, no others"):format(name)
   end
   local word = "" -- the pattern's longest literal: what a long line is cut around
   for w in pattern:gsub("\\%a", " "):gmatch("[%w_]+") do if #w > #word then word = w end end
   local out = {}
   local max = fit(rows, {}, M.MAX)
-  placed(out, spread(rows, max), word, max, true)
+  placed(out, spread(rows, max), word, max, "path:<line> goes on from it")
   return head .. table.concat(out, "\n")
 end
 
@@ -1043,7 +1088,9 @@ function M.changes(path)
         if wrote then done = done + 1 else rows[#rows + 1] = u end
       end
     end
-    if #rows == 0 then clear[#clear + 1] = b.name .. (done > 0 and (" (%d on lines you changed)"):format(done) or "")
+    if not defs or uses.more then uses_of[#uses_of + 1] = b.name .. ": incomplete: " .. (defs and unexamined(uses) or uses) end
+    if #rows == 0 then
+      if defs and not uses.more then clear[#clear + 1] = b.name .. (done > 0 and (" (%d on lines you changed)"):format(done) or "") end
     else
       uses_of[#uses_of + 1] = b.p and ("%s: %s:%d is %s, was %s"):format(b.name, b.path, b.p.first, b.p.text, b.was)
         or ("%s: gone from %s%s"):format(b.name, b.path, defs[1] and (", defined at %s:%d"):format(defs[1].path, defs[1].lnum) or "")
@@ -1111,26 +1158,24 @@ local TOOLS = {
   { name = "outline_file", fn = "outline", arg = "path",
     description = "A file's functions, classes and methods as start-end: signature (docs: headings); a directory's files with their"
       .. " line counts and top-level names. A file of " .. M.SHORT .. " lines or fewer comes whole, numbered. path:10-40,90-120: those lines.",
-    inputSchema = schema({ path = { type = "string", description = "files, directories or path:<first>-<last>[,<first>-<last>], space-separated; path:<line> continues a long outline" } }, { "path" }) },
+    inputSchema = schema({ path = { type = "string", description = "files, directories or path:<first>-<last>[,<first>-<last>], space-separated (double-quote spaced paths); path:<line> continues an outline" } }, { "path" }) },
   { name = "find_symbol", fn = "symbols", arg = "name", git = true,
-    description = "Every use of a name in the repo, definitions first: line, the function it's in, text. Complete, new files, tests"
-      .. " and docs too: no search needed after it.",
+    description = "Locations of a name, definitions first, then uses with their enclosing function. Includes new files, tests and docs. Follow … more with search_code.",
     inputSchema = schema({ name = { type = "string", description = "names, space-separated" } }, { "name" }) },
   { name = "get_definition", fn = "definition", arg = "name", git = true,
-    description = "The full source of a name's definitions as path:start-end and its lines (a long class: its members' signatures),"
-      .. " and the functions using it, with the lines that do. M.name picks M's.",
+    description = "Source of a definition and where it's called. M.name prefers M's definition. Long classes show member signatures.",
     inputSchema = schema({ name = { type = "string", description = "names, space-separated" },
       path = { type = "string", description = "only this file's" },
-      callers = { type = "boolean", description = "true: the source around each use too, and every other line with it: all a signature change needs" } }, { "name" }) },
+      callers = { type = "boolean", description = "true: include caller source and other matches before changing a signature" } }, { "name" }) },
   { name = "search_code", fn = "search", arg = "pattern", git = true, whole = true,
     description = "Lines matching a regex in the repo, new files too, each with the function or doc section it's in: a grep for"
       .. " what isn't a name.",
     inputSchema = schema({ pattern = { type = "string", description = "a Perl regex, one line; (?i) ignores case" },
-      path = { type = "string", description = "only these files, directories or globs, space-separated; file:<line>: from that line on" } }, { "pattern" }) },
+      path = { type = "string", description = "files, directories or globs, space-separated (double-quote spaced paths); file:<line> starts there" } }, { "pattern" }) },
   { name = "review_changes", fn = "changes", arg = "path", git = true,
     description = "Your uncommitted changes as the definitions they touch, and the uses you left of any whose signature changed or"
       .. " that is gone.",
-    inputSchema = schema({ path = { type = "string", description = "only these files or directories; all without it" } }) },
+    inputSchema = schema({ path = { type = "string", description = "files or directories, space-separated (double-quote spaced paths); default all" } }) },
 }
 
 -- the tools this server offers: git's need a repo, $SEPAL_MCP_TOOLS (names, comma-separated) narrows them
@@ -1239,8 +1284,7 @@ function M.handle(msg)
         if bad then return ok({ content = { { type = "text", text = bad } }, isError = true }) end
         local a = args[t.arg]
         -- several at once: a model turn costs more than any answer here
-        -- shortcut: a path with spaces splits too, quote-aware splitting if one ever needs outlining
-        local all = t.whole and { a } or vim.split(type(a) == "string" and a or "", "[%s,]+", { trimempty = true })
+        local all = t.whole and { a } or t.arg == "path" and split_paths(a or "", "[%s,]+") or vim.split(a, "[%s,]+", { trimempty = true })
         if t.fn == "outline" then -- a.lua:1-9,20-30: the second range is a.lua's too
           for i = 2, #all do
             local file, first, last = all[i - 1]:match("^(.+):%d+%-%d*$"), all[i]:match("^(%d+)%-?(%d*)$")

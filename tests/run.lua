@@ -4273,6 +4273,30 @@ test("mcp: search_code says where a match is, review_changes the uses an edit le
   mcp.SAME, mcp.cwd = same, was
 end)
 
+test("mcp: paths with spaces, batched names, qualified misses and a partial symbol search", function()
+  clean(); reset()
+  local mcp = require("sepal.transport.mcp")
+  local was, rows = mcp.cwd, mcp.ROWS
+  mcp.cwd = work
+  local function text(name, args) return mcp.handle({ id = 1, method = "tools/call", params = { name = name, arguments = args } }).result.content[1].text end
+  put("needle data.lua", "local function needle() end\n" .. ("otherName()\n"):rep(62))
+  eq(text("outline_file", { path = "needle data.lua:2-3,5" }), "needle data.lua:2-3\notherName()\notherName()\n\nneedle data.lua:5-5\notherName()")
+  eq(text("outline_file", { path = '"needle data.lua":1-1 a.txt:1-1' }):match("^.-a.txt:1%-1"), "needle data.lua:1-1\nlocal function needle() end\n\na.txt:1-1")
+  eq(text("review_changes", { path = "needle data.lua" }), "1 file changed since HEAD, +63 −0\nneedle data.lua new, 63 lines: needle")
+  local def = "needle data.lua:1-1\nlocal function needle() end"
+  eq(text("get_definition", { name = "needle", path = "./needle data.lua" }), def)
+  eq(text("get_definition", { name = "M.needle", path = "needle data.lua" }), "no M.needle. Others named needle:\n" .. def)
+  local both = text("find_symbol", { name = "needle otherName" })
+  eq(both:match("^(.-)\n\n"), text("find_symbol", { name = "needle" })) -- the path isn't a use
+  eq(both:match("[^\n]+$"), "… more (search_code path:<line>): needle data.lua:62 (2)")
+  eq(text("search_code", { pattern = "otherName" }):match("[^\n]+$"), "… more (path:<line> goes on from it): needle data.lua:62 (2)")
+  eq(text("search_code", { pattern = "otherName", path = "needle data.lua:62" }), "needle data.lua:\n  62: otherName()\n  63: otherName()")
+  put("early.txt", "needle\nneedle\n")
+  mcp.ROWS = 1
+  eq(mcp.definition("needle", { path = "needle data.lua" }), def .. "\n… more: 2 matches not examined; narrow with search_code")
+  mcp.cwd, mcp.ROWS = was, rows
+end)
+
 test("mcp: ranges of lines, a cut search shows every file and goes on, near names, review_changes tells same names apart", function()
   local mcp = require("sepal.transport.mcp")
   local was, max, total = mcp.cwd, mcp.MAX, mcp.TOTAL
@@ -4311,7 +4335,12 @@ test("mcp: ranges of lines, a cut search shows every file and goes on, near name
     .. "  r.lua:9 in M.two (5-10): return event(2)\nchanged or gone, no use left to check: subs")
   code("b", "  print()", "subs()") -- its use left behind
   eq(mcp.changes(""):match("\n(check.-)\ntouched"), "check these uses, their definition changed or went:\nsubs: gone from r.lua, defined at r.lua:16\n  r.lua:13 in M.three (11-14): return subs()")
-  mcp.cwd = was
+  local rows = mcp.ROWS
+  mcp.ROWS = 1
+  write("early.txt", "subs")
+  local partial = mcp.changes("r.lua")
+  eq({ partial:find("subs: incomplete", 1, true) ~= nil, partial:find("no use left", 1, true) ~= nil }, { true, false })
+  mcp.ROWS, mcp.cwd = rows, was
 end)
 
 test("mcp: a Vue file's script, whose a nested use is, a C definition, data files last, an odd encoding", function()

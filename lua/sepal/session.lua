@@ -361,8 +361,9 @@ local function option(options, want)
     for _, o in ipairs(options or {}) do if o.kind == k then return o.id end end
   end
 end
-run = function(e, prompt, wt)
+run = function(e, prompt, wt, context)
   local j = jobs[e.id]
+  if context then prompt = e.task .. context .. "\n" .. contract.notes(e, false, true) end
   local ro = readonly(e.kind)
   local answers = e.kind == "btw" or e.kind == "guide" -- their chat is the question and its answer, no tool calls
   local chat = require("sepal.chat")
@@ -572,7 +573,7 @@ run = function(e, prompt, wt)
     h.open(wt) -- its session, now that the worktree is there and prepared
   else
     h, err = require("sepal.transport").start(transport(e), { cwd = wt, agent = agent_of(e), model = model_name(e), readonly = ro,
-      resume = e.session, delegate = j.socket, on_event = event })
+      resume = e.session, delegate = j.socket, no_mcp = context ~= nil, on_event = event })
     if not h then
       close()
       return finish(e, wt, "error", { error = err })
@@ -635,7 +636,10 @@ local function launch(e, prompt, from, warmed)
     jobs[e.id] = { btw = true, t0 = vim.uv.now() }
     e.status = "running"
     inbox.changed(e)
-    warm(e)
+    -- Only a fresh question. Wait to start its adapter if the lookup could replace the MCP server (pi gets it at spawn).
+    local name = e.kind == "btw" and not e.session and transport(e) == "acp" and not vim.env.SEPAL_MCP_TOOLS
+      and not (agent_of(e).env or {}).SEPAL_MCP_TOOLS and require("sepal.context").name(e.task)
+    if not name then warm(e) end
     -- in a throwaway worktree of your work tree: whatever the agent does, your repo stays as it is
     local wt = wtdir(e)
     if vim.uv.fs_stat(wt) then git.remove_worktree(e.root, wt) end
@@ -646,6 +650,14 @@ local function launch(e, prompt, from, warmed)
       local ok, job = pcall(git.add_worktree, e.root, wt, base, function(made, err)
         if not jobs[e.id] or jobs[e.id].stopped then return finish(e, wt, "stopped") end
         if not made then return finish(e, wt, "error", { error = "could not make a worktree: " .. err }) end
+        if name then
+          local lookup = require("sepal.context").lookup(wt, name, function(context)
+            if jobs[e.id] ~= j then return end
+            if j.stopped then return finish(e, wt, "stopped") end
+            run(e, prompt, wt, context)
+          end)
+          if lookup then j.job = lookup; return end
+        end
         run(e, prompt, wt)
       end)
       if not ok then return finish(e, nil, "error", { error = "could not make a worktree: " .. tostring(job):match("[^\n]*") }) end

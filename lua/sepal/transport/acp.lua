@@ -102,14 +102,14 @@ local function limits(quota)
   end
   return ev
 end
-local function env(agent, delegate)
+local function env(agent, delegate, no_mcp)
   if counted(agent) then return vim.tbl_extend("force", { [OWN] = "off" }, agent.env or {}) end
   local argv = require("sepal.transport").argv(agent.cmd)
   if vim.fs.basename(argv[1] or "") ~= "pi-acp" then return agent.env end
   return vim.tbl_extend("force", {
     PI_ACP_PI_COMMAND = WRAPPER,
     SEPAL_PI = vim.env.SEPAL_PI or vim.env.PI_ACP_PI_COMMAND or "pi", -- a nested sepal mustn't wrap itself
-    SEPAL_MCP = vim.json.encode({ command = vim.v.progpath, args = { "--clean", "-l", MCP }, env = { SEPAL_RTP = vim.o.runtimepath, SEPAL_DELEGATE = delegate } }),
+    SEPAL_MCP = no_mcp and "" or vim.json.encode({ command = vim.v.progpath, args = { "--clean", "-l", MCP }, env = { SEPAL_RTP = vim.o.runtimepath, SEPAL_DELEGATE = delegate } }),
   }, agent.env or {})
 end
 -- a call of its tools (titled "sepal: outline_file" by claude-agent-acp, mcp__sepal__outline_file by its
@@ -216,7 +216,7 @@ function M.start(o)
       if file then os.remove(file) end
       emit({ type = "exit", code = code, stderr = stderr })
     end,
-  }, env(agent, o.delegate))
+  }, env(agent, o.delegate, o.no_mcp))
   if not rpc then return nil, "could not run " .. tostring((agent.cmd or {})[1] or agent.cmd) .. ": " .. tostring(why) end
   local function session(r)
     if type(r) == "table" and r.sessionId then sid = r.sessionId end
@@ -388,7 +388,7 @@ function M.start(o)
     end
     local caps = type(init.agentCapabilities) == "table" and init.agentCapabilities or {}
     local function fresh()
-      rpc.request("session/new", { cwd = cwd, mcpServers = M.servers(cwd, o.delegate), _meta = meta }, function(r, e)
+      rpc.request("session/new", { cwd = cwd, mcpServers = o.no_mcp and {} or M.servers(cwd, o.delegate), _meta = meta }, function(r, e)
         if e or type(r) ~= "table" or not r.sessionId then return fail("no session: " .. tostring(e and e.message)) end
         session(r)
       end)

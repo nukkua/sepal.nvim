@@ -8,6 +8,8 @@
 -- "tokens" is only the caller's (ACP doesn't tell theirs): for "easy" and "parts", compare cost and seconds instead.
 -- arms solo and split: the work tree's too, one never given delegate, the other told to use it (a task's split): when each is better
 -- (tests/split_tasks.lua). "": only the work tree's.
+-- "none,context,adaptive": no MCP, task-derived context alone, that context with fewer tools, and full MCP (no context).
+-- No delegation in this comparison. All four see the same fixtures. Include context preparation in elapsed time.
 -- $SEPAL_AGENTS_TASKS: a Lua file returning { repo = path, commit = ref (nil: HEAD), tasks = { … } }, tasks as below,
 -- to measure on another repo: find its answers with grep and by reading, not with sepal's tools.
 local model, runs, ref, only = arg[1] or "haiku", tonumber(arg[2]) or 3, arg[3] or "none,HEAD", arg[4] and vim.split(arg[4], ",")
@@ -83,13 +85,20 @@ nvim --clean -l check.lua]] },
 }
 
 sh(("git clone -q '%s' '%s/base' && git -C '%s/base' checkout -q --detach %s"):format(REPO, T, T, COMMIT))
-local ARMS = {}
+local ARMS, experiment = {}, false
 for _, r in ipairs(vim.split(ref, ",", { trimempty = true })) do
-  local own = r == "solo" or r == "split"
-  if r ~= "none" and not own then sh(("mkdir '%s/%s' && git archive %s | tar -x -C '%s/%s'"):format(T, r, r, T, r)) end
-  ARMS[#ARMS + 1] = { name = r, dir = own and HERE or r ~= "none" and T .. "/" .. r or nil }
+  local context = r == "context" or r == "adaptive"
+  if context then experiment = true end
+  local dir = (r == "solo" or r == "split" or r == "adaptive" or r == "full") and HERE or nil
+  if not dir and r ~= "none" and not context then
+    dir = T .. "/" .. r
+    sh(("mkdir '%s' && git archive %s | tar -x -C '%s'"):format(dir, r, dir))
+  end
+  ARMS[#ARMS + 1] = { name = r, dir = dir, context = context }
 end
-ARMS[#ARMS + 1] = { name = "now", dir = HERE }
+if not experiment or not vim.iter(ARMS):any(function(a) return a.name == "full" end) then
+  ARMS[#ARMS + 1] = { name = experiment and "full" or "now", dir = HERE }
+end
 
 -- what sepal of dir (nil: without the tools) tells an agent with the task; a check, as a real one has: without it, it tries to run
 -- the tests, which isn't allowed here, and what that costs hides the tools' share
@@ -103,7 +112,13 @@ local function notes(dir, kind)
 end
 
 local jobs, results = {}, {}
-for _, a in ipairs(ARMS) do a.notes = { q = notes(a.dir, "btw"), edit = notes(a.dir, "implement"), auto = notes(a.dir, "auto") } end
+local plain = { q = notes(nil, "btw"), edit = notes(nil, "implement") }
+for _, a in ipairs(ARMS) do
+  assert(not experiment or a.name ~= "split", "context comparison runs solo")
+  a.notes = { q = notes(a.dir, "btw"), edit = notes(a.dir, "implement"), auto = notes(a.dir, "auto") }
+  local file = (a.dir or HERE) .. "/lua/sepal/context.lua"
+  if a.context or (not experiment and a.dir and a.name ~= "full" and not vim.env.SEPAL_MCP_TOOLS and vim.uv.fs_stat(file)) then a.lookup = dofile(file) end
+end
 vim.opt.rtp:prepend(HERE) -- sepal.delegate runs the subagents of every arm
 -- a subagent's asks: reads, edits and searches only, no command that could reach out of the clone
 local SAFE = { "git grep", "git diff", "git status", "grep", "rg", "ls", "cat", "head", "tail", "wc" }
@@ -130,9 +145,16 @@ local function start(j, done)
   if j.task.edit then sh(("cp -r --reflink=auto '%s/base' '%s'"):format(T, wt)) end
   if j.task.setup then sh(j.task.setup, wt) end
   local servers, stop, costs = vim.empty_dict(), nil, {} -- costs: subagent's worktree -> its cost so far
-  local auto = j.task.edit and j.arm.name ~= "solo" and (j.task.auto or j.task.split or j.arm.name == "split")
-  if j.arm.dir then
+  local t0, task = vim.uv.hrtime(), j.task.q or j.task.edit
+  local lookup = j.arm.lookup
+  local symbol = lookup and (j.arm.context or j.task.q) and lookup.name(task)
+  local context = symbol and lookup.find(wt, symbol)
+  local adaptive = context and j.arm.name == "adaptive"
+  local tools = adaptive and ("search_code,get_definition" .. (j.task.edit and ",review_changes" or ""))
+  local auto = not experiment and j.task.edit and j.arm.name ~= "solo" and (j.task.auto or j.task.split or j.arm.name == "split")
+  if j.arm.dir and (not context or adaptive) then
     servers.sepal = { command = vim.v.progpath, args = { "--clean", "-l", j.arm.dir .. "/lua/sepal/transport/mcp.lua", wt }, env = { SEPAL_RTP = vim.o.runtimepath } }
+    if tools then servers.sepal.env.SEPAL_MCP_TOOLS = tools end
     if auto then
       local socket = vim.fn.tempname()
       servers.sepal.env.SEPAL_DELEGATE = socket
@@ -144,16 +166,18 @@ local function start(j, done)
         end })
     end
   end
-  local t0 = vim.uv.now()
+  local prompt = (context and plain or j.arm.notes)[j.task.q and "q" or auto and "auto" or "edit"]
+  if adaptive then prompt = prompt .. "\n- For missing details prefer sepal: " .. tools .. "." end
+  if j.arm.name == "split" then task = task .. "\n" .. (j.task.split or "Call sepal's delegate, a task per part.") end
   local allowed = "Read,mcp__sepal" .. (j.task.edit and ",Edit,Write" or "")
   for _, c in ipairs({ "git grep", "git diff", "git status", "grep", "rg", "ls", "cat", "head", "tail", j.task.edit and "sed" or "sed -n", "wc", "mkdir", "printf", "echo" }) do allowed = allowed .. (",Bash(%s:*)"):format(c) end
   vim.system({ "claude", "-p", "--model", model, "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--strict-mcp-config",
     "--mcp-config", vim.json.encode({ mcpServers = servers }), "--disable-slash-commands", "--no-session-persistence", "--permission-mode", j.task.edit and "acceptEdits" or "default",
     "--tools", "Read,Edit,Write,Bash", "--allowedTools", allowed, "--max-budget-usd", "1" },
-    { cwd = wt, text = true, timeout = 600000, stdin = (j.task.q or j.task.edit) .. (j.arm.name == "split" and "\n" .. (j.task.split or "Call sepal's delegate, a task per part.") or "") .. "\n" .. j.arm.notes[j.task.q and "q" or auto and "auto" or "edit"] }, function(out)
+    { cwd = wt, text = true, timeout = 600000, stdin = task .. (context or "") .. "\n" .. prompt }, function(out)
     vim.schedule(function()
       if stop then stop() end
-      local r = { arm = j.arm.name, task = j.task.name, group = j.task.q and "questions" or "edits", secs = (vim.uv.now() - t0) / 1000, subs = 0, calls = 0, bytes = 0, cost = 0, tokens = 0, requests = 0, out = 0, used = {} }
+      local r = { arm = j.arm.name, task = j.task.name, group = j.task.q and "questions" or "edits", secs = (vim.uv.hrtime() - t0) / 1e9, subs = 0, calls = 0, bytes = 0, cost = 0, tokens = 0, requests = 0, out = 0, used = {} }
       local messages = {} -- parallel calls share one model request, not necessarily one Claude Code turn
       for l in (out.stdout or ""):gmatch("[^\n]+") do
         local ok, m = pcall(vim.json.decode, l, { luanil = { object = true, array = true } })
@@ -223,13 +247,17 @@ for _, t in ipairs(TASKS) do for _, a in ipairs(ARMS) do row(t.name, a.name) end
 local function compare(group)
   local totals = {}
   for _, a in ipairs(ARMS) do totals[a.name] = row(nil, a.name, group) end
-  local base, now = totals.none, totals.now
-  if not base or not now then return end
-  if not base.complete or not now.complete then print("  no comparison: failed run or missing usage"); return end
-  local tokens = now.subs > 0 and "caller tokens" or "tokens"
-  local half = now.cost <= base.cost / 2 and now.right > 0 and now.right >= base.right
-  print(("  now vs none: $%.5f vs $%.5f total (%+.1f%%), %s %+.1f%%; half cost without losing accuracy: %s"):format(
-    now.cost, base.cost, 100 * (now.cost / base.cost - 1), tokens, 100 * (now.tokens / base.tokens - 1), half and "yes" or "no"))
+  local base = totals.none
+  if not base then return end
+  for _, name in ipairs({ "now", "full", "context", "adaptive" }) do
+    local s = totals[name]
+    if s and base.complete and s.complete then
+      local tokens = s.subs > 0 and "caller tokens" or "tokens"
+      local half = s.cost <= base.cost / 2 and s.right > 0 and s.right >= base.right
+      print(("  %s vs none: $%.5f vs $%.5f total (%+.1f%%), %s %+.1f%%; half cost without losing accuracy: %s"):format(
+        name, s.cost, base.cost, 100 * (s.cost / base.cost - 1), tokens, 100 * (s.tokens / base.tokens - 1), half and "yes" or "no"))
+    elseif s then print("  no comparison: failed run or missing usage") end
+  end
 end
 if vim.iter(results):any(function(r) return r.group ~= results[1].group end) then
   compare("questions")

@@ -186,11 +186,11 @@ local function tools(e)
 end
 
 -- what sepal tells the agent besides the task; again: its chat already has them (a reply, a resume)
-function M.notes(e, again)
+function M.notes(e, again, no_mcp)
   if again then return "\n---\n(from sepal: same rules as before, and end the same way)" end
   if e.kind == "btw" then
     return table.concat({ "", "---", "How to answer this (from sepal, not part of the question):",
-      "- " .. SOLO .. " A question, not a change: answer from the code as it is now. Read what you need; don't edit files or ask to." .. tools(e) }, "\n")
+      "- " .. SOLO .. " A question, not a change: answer from the code as it is now. Read what you need; don't edit files or ask to." .. (no_mcp and "" or tools(e)) }, "\n")
   end
   if e.kind == "guide" then return GUIDE end
   if e.kind == "orchestrate" then

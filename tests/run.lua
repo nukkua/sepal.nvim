@@ -3258,6 +3258,32 @@ test("an ACP run whose session fails to load starts a new one with the task agai
   clean()
 end)
 
+test("a fresh ACP btw gets a short symbol lookup instead of the server, otherwise the normal tools", function()
+  clean(); reset()
+  local context = require("sepal.context")
+  eq(context.name("Who uses lib/a_file.lua?"), nil)
+  eq(context.name("Where is fooBar used?"), "fooBar")
+  eq(context.name("Where is mod.load_item()?\nContext: already found"), nil)
+  local question = "Who calls load_item?"
+  put("src.lua", "local function load_item() end\nlocal function caller() load_item() end\n")
+  put("large.txt", ("filler\n"):rep(24000))
+  local e = start(question, "btw")
+  eq({ e.status, e.task, read(T .. "/mcp") }, { "answered", question, nil }, prompts())
+  assert(prompts():find("Context: find_symbol load_item", 1, true) and prompts():find("src.lua:2", 1, true), prompts())
+  eq(prompts():find("Prefer the sepal tools", 1, true), nil)
+  reset()
+  start(question, "btw", vim.tbl_extend("force", ACP, { env = { SEPAL_MCP_TOOLS = "search_code" } }))
+  eq({ vim.trim(read(T .. "/mcp") or ""), prompts():find("Context: find_symbol", 1, true) }, { "sepal", nil })
+  reset()
+  put("src.lua", ("load_item() -- a long line in a long list of matches\n"):rep(80))
+  start(question, "btw")
+  eq({ vim.trim(read(T .. "/mcp") or ""), prompts():find("Context: find_symbol", 1, true) }, { "sepal", nil })
+  reset()
+  start("Who calls not_here?", "btw")
+  eq(vim.trim(read(T .. "/mcp") or ""), "sepal")
+  clean()
+end)
+
 test("a read-only ACP run is in a throwaway worktree: denied writes, and a rogue write doesn't touch your repo", function()
   reset()
   vim.env.SEPAL_ACP_ASK, vim.env.SEPAL_ACP_ROGUE = "b.txt", "c.txt"
@@ -4688,6 +4714,11 @@ test("a pi-acp run spawns pi through sepal's wrapper with the MCP's config in it
   eq({ wrapper:match("pi/pi$") ~= nil, sepia, type(json) == "table" and json.args[3]:match("mcp%.lua$") ~= nil and json.env.SEPAL_RTP ~= nil or false },
     { true, "pi", true })
   eq(vim.trim(read(T .. "/mcp") or ""), "sepal") -- the session/new offer is unchanged
+  reset()
+  put("sample.lua", "local function load_item() end\n")
+  put("large.txt", ("filler\n"):rep(24000))
+  start("Where is load_item defined?", "btw", { cmd = { bin .. "/pi-acp" }, transport = "acp" })
+  eq({ vim.trim(read(T .. "/pi") or ""):sub(-1), read(T .. "/mcp") }, { "|", nil })
   clean()
 end)
 

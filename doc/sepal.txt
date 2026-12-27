@@ -408,6 +408,14 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   answered on the `btw` model (|sepal-models|), read-only
                   in a throwaway worktree of your work tree (no `prepare`),
                   with no wait for a |sepal-max_running| slot.
+                  For a new ACP question naming `load_item`, `fooBar` or
+                  `run()`, sepal tries `find_symbol` on the snapshot. A
+                  result up to 2,400 bytes goes in the question instead
+                  of attaching sepal's MCP server for that turn. The
+                  agent keeps its own tools. A miss, long result or
+                  timeout keeps the usual tools. `Context:`, an explicit
+                  `$SEPAL_MCP_TOOLS` or a small repo skips the lookup.
+                  Edits and follow-ups are unchanged.
                   Nothing a btw does lands: <c-c><c-c> asks, the answer's
                   start is a notification, <CR> in the inbox shows all of
                   it, r asks a follow-up. `g` guide: a btw that answers

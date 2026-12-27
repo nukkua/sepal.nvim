@@ -1,8 +1,35 @@
 # Does sepal's MCP halve the cost?
 
-No. I'd keep it for questions about unfamiliar code. I wouldn't count on it saving money on a small edit where the agent already knows what to replace.
+Not overall. For a question naming a symbol, a short local lookup can save the agent a turn. For the edits tested, no MCP was the cheapest in dollars.
 
-## Saved Claude Code runs, Haiku 5.5
+## Four-way test, Claude Code Haiku 5.5
+
+Four repetitions of 13 sepal tasks (`28a8eac`) and seven blink.cmp tasks (`78336bc`), rotating arm order. Same model, built-in tools, task and checkout within each set. No delegation. These 320 runs compare **strategies**, not four versions of the plugin.
+
+| Strategy | Right | Total USD | Tokens | Requests | Mean model run |
+|---|---:|---:|---:|---:|---:|
+| A. No MCP | 80/80 | 0.12810 | 2,581,245 | 267 | 4.8 s |
+| B. Full MCP | 80/80 | 0.09136 | 2,206,426 | 214 | 3.9 s |
+| C. Context only | 80/80 | 0.09302 | 1,878,270 | 198 | 4.2 s |
+| D. Context + adaptive MCP | 79/80 | 0.08647 | 1,796,611 | 176 | 3.7 s |
+
+C and D use the first code-like identifier in the task, never the expected answer. A `find_symbol` result of at most 2,400 bytes goes into the prompt. With a hit D offers `search_code` and `get_definition`, plus `review_changes` on edits. Without one C falls back to A, D to B. Times are Claude's `duration_ms`, not editor latency. The harness also reports elapsed time including the lookup.
+
+D saved 32.5% in dollars and 30.4% in tokens vs A, but once answered with the callee instead of the caller (`boundary`). We rescored all blink.cmp answers after fixing a check that rejected a correct `full` if its explanation mentioned `prefix`. On the 24 edits B/C/D cost 13.5%/5.4%/10.3% **more** than A. No change to edit sessions.
+
+## Confirmation: the rule kept for btw
+
+Use C only when a short lookup succeeds, otherwise B. Three fresh repetitions of the same 14 questions (not 42 independent tasks), comparing the rule to both baselines. This tests prompt/tool choices through the CLI; the fake ACP tests cover the actual worktree and transport.
+
+| Questions | Right | Total USD | Tokens | Requests | Mean model run |
+|---|---:|---:|---:|---:|---:|
+| No MCP | 42/42 | 0.04305 | 1,120,193 | 127 | 4.2 s |
+| Previous MCP (`cad013d`) | 42/42 | 0.03013 | 950,839 | 97 | 2.9 s |
+| Short lookup or full MCP | 42/42 | 0.02488 | 696,239 | 73 | 2.6 s |
+
+That's 26.8% fewer tokens and 17.4% lower estimated cost than the previous MCP; 37.8% fewer tokens and 42.2% lower cost than no MCP. **Only the 27 questions that got context** cleared the half-cost target vs no MCP (−59.7% cost, −58.6% tokens). The new rule used fewer tokens than the previous MCP on both repos. Repeated prompts benefit from caching; these rates aren't a forecast for another model or workload.
+
+## Earlier Claude Code runs, Haiku 5.5
 
 Each pair is the same task and repetition on sepal `28a8eac`, `none` vs that run's `now`. These are **historical** `tests/mcp_agents.lua` results, not a fresh model run on this patch. Both arms passed the benchmark checks on every pair below. The checks aren't human review.
 
@@ -36,7 +63,7 @@ export SEPAL_AGENTS_LOG=$(mktemp -d)
 nvim -l tests/mcp_agents.lua haiku 6 none,HEAD callers,sites,message,behavior,error,queue,writers,agy,facts,default,fix,rename,signature
 ```
 
-`now` is always added. The harness now rotates the starting arm, leaves delegation off for ordinary edits and reports the 50% test separately for questions, edits and the whole workload. Check both accuracy and tokens before trusting a price win. Repeat with `SEPAL_AGENTS_TASKS` on the languages and task mix you actually use.
+Normally `now` is added. To repeat the four-way experiment use `haiku 4 none,context,adaptive` with the same task list: `full` replaces `now` so the baseline stays free of prefilled context. For confirmation use `haiku 3 none,full` (or `none,cad013d` if you have the original snapshot) with just the nine questions (through `facts`). For blink.cmp set `SEPAL_AGENTS_TASKS=tests/mcp_blink.lua` and `SEPAL_BLINK_REPO` to its clone; omit the task list for the experiment, use `cache,boundary,cursor,case,range` for confirmation. Use a fresh log directory each time. Check accuracy and tokens before trusting a price win.
 
 For free coverage, `nvim -l tests/mcp_bench.lua <repo> 500` distinguishes a first lookup from one needing an exact line range. Across sepal, the Go MCP SDK, x/tools, Python's standard library, npm and dependencies, and Rust's aho-corasick, 6,485 calls produced no Lua errors or oversized answers. Of 2,918 sampled function locations, 113 needed the line-range retry. This checks locations, not whether the returned code answers a question.
 

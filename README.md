@@ -203,6 +203,12 @@ wait for a `max_running` slot. You get the start of the answer as a notification
 a feat: a draft with the question and the answer under `Asked:`/`Answer:` as context,
 you write the `Goal:` and send it. The draft keeps the btw's agent; `<c-c><c-a>` picks another model.
 
+For a new ACP question naming a symbol like `load_item`, `fooBar` or `run()`, sepal tries `find_symbol`
+locally on the snapshot. If the result fits in 2,400 bytes, it sends those source lines with the question
+instead of attaching its MCP server for that turn. The agent still has its own tools. A miss, a long
+result or a timeout keeps the usual tools. An existing `Context:` section, `$SEPAL_MCP_TOOLS` or a
+small repo skips this shortcut. Edits and follow-ups are unchanged.
+
 ### Guide
 
 `g` is a btw for a change you want to write yourself: describe the bug, feature or change and send it

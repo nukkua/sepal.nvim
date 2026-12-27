@@ -176,7 +176,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              or more in 2 to 4 independent parts. Then use only sepal's
              `delegate`. If missing or failed, finish the work alone.
              Sepal disables Claude's built-in Agent/Task tools through
-             claude-agent-acp. Other adapters are asked not to launch
+             claude-agent-acp, and ScheduleWakeup, ReportFindings,
+             ListAgents and SendMessage: no use in a task's session,
+             about 3,200 tokens a turn. Other adapters are asked not to launch
              subagents, but may not enforce it. `delegate` takes
              a `task` or up to 16 `tasks`. Independent parts run in
              parallel, each in a fresh chat and checkout. `after: [1, 2]` waits for parts 1 and 2
@@ -225,7 +227,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              `path`: files, directories or globs (`lua/` for just the
              plugin, `file:10` from line 10, `file:10-40,90-120` for
              those ranges); one that isn't there is said. `code: true`
-             leaves docs out of `find_symbol` and `search_code`,
+             leaves docs out of `find_symbol` and `search_code`
+             (unless `path` is only docs),
              `context: 2` shows that many lines around each match of
              `search_code`.
              `search_code` greps a Perl regex (one
@@ -247,9 +250,10 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              matches were examined, the tools say so. A cut
              list puts the session's files first, tests and docs
              last; an answer unchanged since its last time is a
-             line, one that changed a little its diff, either in
+             line, so are source lines another answer showed, one that changed a little its diff, either in
              full when asked once more; a miss names what is near it (the
-             file elsewhere, the names like it). Searches are read-only.
+             file elsewhere, the names like it; a name defined outside
+             `path`: its uses there, or its only definition). Searches are read-only.
              `$SEPAL_MCP_TOOLS` (names, comma-separated) narrows all
              tools and offers searches even in a repo with 150 KB of
              text or less, which skips them otherwise (a grep is as

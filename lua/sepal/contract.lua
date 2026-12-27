@@ -142,7 +142,8 @@ function M.notes_for(kind)
     return SOLO .. '\n- Write your verdict to .sepal/verdict.json: { "tasks": [ { "id": <its number>, "ok": true|false, "ask": "<what to ask of it>" } ] }.'
   end
   return "- Write .sepal/result.md (relative to your cwd; it never lands): its first line a one-line summary, then a \"- \" line"
-    .. " per decision the task left open (ending in (path:line) when it is about one line)." -- its fallback: the last notes
+    .. " per decision the task left open (ending in (path:line) when it is about one line)."
+    .. " In the same command as your last edit or check, not a turn of its own; don't read it back." -- its fallback: the last notes
 end
 
 -- a guide's notes: the guideme skill, so the human writes the code from its answer
@@ -179,9 +180,9 @@ Answer in exactly this form (markdown):
 -- an ACP agent has sepal's MCP tools (sepal.transport.mcp); unasked, it never calls them (haiku, 2026-12)
 local function tools(e)
   return require("sepal.session").transport(e) == "acp"
-    and " Prefer the sepal tools, if you have them (small repos skip search tools), to a grep and reading whole files: find_symbol (locations) or get_definition"
-      .. " (source; callers: true before changing a signature) for a name, search_code for other text or to follow … more, outline_file for a directory or a long file; then read only the lines you need (its path:10-40,90-120: several ranges at once). review_changes finds the uses you left of a"
-      .. " changed signature or a removed name." or ""
+    and " Prefer the sepal tools, if you have them, to a grep and reading whole files: get_definition to read a name (no search first),"
+      .. " find_symbol for who uses it, search_code for other text, outline_file for a directory, a long file or line ranges;"
+      .. " several names, paths or ranges in one call. review_changes finds the uses left of a changed signature or a removed name." or ""
 end
 
 -- what sepal tells the agent besides the task; again: its chat already has them (a reply, a resume)
@@ -221,6 +222,7 @@ function M.notes(e, again)
     "- Your shell starts in the worktree: never `cd` to its path.",
     "- Read only what the task needs: search before you open files, open the parts you need, don't reread what you've seen."
       .. " A Context: section's lines are already found: read them, don't search for them again." .. tools(e),
+    "- Every turn sends the whole chat again: make calls that don't need each other's answers in one turn.",
     "- The same edit in several places: one sed over the files, not a read and an edit each.",
     "- Match the codebase: its structure, conventions and comment density. The smallest change that fully does the task:"
       .. " no option, abstraction or \"for later\" code nobody asked for. Other work you notice: list it at the end, leave it alone." }

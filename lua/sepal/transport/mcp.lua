@@ -17,6 +17,7 @@ M.CALLER = 40 -- lines of a caller shown in full: past it, half that around the 
 M.SHORT = 120 -- lines of a file outline answers with its source: about an outline and a read of it, a turn less
 M.OUTLINE = 200 -- entries of an outline: past it, the line to continue from
 M.SMALL = 150000 -- bytes of a repo's text up to which it gets no tools: a grep is as cheap there, their schemas cost every turn
+M.FOLD = 12 -- source lines in a row a line stands for when an earlier answer had them
 M.SAME = 200 -- bytes of an answer worth a line instead when it's unchanged since its last time
 
 local script = arg and arg[0] and arg[0]:match("mcp%.lua$")
@@ -440,8 +441,9 @@ function M.outline(path)
     if not c then return nil, "no such file: " .. path .. elsewhere(path) end
     file, from, base, to = f, tonumber(n), p, dash == "-" and (tonumber(e) or math.huge) or nil
   end
+  base = rel(base) -- an absolute path costs its length in every header
   if binary(c) then return ("%s: binary, %d KB"):format(base, math.ceil(#c.src / 1000)) end
-  seen[rel(base)] = true
+  seen[base] = true
   if to then return read(base, c, from, to) end
   if from > math.max(#c.lines, 1) then return nil, ("%s: no such lines, it has %d"):format(base, #c.lines) end
   local lines = c.lines
@@ -474,6 +476,7 @@ local function defines(text, name)
   return text:find("^%s*[%w_.:]-%f[%w_]" .. e .. "%s*[=:]") ~= nil
 end
 
+local function is_doc(p) return p:match("%.md$") or p:match("%.txt$") or p:find("^docs?/") end
 -- a call's path: { paths: git's pathspecs, ranged: whether one has lines, has(p, n): whether p's line n is asked
 -- for, missing: what isn't there, none: nothing is }, or nil and why not. One filter, before any cap
 local function search_paths(path)
@@ -492,6 +495,8 @@ local function search_paths(path)
     if not there then pat = pat:gsub("%%([*?])", { ["*"] = ".*", ["?"] = "." }):gsub("%%%[(.-)%%%]", "[%1]") end -- git's globs: * takes a / too
     specs[i] = { pat == "%." and "" or "^" .. pat .. "%f[/%z]", first, last }
   end
+  -- docs asked for by path: code doesn't leave them out, a miss there costs a turn
+  want.docs = #want.paths > 0 and vim.iter(want.paths):all(function(p) return is_doc(rel(p) .. "/") or is_doc(rel(p)) end)
   want.none = #gone > 0 and #gone == #want.paths
   want.missing = #gone > 0 and "no such file: " .. table.concat(gone, ", ") .. (#gone == 1 and elsewhere(gone[1]) or "") or nil
   function want.has(p, n)
@@ -546,7 +551,6 @@ local ahead
 -- of a long answer is what an agent uses least, Liu et al. 2023 "Lost in the Middle")
 local DATA = { po = true, pot = true, lock = true, map = true, cache = true, snap = true, svg = true, csv = true } -- made, not written
 local function is_test(p) return p:find("%f[%w]tests?%f[%W]") or p:find("%f[%w]spec%f[%W]") or p:find("_test%.") or p:find("_spec%.") end
-local function is_doc(p) return p:match("%.md$") or p:match("%.txt$") or p:find("^docs?/") end
 local function rank(p, dirs)
   if seen[p] then return 0 end
   if is_test(p) then return 3 end
@@ -708,6 +712,7 @@ local function placed(out, rows, word, max, paged, around)
     local cut_short, shown = n[path], j - i + 1
     if cut_short then out[#out + 1] = ("%s (%d of %d):"):format(path, shown, shown + cut_short)
     elseif shown > 1 or around then out[#out + 1] = path .. ":" end
+    local at_last -- the row before's definition: the same one's range isn't said again
     local pre, last = (cut_short or shown > 1 or around) and "  " or path .. ":", 0
     local function lines_to(to) -- what follows the last line said, up to to
       for l = last + 1, to do out[#out + 1] = ("  %d- %s"):format(l, clip(c.lines[l], 120)) end
@@ -718,7 +723,9 @@ local function placed(out, rows, word, max, paged, around)
       if c and parsed <= M.PARSED then p, outer = place_at(c, file, row.lnum, row.lnum) end
       local where = ""
       if p and p.first ~= row.lnum then -- on its first line: the line says it
-        where = (" in %s%s (%d%s)"):format(outer and outer .. " > " or "", p.name or clip(p.text:gsub("%s+", " "), 60), p.first, p.last and "-" .. p.last or "")
+        where = (" in %s%s"):format(outer and outer .. " > " or "", p.name or clip(p.text:gsub("%s+", " "), 60))
+          .. (p == at_last and "" or (" (%d%s)"):format(p.first, p.last and "-" .. p.last or ""))
+        at_last = p
       end
       if around and c then last = math.max(last, row.lnum - around - 1); lines_to(row.lnum - 1) end
       out[#out + 1] = ("%s%d%s: %s"):format(pre, row.lnum, where, about(row.text, word))
@@ -807,7 +814,7 @@ function M.symbols(name, args, of) -- of: the names asked at once, they share an
   local defs, uses = grep(word, nil, path)
   if not defs then return nil, uses end
   local all = #defs + #uses
-  if args.code then
+  if args.code and not want.docs then
     local function code(rows) return vim.tbl_filter(function(x) return not is_doc(x.path) end, rows) end
     local more = uses.more
     defs, uses = code(defs), code(uses)
@@ -1101,8 +1108,13 @@ function M.definition(name, args)
       for _, p in ipairs(c and c.places or {}) do
         if #like < 5 and p.name and last_word(p.name) ~= word and p.name:lower():find(word:lower(), 1, true) then like[#like + 1] = ("%s (%d)"):format(p.name, p.first) end
       end
-      return ("%s: %s%s; defined at: %s%s"):format(word, only.none and only.missing or "no definition in " .. path, #like > 0 and ", near it there: " .. table.concat(like, ", ") or "",
+      local miss = ("%s: %s%s; defined at: %s%s"):format(word, only.none and only.missing or "no definition in " .. path, #like > 0 and ", near it there: " .. table.concat(like, ", ") or "",
         table.concat(at, ", "), #defs > 5 and " …" or "")
+      if #like > 0 then return miss end
+      -- what it would ask for next: its uses there, or the only definition there is
+      local used = not only.none and M.symbols(name, { path = path }) or ""
+      if used:find("^used %(") then return miss .. "\n" .. used end
+      return #defs == 1 and miss .. "\n" .. M.definition(name, { callers = args.callers }) or miss
     end
     if lines_with > 0 then return ("%s: no definition found, %d lines with it: find_symbol %s"):format(word, lines_with, word) end
     return word .. ": not found in the repo" .. near(word)
@@ -1178,7 +1190,7 @@ function M.search(pattern, args)
   local rows, docs = {}, 0
   for l in (r.stdout or ""):gmatch("[^\n]+") do
     local p, n, text = l:match("^(.-):(%d+):(.*)$")
-    if p and args.code and is_doc(p) then docs = docs + 1
+    if p and args.code and not want.docs and is_doc(p) then docs = docs + 1
     elseif p and (not want.ranged or want.has(p, tonumber(n))) then rows[#rows + 1] = { path = p, lnum = tonumber(n), text = utf8(text) } end -- a line at a time: the others keep their characters
   end
   if #rows == 0 then
@@ -1474,36 +1486,34 @@ end
 local PART = { task = { type = "string", description = "self-contained instructions; sees your files, not your chat" },
   edit = { type = "boolean", description = "true to apply changes to your worktree; default read-only" },
   difficulty = { type = "string", enum = { "easy", "medium", "hard" } } }
-local SEARCH_PATH = { type = "string", description = "files, directories or globs, space-separated (double-quote spaced paths); file:10 starts there, file:10-40,90-120 limits lines" }
+local SEARCH_PATH = { type = "string", description = "files, directories or globs, space-separated (double-quote spaced ones); file:10-40,90- limits lines" }
 local CODE = { type = "boolean", description = "true: no docs" }
-local TOOLS = {
+local TOOLS = { -- resent every turn, so each says once what the others and the prompt (contract.lua) don't
   { name = "delegate", fn = "delegate", arg = "task", whole = true, git = true,
     description = "For work with thousands of lines to read in independent shares; less is cheaper done yourself. Send tasks together: independent parts run in parallel; after waits for earlier changes. Sepal chooses agents by difficulty. Returns brief results in order. For one part use task instead of tasks.",
     inputSchema = schema(vim.tbl_extend("force", PART, { tasks = { type = "array", minItems = 1, maxItems = 16,
       items = schema(vim.tbl_extend("force", PART, { after = { type = "array", items = { type = "integer", minimum = 1 },
         description = "only needed earlier task numbers (1-based)" } }), { "task" }) } })) },
   { name = "outline_file", fn = "outline", arg = "path",
-    description = "A file's functions, classes and methods as start-end: signature (docs: headings); a directory's files with their"
-      .. " line counts and top-level names. A file of " .. M.SHORT .. " lines or fewer comes whole, numbered. path:10-40,90-120: those lines.",
-    inputSchema = schema({ path = { type = "string", description = "files, directories, globs or path:<first>-<last>[,<first>-<last>], space-separated (double-quote spaced paths); path:<line> continues an outline" } }, { "path" }) },
+    description = "A file's definitions as start-end: signature (docs: headings), whole up to " .. M.SHORT .. " lines; a directory's files,"
+      .. " line counts and top-level names; path:10-40,90-120: those lines.",
+    inputSchema = schema({ path = { type = "string", description = "files, directories, globs or path:10-40,90-120, space-separated (double-quote spaced ones); path:<line> continues an outline" } }, { "path" }) },
   { name = "find_symbol", fn = "symbols", arg = "name", git = true,
-    description = "Definitions then uses with enclosing function. foo.name prefers foo's definition (Lua: M.name in foo.lua), lists .name uses on any receiver. Includes new files, tests and docs. Follow … more with search_code.",
+    description = "Where a name is defined and every use, with its function, tests and docs too; to read it, get_definition alone. foo.name: foo's definition, .name uses on any receiver.",
     inputSchema = schema({ name = { type = "string", description = "names, space-separated" }, path = SEARCH_PATH, code = CODE }, { "name" }) },
   { name = "get_definition", fn = "definition", arg = "name", git = true,
-    description = "Source of a definition and where it's called. foo.name prefers foo's definition (Lua: M.name in foo.lua). Long classes show member signatures.",
+    description = "A name's source and where it's called, no find_symbol first. foo.name: foo's (Lua: M.name in foo.lua). Long classes: member signatures.",
     inputSchema = schema({ name = { type = "string", description = "names, space-separated" },
-      path = { type = "string", description = "only the ones there; as find_symbol's" },
-      callers = { type = "boolean", description = "true: include caller source and other matches before changing a signature" } }, { "name" }) },
+      path = { type = "string", description = "where it's defined, as find_symbol's" },
+      callers = { type = "boolean", description = "true: callers' source and all other uses, before changing a signature" } }, { "name" }) },
   { name = "search_code", fn = "search", arg = "pattern", git = true, whole = true,
-    description = "Lines matching a regex in the repo, new files too, each with the function or doc section it's in: a grep for"
-      .. " what isn't a name.",
-    inputSchema = schema({ pattern = { type = "string", description = "a Perl regex, one line; (?i) ignores case" },
-      path = SEARCH_PATH, code = CODE, context = { type = "integer", minimum = 0, maximum = 10, description = "lines to show around each match" } }, { "pattern" }) },
+    description = "Lines matching a regex, each with the function or doc section it's in: a grep for what isn't a name.",
+    inputSchema = schema({ pattern = { type = "string", description = "Perl regex, one line" },
+      path = SEARCH_PATH, code = CODE, context = { type = "integer", minimum = 0, maximum = 10, description = "lines around each match: saves a read" } }, { "pattern" }) },
   { name = "review_changes", fn = "changes", arg = "path", git = true,
-    description = "Your uncommitted changes as the definitions they touch, and the uses you left of any whose signature changed or"
-      .. " that is gone.",
-    inputSchema = schema({ path = { type = "string", description = "files or directories, space-separated (double-quote spaced paths); default all" },
-      base = { type = "string", description = "compare with this commit or branch; default HEAD" } }) },
+    description = "Your uncommitted changes by definition, and the uses you left of any whose signature changed or that is gone.",
+    inputSchema = schema({ path = { type = "string", description = "a file or directory; default all" },
+      base = { type = "string", description = "a commit or branch; default HEAD" } }) },
 }
 
 -- the tools this server offers: git's need a repo, $SEPAL_MCP_TOOLS (names, comma-separated) narrows them
@@ -1591,6 +1601,40 @@ local function again(key, text)
   return ("%s: changed since your last %s of it, that answer's diff: ask again for it in full\n%s"):format(what, tool, diff)
 end
 
+-- text without the runs of source lines this session's answers had (a definition in a range it read, a caller it
+-- was shown): `again` across tools. The same number and text only, so one an edit moved or changed comes again.
+-- And the lines it does show, to add to had once it's sent
+local had = {} -- path → line number → its text
+local function fold(text)
+  local lines, out, new, i = vim.split(text, "\n", { plain = true }), {}, {}, 1
+  while i <= #lines do
+    local head = lines[i]
+    local path, first, last = head:match("^(.+):(%d+)%-(%d+)$")
+    out[#out + 1], i = head, i + 1
+    if path and exists(path) then
+      local old, from = had[path] or {}, #out
+      local function flush(l) -- the run of known lines that ends before l
+        local n = #out - from
+        if n >= M.FOLD then
+          for _ = 1, n do out[#out] = nil end
+          out[#out + 1] = ("… %d-%d: unchanged since an earlier answer showed you them: ask again for them in full"):format(l - n, l - 1)
+        end
+      end
+      local l = tonumber(first)
+      while l <= tonumber(last) and lines[i] and not lines[i]:find("^… %d+ more lines") do
+        if old[l] ~= lines[i] then
+          flush(l)
+          out[#out + 1], from = lines[i], #out + 1
+          new[#new + 1] = { path, l, lines[i] }
+        else out[#out + 1] = lines[i] end
+        l, i = l + 1, i + 1
+      end
+      flush(l)
+    end
+  end
+  return table.concat(out, "\n"), new
+end
+
 -- an answer to msg, or nil for a notification
 function M.handle(msg)
   if msg.id == nil then return nil end
@@ -1633,7 +1677,16 @@ function M.handle(msg)
           local key = ("%s %s%s"):format(t.name, x == "" and "." or x, t.arg ~= "path" and args.path and " in " .. args.path or "") .. (args.callers and " with callers" or "")
             .. (args.code and " without docs" or "") .. (args.context and " with context " .. args.context or "") .. (args.base and " since " .. args.base or "")
           local was = sent[key]
-          if text and t.name ~= "delegate" then text = again(key, text) end
+          local new = {}
+          if text and t.name ~= "delegate" then
+            local full = text
+            text = again(key, full)
+            if text == full and (t.fn == "outline" or t.fn == "definition") then
+              local folded
+              folded, new = fold(full)
+              if folded ~= full and sent[key] and not was then text, sent[key].noted = folded, true end -- asked again: in full
+            end
+          end
           local body = text or err or ""
           if t.name == "find_symbol" and #list > 1 and (vim.startswith(body, "defined:") or vim.startswith(body, "used (")) then body = x .. ":\n" .. body end
           local n = select(2, body:gsub("\n", "")) + 1
@@ -1643,6 +1696,7 @@ function M.handle(msg)
             left = vim.list_extend(vim.list_slice(list, i), left)
             break
           end
+          for _, x in ipairs(new) do had[x[1]] = had[x[1]] or {}; had[x[1]][x[2]] = x[3] end
           texts[#texts + 1] = body
           bytes = bytes + #body + 2
           used = used + (i > 1 and 1 or 0) + n
@@ -1652,6 +1706,7 @@ function M.handle(msg)
         local text = table.concat(texts, "\n\n")
         if #text > M.BYTES then
           local n = M.BYTES
+          had = {} -- some of them weren't shown
           while text:byte(n + 1) and text:byte(n + 1) >= 0x80 and text:byte(n + 1) < 0xC0 do n = n - 1 end -- whole characters
           text = text:sub(1, n) .. ("\n… cut at %d bytes: ask for fewer names or paths, or read the lines"):format(n)
         end

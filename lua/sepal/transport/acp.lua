@@ -130,9 +130,10 @@ function M.start(o)
   local settle -- after a new session: called on each update until the adapter's startup ones stop
   local rpc, why
   local file, usage, quota = counted(agent) and vim.fn.tempname() or nil, nil, nil
-  -- Only sepal can account for the workers it starts. Task is the old name of Claude's Agent tool.
+  -- Only sepal can account for the workers it starts. Task is the old name of Claude's Agent tool. The others do nothing
+  -- in a session that ends with its turn, works alone and shows no findings list: their schemas were 3200 tokens a turn (2026-12)
   local meta = claude(agent) and { claudeCode = { options = {
-    disallowedTools = { "Agent", "Task" }, settings = file and hooks(file),
+    disallowedTools = { "Agent", "Task", "ScheduleWakeup", "ReportFindings", "ListAgents", "SendMessage" }, settings = file and hooks(file),
   } } } or nil
   local function tell() if file then pcall(vim.fn.writefile, { left(usage, quota) }, file) end end
   local cwd, opened, opener = o.cwd -- the session's cwd: open() gives it on a warm start (o.spawn, o.cwd nil)

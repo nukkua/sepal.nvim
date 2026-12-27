@@ -221,7 +221,8 @@ separate tasks yourself.
 In auto, sepal asks the ACP agent to work alone unless it needs to read
 about 10,000 lines or more in 2 to 4 independent parts. Then it should use only sepal's MCP tool
 `delegate`. If the tool is missing or fails, the agent should finish the work itself. Sepal disables
-Claude's built-in `Agent`/`Task` via `claude-agent-acp`; other adapters are instructed not to launch
+Claude's built-in `Agent`/`Task` via `claude-agent-acp` (and `ScheduleWakeup`, `ReportFindings`, `ListAgents` and
+`SendMessage`, no use in a task's session, whose descriptions cost about 3,200 tokens a turn); other adapters are instructed not to launch
 subagents, but may not enforce it.
 
 The threshold comes from Go, Python and JavaScript repos: under about
@@ -407,15 +408,15 @@ dropped).
   `get_definition` gives a name's full source (a long class comes as its members' signatures; past 5 of a name, 3 and the rest's lines to pick from) and the definitions using it with the lines that do (`callers: true`: their source too, a long one's around the use, then every other line with the name, and that it's all of them when it is).
   Both need a git repo and see new files that aren't ignored. Both prefer `foo`'s definition for `foo.name` (in Lua, also `M.name` in `foo.lua` or `foo/init.lua`), but look for `.name` uses on any receiver. `get_definition` labels alternatives.
   Each takes several names or paths in one call. A single existing path can contain spaces; in a list or for a deleted file,
-  double-quote it (`"app config.lua":10-20 other.lua`). `find_symbol`, `get_definition` and `search_code` accept `path`: files, directories or globs (`lua/` for just the plugin, `file:10` from line 10, `file:10-40,90-120` for those ranges); one that isn't there is said. `code: true` leaves docs out of `find_symbol` and `search_code`, `context: 2` shows that many lines around each match of `search_code`.
+  double-quote it (`"app config.lua":10-20 other.lua`). `find_symbol`, `get_definition` and `search_code` accept `path`: files, directories or globs (`lua/` for just the plugin, `file:10` from line 10, `file:10-40,90-120` for those ranges); one that isn't there is said. `code: true` leaves docs out of `find_symbol` and `search_code` (unless `path` is only docs), `context: 2` shows that many lines around each match of `search_code`.
   `search_code` greps a Perl regex (one that matches nothing is searched as text, and another dialect's escapes are pointed out) and
   says which definition or doc section each match is in, with its lines (too many: some of every file, and the `path:<line>` to go on from); `review_changes` sums up the uncommitted changes (`base`: those since another commit or branch) as the
   definitions they touch, after the uses left to check: those of a definition whose signature changed or that is gone, a top-level constant's too, but for the lines you changed
   (by name, so another's of the same name may be among them; a Lua local's only where it was in scope, a bare name's not in comments).
   Follow `… more` from `find_symbol` with `search_code` and the given `path:<line>`. If not all matches were examined, the tools say so.
   A cut list puts the files the session asked about first, tests and docs
-  last; an answer unchanged since its last time is a line instead, one that changed a little its diff, and either in full when asked once more; a miss names
-  what is near it (the file elsewhere, the names like it). A repo with 150 KB of text or less skips these search tools, not `delegate`: a grep is as cheap there
+  last; an answer unchanged since its last time is a line instead, so are source lines another answer showed, one that changed a little its diff, and either in full when asked once more; a miss names
+  what is near it (the file elsewhere, the names like it; a name defined outside `path`: its uses there, or its only definition). A repo with 150 KB of text or less skips these search tools, not `delegate`: a grep is as cheap there
   (`$SEPAL_MCP_TOOLS` offers those it names anyway).
   pi never starts a session's servers (`pi-acp` passes them on unread), so sepal runs pi through its
   own wrapper (`pi/pi`, a shim around `$PI_ACP_PI_COMMAND` or `pi`) whose extension registers it.

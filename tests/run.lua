@@ -3748,11 +3748,12 @@ end)
 
 test("mcp outline: caps long files and maps docs without definitions", function()
   local mcp = require("sepal.transport.mcp")
-  local lua = work .. "/outline250.lua"
+  local lua = "outline250.lua"
+  mcp.cwd = work
   local ls = {}
   for i = 1, 250 do ls[i] = ("local function f%d() return %d end"):format(i, i) end
-  vim.fn.writefile(ls, lua)
-  local out = mcp.outline(lua)
+  vim.fn.writefile(ls, work .. "/" .. lua)
+  local out = mcp.outline(work .. "/" .. lua) -- answered by its short path
   eq(out:find(lua .. ": 250 lines\n", 1, true), 1)
   eq(out:find("\n200: local function f200() return 200 end\n", 1, true) ~= nil, true)
   eq(out:find("\n201: ", 1, true), nil)
@@ -3763,30 +3764,28 @@ test("mcp outline: caps long files and maps docs without definitions", function(
   eq(rest:find("\n1: local function f1()", 1, true), nil)
   eq(rest:find("more definitions", 1, true), nil)
   local bytes = mcp.BYTES
-  mcp.BYTES = 2 * #lua + 250
+  mcp.BYTES = 2 * #lua + 450
   local page = mcp.outline(lua)
   mcp.BYTES = bytes
   local nextrow = tonumber(page:match(":(%d+) for them$"))
   eq(page:find("\n" .. (nextrow - 1) .. ": local function", 1, true) ~= nil, true)
   eq(mcp.outline(lua .. ":" .. nextrow):match("\n(%d+):"), tostring(nextrow))
-  local md = work .. "/outline130.md"
+  local md = "outline130.md"
   local ms = { "# Title", "text", "```", "# x", "```" }
   for i = 6, 129 do ms[i] = "line " .. i end
   ms[130] = "## Later"
-  vim.fn.writefile(ms, md)
+  vim.fn.writefile(ms, work .. "/" .. md)
   local mo = mcp.outline(md)
   eq(mo:find(md .. ": 130 lines\n1: # Title\n", 1, true), 1)
   eq(mo:find("\n130: ## Later", 1, true) ~= nil, true)
   eq(mo:find("\n4: # x", 1, true), nil)
-  local txt = work .. "/outline125.txt"
+  local txt = "outline125.txt"
   local ts = {}
   for i = 1, 125 do ts[i] = "text" end
   ts[3], ts[100] = "3. SETUP   *sepal-setup*", "*sepal-top* something"
-  vim.fn.writefile(ts, txt)
+  vim.fn.writefile(ts, work .. "/" .. txt)
   eq(mcp.outline(txt), txt .. ": 125 lines\n3: 3. SETUP   *sepal-setup*\n100: *sepal-top* something")
-  vim.fn.delete(lua)
-  vim.fn.delete(md)
-  vim.fn.delete(txt)
+  for _, p in ipairs({ lua, md, txt }) do vim.fn.delete(work .. "/" .. p) end
 end)
 
 test("a feat's notes say how much to test and how long it has", function()
@@ -4038,11 +4037,11 @@ test("every ACP session gets sepal's MCP server: outline and symbols", function(
   local edited = mcp.outline(work .. "/g.lua")
   mcp.SHORT = was
   sh("git rm -qf g.lua")
-  eq({ short:match("^[^\n]*\n[^\n]*\n[^\n]*"), long, edited }, { work .. "/g.lua: 6 lines, short: all of it\n1: local M = {}\n2: function M.greet(name)",
-    work .. "/g.lua: 6 lines\n2-4: function M.greet(name)", work .. "/g.lua: 3 lines\n2-3: local function hi()" })
+  eq({ short:match("^[^\n]*\n[^\n]*\n[^\n]*"), long, edited }, { "g.lua: 6 lines, short: all of it\n1: local M = {}\n2: function M.greet(name)",
+    "g.lua: 6 lines\n2-4: function M.greet(name)", "g.lua: 3 lines\n2-3: local function hi()" })
   eq(got, { "sepal", "g.lua: 6 lines, short: all of it\n1: local M = {}\n2: function M.greet(name)\n3:   return name\n4: end\n5: local x = M.greet(1)\n6: return M",
     "defined:\ng.lua:2: function M.greet(name)\nused (1):\ng.lua:5: local x = M.greet(1)", "no such file: nope.lua",
-    "g.lua:2-4\nfunction M.greet(name)\n  return name\nend", "greet: no such file: nope.lua; defined at: g.lua:2",
+    "g.lua:2-4\nfunction M.greet(name)\n  return name\nend", "greet: no such file: nope.lua; defined at: g.lua:2\ng.lua:2-4\nfunction M.greet(name)\n  return name\nend",
     "nope: not found in the repo\n\nM:\ndefined:\ng.lua:\n  1: local M = {}\n  2: function M.greet(name)\nused (2):\ng.lua:\n  5: local x = M.greet(1)\n  6: return M" })
 end)
 
@@ -4234,7 +4233,7 @@ test("mcp: search_code says where a match is, review_changes the uses an edit le
   git("add", "."); git("commit", "-qm", "x")
   eq(text("review_changes"), "no changes since HEAD") -- no arguments at all
   -- several matches in one definition name it once; a doc's section; a broken regex is text
-  eq(text("search_code", { pattern = "M\\.(run|gone)\\(" }), "m.lua:\n  2: function M.run(a, b)\n  11: function M.gone()\nu.lua:\n  3 in user (2-5): M.gone()\n  4 in user (2-5): return M.run(1, 2)")
+  eq(text("search_code", { pattern = "M\\.(run|gone)\\(" }), "m.lua:\n  2: function M.run(a, b)\n  11: function M.gone()\nu.lua:\n  3 in user (2-5): M.gone()\n  4 in user: return M.run(1, 2)")
   eq(text("search_code", { pattern = "run here", path = "*.md" }), "n.md:4 in ## Two (3): M.run here")
   eq(text("search_code", { pattern = "gone(", path = "u.lua" }), "not a regex, searched as text\nu.lua:3 in user (2-5): M.gone()")
   eq({ text("search_code", { pattern = "nowhere" }), text("search_code", { pattern = "x", path = "lua/u.lua" }) }, { "no line matches", "no such file: lua/u.lua; there is: u.lua" })
@@ -4376,6 +4375,40 @@ test("mcp: ranges of lines, a cut search shows every file and goes on, near name
   mcp.ROWS, mcp.cwd = rows, was
 end)
 
+test("mcp: source lines an answer showed come back as a line from any tool, in full when asked again or edited", function()
+  local mcp = require("sepal.transport.mcp")
+  local was, dir = mcp.cwd, vim.fs.joinpath(T, "mcpfold")
+  vim.fn.mkdir(dir, "p")
+  vim.system({ "git", "init", "-q" }, { cwd = dir }):wait()
+  mcp.cwd = dir
+  local l = { "local function long()" }
+  for i = 2, 29 do l[i] = "  print('line " .. i .. "')" end
+  l[30] = "end"
+  local function write() vim.fn.writefile(l, dir .. "/f.lua") end
+  local function text(name, args) return mcp.handle({ id = 1, method = "tools/call", params = { name = name, arguments = args } }).result.content[1].text end
+  local function lines(from, to) return table.concat(vim.list_slice(l, from, to), "\n") end
+  local note = ": unchanged since an earlier answer showed you them: ask again for them in full"
+  write()
+  eq(text("outline_file", { path = "f.lua:1-20" }), "f.lua:1-20\n" .. lines(1, 20))
+  eq(text("get_definition", { name = "long" }), "f.lua:1-30\n… 1-20" .. note .. "\n" .. lines(21, 30))
+  eq(text("get_definition", { name = "long" }), "f.lua:1-30\n" .. lines(1, 30)) -- its chat was compacted: all of it
+  l[10] = "  print('edited')" -- the runs around it are too short to fold, or not
+  write()
+  eq(text("outline_file", { path = "f.lua:2-30" }), "f.lua:2-30\n" .. lines(2, 10) .. "\n… 11-30" .. note)
+  table.insert(l, 2, "  print('moved')") -- other numbers: all of it
+  write()
+  eq(text("outline_file", { path = "f.lua:3-31" }), "f.lua:3-31\n" .. lines(3, 31))
+  -- left out of a full answer: not shown, so not folded later
+  l[1] = "local function other()"
+  vim.fn.writefile(vim.list_extend({ "local function tiny() end" }, l), dir .. "/g.lua")
+  local total = mcp.TOTAL
+  mcp.TOTAL = 5
+  eq(text("get_definition", { name = "tiny other" }):match("[^\n]+$"), "… the answer is full: ask again for: other")
+  mcp.TOTAL = total
+  eq(text("outline_file", { path = "g.lua:2-32" }), "g.lua:2-32\n" .. lines(1, 31))
+  mcp.cwd = was
+end)
+
 test("mcp: a file's definition gets its own callers, an alias or a test's stub is a use", function()
   local mcp = require("sepal.transport.mcp")
   local was = mcp.cwd
@@ -4473,9 +4506,11 @@ test("mcp: paths and ranges in every tool, all callers, whole signatures, consta
   local def = "lib/t.lua:2-2\nfunction M.target() end\nused in: caller (u.lua:3)"
   eq(text("get_definition", { name = "M.target" }), def)
   for _, p in ipairs({ "lib", "u.lua lib/t.lua", "lib/t.lua:2", "lib/*.lua" }) do eq(mcp.definition("target", { path = p }), def, p) end
-  eq(mcp.definition("target", { path = "lib/t.lua:3" }), "target: no definition in lib/t.lua:3; defined at: lib/t.lua:2")
+  eq(mcp.definition("target", { path = "lib/t.lua:3" }), "target: no definition in lib/t.lua:3; defined at: lib/t.lua:2\n" .. def)
   eq(text("find_symbol", { name = "target", code = true }), "defined:\nlib/t.lua:2: function M.target() end\nused (1):\nu.lua:3 in caller (2-4): l.target()")
   eq({ text("search_code", { pattern = "the target", code = true }), text("find_symbol", { name = "here", code = true }) }, { "no line matches, 25 in docs", "here: only in docs, 25 lines" })
+  eq(text("search_code", { pattern = "the target", code = true, path = "AAA.md:25" }), "AAA.md:25: the target here, l.target()") -- docs by path: asked for
+  eq(mcp.definition("target", { path = "u.lua" }), "target: no definition in u.lua; defined at: lib/t.lua:2\nused (1):\nu.lua:3 in caller (2-4): l.target()")
   write("v.lua", "l.target()\n") -- its other uses: code before docs
   eq(mcp.definition("target", { callers = true }):match("its other uses:\n([^\n]+)"), "v.lua:1: l.target()")
   -- a caller inside another: its source once; C's ->
@@ -4669,7 +4704,7 @@ test("a claude-agent-acp run is told its context and quota left by a hook, unles
     run({ "Goal: anything" })
     local meta = read(T .. "/meta")
     local opts = meta and vim.json.decode(meta).claudeCode.options
-    if cmd == FAKE then eq(opts, nil) else eq(opts.disallowedTools, { "Agent", "Task" }) end
+    if cmd == FAKE then eq(opts, nil) else eq(opts.disallowedTools, { "Agent", "Task", "ScheduleWakeup", "ReportFindings", "ListAgents", "SendMessage" }) end
     return { vim.trim(read(T .. "/countdown") or ""), opts ~= nil and opts.settings ~= nil }
   end
   local claude = { bin .. "/claude-agent-acp" }

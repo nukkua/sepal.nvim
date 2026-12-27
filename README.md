@@ -423,8 +423,8 @@ dropped).
   A cut list puts the files the session asked about first, tests and docs
   last; an answer unchanged since its last time is a line instead, so are source lines another answer showed, one that changed a little its diff, and either in full when asked once more; a miss names
   what is near it (the file elsewhere, the names like it; a name defined outside `path`: its uses there, or its only definition). A repo with 150 KB of text or less skips these search tools, not `delegate`: a grep is as cheap there
-  (`$SEPAL_MCP_TOOLS` offers those it names anyway). A feat or auto whose configured model is an Opus
-  gets no search tools either, only `delegate` in auto: it is as often right and cheaper with its own (`$SEPAL_MCP_TOOLS` again offers those it names).
+  (`$SEPAL_MCP_TOOLS` offers those it names anyway). Only the read-only kinds (btw, guide, swarm)
+  get them: a feat or auto, whatever its model, has none but `delegate` in auto, as every model measured edits as well on fewer tokens with its own (`$SEPAL_MCP_TOOLS` again offers those it names).
   pi never starts a session's servers (`pi-acp` passes them on unread), so sepal runs pi through its
   own wrapper (`pi/pi`, a shim around `$PI_ACP_PI_COMMAND` or `pi`) whose extension registers it.
   The panel shows its tool calls, its `usage_update`s fill

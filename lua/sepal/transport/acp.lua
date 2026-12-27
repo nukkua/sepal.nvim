@@ -49,10 +49,10 @@ function M.servers(cwd, delegate, bare)
   if bare then vars[3] = { name = "SEPAL_MCP_TOOLS", value = "delegate" } end
   return { { name = "sepal", command = vim.v.progpath, args = { "--clean", "-l", MCP, cwd }, env = vars } }
 end
--- whether an edit goes without the repo tools: Opus is right as often and cheaper with its own (tests/mcp_cost.md).
--- A $SEPAL_MCP_TOOLS of yours offers those it names
-function M.bare(agent, model, readonly)
-  return not readonly and (model or ""):lower():find("opus", 1, true) ~= nil and not (vim.env.SEPAL_MCP_TOOLS or (agent.env or {}).SEPAL_MCP_TOOLS)
+-- whether a run goes without the repo tools: an edit does, every model measured is right as often on fewer tokens
+-- with its own (tests/mcp_cost.md). A $SEPAL_MCP_TOOLS of yours offers those it names
+function M.bare(agent, readonly)
+  return not readonly and not (vim.env.SEPAL_MCP_TOOLS or (agent.env or {}).SEPAL_MCP_TOOLS)
 end
 -- pi-acp passes mcpServers on to pi untouched (it reads only its mcp.json, 2026-12): run pi through
 -- pi/pi, a wrapper loading sepal's extension, which registers the server from $SEPAL_MCP. The
@@ -133,7 +133,7 @@ end
 
 function M.start(o)
   local emit, agent = o.on_event, o.agent
-  local bare = M.bare(agent, o.model, o.readonly)
+  local bare = M.bare(agent, o.readonly)
   local sid, ready, queued, loading, resumed, tools, pending = nil, false, {}, false, false, {}, {}
   local turns, cancelled = 0, false -- text outside a turn (an adapter's banner) is no reply
   local settle -- after a new session: called on each update until the adapter's startup ones stop

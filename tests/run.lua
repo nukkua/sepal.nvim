@@ -3825,20 +3825,20 @@ test("a feat's notes say how much to test and how long it has", function()
   eq(ok, true)
 end)
 
-test("an Opus edit gets no search tools, nor a word about them: delegate in auto, all of them if $SEPAL_MCP_TOOLS says so", function()
+test("an edit gets no search tools, nor a word about them, whatever its model: delegate in auto, those $SEPAL_MCP_TOOLS names", function()
   local acp, notes = require("sepal.transport.acp"), require("sepal.contract").notes
   local function told(kind, model, env)
     return notes({ kind = kind, agent = { cmd = { "claude-agent-acp" }, model = model, env = env } }):find("Prefer the sepal tools", 1, true) ~= nil
   end
-  eq({ told(nil, "opus"), told("auto", "claude-opus-5-6"), told("btw", "opus"), told(nil, "haiku"), told(nil, "opus", { SEPAL_MCP_TOOLS = "search_code" }) },
-    { false, false, true, true, true })
+  eq({ told(nil, "opus"), told("auto", "haiku"), told(nil), told("btw", "opus"), told("orchestrate"), told(nil, "opus", { SEPAL_MCP_TOOLS = "search_code" }) },
+    { false, false, false, true, true, true })
   eq(acp.servers(work, nil, true), {})
   eq(acp.servers(work, "/s", true)[1].env[3], { name = "SEPAL_MCP_TOOLS", value = "delegate" })
   clean(); reset()
-  start("Goal: anything", nil, vim.tbl_extend("force", ACP, { model = "opus" }))
+  start("Goal: anything")
   eq(read(T .. "/mcp"), nil)
   reset()
-  start("why?", "btw", vim.tbl_extend("force", ACP, { model = "opus" }))
+  start("why?", "btw")
   eq(vim.trim(read(T .. "/mcp") or ""), "sepal")
   clean(); reset()
 end)
@@ -4041,20 +4041,20 @@ test("mcp delegate rejects overlapping edits without applying the rest", functio
   clean(); reset()
 end)
 
-test("every ACP session gets sepal's MCP server: outline and symbols", function()
+test("a read-only ACP session gets sepal's MCP server: outline and symbols", function()
   clean(); reset()
   vim.env.SEPAL_ACP_TOOL = "sepal: outline_file" -- no paths, kind other: still allowed, a search of its worktree
-  run({ "Goal: anything" })
+  start("what is here?", "btw")
   eq(vim.trim(read(T .. "/mcp") or ""), "sepal")
   eq(vim.trim(read(T .. "/outcomes") or ""), "ok")
   clean(); reset()
   vim.env.SEPAL_ACP_TOOL = "MCP Tool outline_file" -- agy's title: no server named
-  run({ "Goal: anything" })
+  start("what is here?", "btw")
   eq(vim.trim(read(T .. "/outcomes") or ""), "ok")
   local notes = require("sepal.contract").notes
-  eq(notes({ kind = "implement", agent = { cmd = { "claude-agent-acp" } } }):find("outline", 1, true) ~= nil, true)
-  eq(notes({ kind = "implement", agent = { cmd = { "pi-acp" } } }):find("definition", 1, true) ~= nil, true) -- pi/pi wires it
-  eq(notes({ kind = "implement", agent = { cmd = { "pi" }, transport = "term" } }):find("outline", 1, true), nil) -- a terminal: no tools
+  eq(notes({ kind = "btw", agent = { cmd = { "claude-agent-acp" } } }):find("outline", 1, true) ~= nil, true)
+  eq(notes({ kind = "btw", agent = { cmd = { "pi-acp" } } }):find("definition", 1, true) ~= nil, true) -- pi/pi wires it
+  eq(notes({ kind = "btw", agent = { cmd = { "pi" }, transport = "term" } }):find("outline", 1, true), nil) -- a terminal: no tools
   sh("printf 'local M = {}\\nfunction M.greet(name)\\n  return name\\nend\\nlocal x = M.greet(1)\\nreturn M\\n' > g.lua && git add g.lua")
   local s = require("sepal.transport.acp").servers(work)[1]
   local msgs = {
@@ -4732,12 +4732,9 @@ test("a pi-acp run spawns pi through sepal's wrapper with the MCP's config in it
   vim.fn.mkdir(bin, "p")
   put(bin .. "/pi-acp", "#!/bin/sh\nexec " .. vim.v.progpath .. " --clean -l " .. FIXTURES .. "/fake_acp.lua\n")
   vim.uv.fs_chmod(bin .. "/pi-acp", 493) -- rwxr-xr-x
-  local C, was, agents = sepal.config(), sepal.config().cmd, sepal.config().agents
   local pi_cmd = vim.env.PI_ACP_PI_COMMAND
   vim.env.PI_ACP_PI_COMMAND = nil
-  C.cmd, C.agents = { bin .. "/pi-acp" }, nil
-  run({ "Goal: anything" })
-  C.cmd, C.agents = was, agents
+  start("what is here?", "btw", { cmd = { bin .. "/pi-acp" }, transport = "acp" })
   vim.env.PI_ACP_PI_COMMAND = pi_cmd
   local pi = vim.trim(read(T .. "/pi") or "")
   local wrapper, sepia, mcp = pi:match("^(.-)%|(.-)%|(.*)$")

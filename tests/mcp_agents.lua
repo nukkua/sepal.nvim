@@ -10,7 +10,7 @@
 -- (tests/split_tasks.lua). "": only the work tree's.
 -- "none,context,adaptive": no MCP, task-derived context alone, that context with fewer tools, and full MCP (no context).
 -- No delegation in this comparison. All four see the same fixtures. Include context preparation in elapsed time.
--- An edit with Opus has no search tools in the arms that know the rule (acp.lua's bare): for the tools' share, ask for an older ref (83feb2c).
+-- An edit has no search tools in the arms that know the rule (acp.lua's bare): for the tools' share, ask for an older ref (83feb2c).
 -- $SEPAL_AGENTS_TASKS: a Lua file returning { repo = path, commit = ref (nil: HEAD), tasks = { … } }, tasks as below,
 -- to measure on another repo: find its answers with grep and by reading, not with sepal's tools.
 local model, runs, ref, only = arg[1] or "haiku", tonumber(arg[2]) or 3, arg[3] or "none,HEAD", arg[4] and vim.split(arg[4], ",")
@@ -107,10 +107,10 @@ local function notes(dir, kind)
   for k in pairs(package.loaded) do if k:find("^sepal") then package.loaded[k] = nil end end
   local rtp = vim.o.runtimepath
   vim.opt.rtp:prepend(dir or HERE)
-  local text = require("sepal.contract").notes({ kind = kind, check = "nvim -l tests/run.lua", agent = { cmd = { "claude-agent-acp" }, model = model, transport = not dir and "term" or nil } })
+  local text = require("sepal.contract").notes({ kind = kind, check = "nvim -l tests/run.lua", agent = { cmd = { "claude-agent-acp" }, transport = not dir and "term" or nil } })
   local bare = dir and require("sepal.transport.acp").bare -- a ref from before it: nil
   vim.o.runtimepath = rtp
-  return text, bare and bare({}, model, kind == "btw") or false
+  return text, bare and bare({}, kind == "btw") or false
 end
 
 local jobs, results = {}, {}

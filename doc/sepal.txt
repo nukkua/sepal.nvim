@@ -262,10 +262,11 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              text or less, which skips them otherwise (a grep is as
              cheap there); `$SEPAL_MCP_PROFILE` (a file) gets a line
              per call: its time, its answer's bytes and what was
-             asked. A feat or auto whose configured model is an
-             Opus gets no search tools either, only `delegate` in
-             auto, unless `$SEPAL_MCP_TOOLS` names some: it is as
-             often right and cheaper with its own. pi never starts a
+             asked. Only btw, guide and swarm get the search
+             tools: a feat or auto, whatever its model, has none
+             but `delegate` in auto, unless `$SEPAL_MCP_TOOLS`
+             names some. Every model measured edits as well on
+             fewer tokens with its own. pi never starts a
              session's servers, so sepal runs pi through its own
              wrapper (pi/pi) whose extension registers it;
              its tool calls reach the panel, its usage the context

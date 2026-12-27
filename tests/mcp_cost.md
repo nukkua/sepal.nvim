@@ -17,19 +17,32 @@ C and D use the first code-like identifier in the task, never the expected answe
 
 D saved 32.5% in dollars and 30.4% in tokens vs A, but once answered with the callee instead of the caller (`boundary`). We rescored all blink.cmp answers after fixing a check that rejected a correct `full` if its explanation mentioned `prefix`. On the 24 edits B/C/D cost 13.5%/5.4%/10.3% **more** than A. No change to edit sessions.
 
-## Edits with Opus: no search tools
+## By kind, on four models
 
-Five repetitions of the four ordinary edits (`default,fix,rename,signature`) with Opus on `be1afb6`, solo, on Dec 27.
+Dec 27, this repo's nine questions and four ordinary edits (`default,fix,rename,signature`), solo. Every arm was right each time but for one `message` by Opus without MCP. **Questions keep the tools, edits don't**, whatever the model.
 
-| Edit | No MCP | Full MCP | Cost change | Token change |
-|---|---:|---:|---:|---:|
-| default | $0.0723 | $0.0766 | +6.0% | +16.7% |
-| fix | $0.1761 | $0.2002 | +13.7% | +27.6% |
-| rename | $0.0523 | $0.0560 | +7.1% | +15.5% |
-| signature | $0.0735 | $0.0648 | −11.9% | −8.5% |
-| Mean | $0.0935 | $0.0994 | +6.3% | +16.2% |
+Questions, no MCP vs today's rule (a short lookup or the full MCP):
 
-Both arms were right 20/20 times. `fix` was 79% of the extra tokens and varied most (56,566 to 96,038 without MCP, 66,550 to 136,407 with it), so its size is uncertain; `default` and `rename` cost more tokens in every repetition. `signature` was cheaper with MCP. So Opus edits get no search tools; other models and questions are unchanged. To compare again use `opus 5 none,83feb2c`: later refs apply the rule, as sepal does.
+| Model | Repetitions | Tokens, no MCP | Tokens, rule | Token change | Cost change |
+|---|---:|---:|---:|---:|---:|
+| Haiku | 5 | 32,062 | 16,780 | −47.7% | −58.3% |
+| Sonnet | 2 | 24,446 | 16,997 | −30.5% | −35.7% |
+| Opus | 2 | 21,668 | 15,008 | −30.7% | −42.6% |
+| Fable | 1 | 26,482 | 16,916 | −36.1% | −34.7% |
+
+Edits, what the tools add to no MCP:
+
+| Model | Tools | Repetitions | Tokens, no MCP | Tokens, tools | Token change | Cost change |
+|---|---|---:|---:|---:|---:|---:|
+| Opus | all | 5 | 41,113 | 47,757 | +16.2% | +6.3% |
+| Fable | all | 1 | 40,364 | 45,242 | +12.1% | +23.9% |
+| Haiku | `get_definition` | 8 | 37,671 | 43,636 | +15.8% | +15.3% |
+| Sonnet | `get_definition` | 4 | 54,295 | 58,666 | +8.1% | +15.5% |
+| Opus | `get_definition` | 4 | 40,666 | 41,693 | +2.5% | −0.7% |
+
+`fix` varies most and makes most of the difference. `signature` was cheaper with a tool on Haiku, Sonnet and Opus, not enough to pay for the others. Small samples, one repo: Fable's edits without MCP, run twice in that batch, were 14.2% apart by chance alone. Only Claude models were measured.
+
+To compare the tools' share of edits again use `none,83feb2c`: later refs apply the rule, as sepal does.
 
 ## Confirmation: the rule kept for btw
 

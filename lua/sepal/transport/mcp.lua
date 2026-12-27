@@ -1,4 +1,4 @@
--- sepal.transport.mcp — an MCP server (stdio, a JSON object per line) sepal gives a read-only ACP session
+-- sepal.transport.mcp — an MCP server (stdio, a JSON object per line) sepal gives an ACP session
 -- (session/new's mcpServers): tools whose answers are a fraction of what the agent would read
 -- otherwise. outline_file: a file's definitions (treesitter), to read only the part it needs (a short
 -- file: all of it), and the ranges of lines it then asks for. find_symbol:

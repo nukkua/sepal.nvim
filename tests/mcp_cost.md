@@ -1,6 +1,19 @@
 # Does sepal's MCP halve the cost?
 
-Not overall. For a question naming a symbol, a short local lookup can save the agent a turn. For the edits tested, no MCP was the cheapest in dollars.
+Not overall. For a question naming a symbol, a short local lookup can save the agent a turn. For edits, only Opus skips search tools by default.
+
+## DeepSeek and Helium edits
+
+One pair per ordinary edit from `tests/mcp_agents.lua` on `28a8eac`, fresh clones, solo, without vs with the five search tools and their prompt. Pi ran `mistral/deepseek-v4-1-flash-1017` in JSON mode, `agy acp` ran `helium:low`. Same checks in both arms. Time is elapsed seconds, excluding the check.
+
+| Model | Checks, without → with | Seconds | Tokens, without → with | Edits using MCP |
+|---|---:|---:|---:|---:|
+| DeepSeek | 4/4 → 4/4 | 43.7 → 75.8 | 162,968 → 327,500 total | 2/4 |
+| Helium | 3/4 → 4/4 | 135.4 → 94.7 | 97,972 → 83,149 final context | 3/4 |
+
+Pi counts all requests including cached input. DeepSeek used MCP on `rename` and `signature`. On `default` it tried the unqualified `search_code` and fell back to shell commands. On `fix` it never called MCP but spent 264,474 tokens with the tools offered vs 90,763 without. Excluding that pair reverses the result (−12.7% tokens), so the case for excluding DeepSeek is weak.
+
+Helium missed the prose default in README.md without MCP and found it with `search_code`. It also used MCP on `rename` and `signature`. ACP reported final context occupancy, **not total tokens or price**. Promising, but four edits on one repo aren't enough to predict savings.
 
 ## Four-way test, Claude Code Haiku 5.5
 
@@ -19,7 +32,7 @@ D saved 32.5% in dollars and 30.4% in tokens vs A, but once answered with the ca
 
 ## By kind, on four models
 
-Dec 27, this repo's nine questions and four ordinary edits (`default,fix,rename,signature`), solo. Every arm was right each time but for one `message` by Opus without MCP. **Questions keep the tools, edits don't**, whatever the model.
+Dec 27, this repo's nine questions and four ordinary edits (`default,fix,rename,signature`), solo. Every arm was right each time but for one `message` by Opus without MCP. At the time, questions kept the tools and edits didn't, whatever the model.
 
 Questions, no MCP vs today's rule (a short lookup or the full MCP):
 
@@ -40,9 +53,9 @@ Edits, what the tools add to no MCP:
 | Sonnet | `get_definition` | 4 | 54,295 | 58,666 | +8.1% | +15.5% |
 | Opus | `get_definition` | 4 | 40,666 | 41,693 | +2.5% | −0.7% |
 
-`fix` varies most and makes most of the difference. `signature` was cheaper with a tool on Haiku, Sonnet and Opus, not enough to pay for the others. Small samples, one repo: Fable's edits without MCP, run twice in that batch, were 14.2% apart by chance alone. Only Claude models were measured.
+`fix` varies most and makes most of the difference. `signature` was cheaper with a tool on Haiku, Sonnet and Opus, not enough to pay for the others. Small samples, one repo: Fable's edits without MCP, run twice in that batch, were 14.2% apart by chance alone. Only Claude models were measured in this batch.
 
-To compare the tools' share of edits again use `none,83feb2c`: later refs apply the rule, as sepal does.
+To compare the tools' share of Opus edits again use `none,83feb2c`: that ref predates model exclusions.
 
 ### Each tool alone, Opus edits
 
@@ -56,7 +69,7 @@ Dec 27, Opus 5.6, one tool per arm and a prompt naming only it. The four edits a
 | `search_code` | 13/13 | +12.5% | +2 to +24 | +7.6% |
 | `find_symbol` | 11/13 | +17.3% | +11 to +24 | +11.1% |
 
-**None pays, so edits still get none.** Opus already finds and changes every use in 3 or 4 requests with `git grep` and `sed`; `find_symbol` and `search_code` add to that rather than replace it. `review_changes` ties: it was used in both `order` runs (−8.0% tokens) but not in either `tries` run (+19.9%, so chance). It's the one to measure again, on signature changes. Intervals resample the 13 sets. The plan's limit cut the batch short of four repetitions; one Lua repo.
+**None pays for Opus edits.** Opus already finds and changes every use in 3 or 4 requests with `git grep` and `sed`; `find_symbol` and `search_code` add to that rather than replace it. `review_changes` ties: it was used in both `order` runs (−8.0% tokens) but not in either `tries` run (+19.9%, so chance). It's the one to measure again, on signature changes. Intervals resample the 13 sets. The plan's limit cut the batch short of four repetitions; one Lua repo.
 
 ```sh
 nvim -l tests/mcp_agents.lua opus 4 none,review_changes signature,order,rename

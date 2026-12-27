@@ -3825,21 +3825,27 @@ test("a feat's notes say how much to test and how long it has", function()
   eq(ok, true)
 end)
 
-test("an edit gets no search tools, nor a word about them, whatever its model: delegate in auto, those $SEPAL_MCP_TOOLS names", function()
+test("only Opus edits skip search tools and their prompt, unless $SEPAL_MCP_TOOLS names them", function()
   local acp, notes = require("sepal.transport.acp"), require("sepal.contract").notes
   local function told(kind, model, env)
     return notes({ kind = kind, agent = { cmd = { "claude-agent-acp" }, model = model, env = env } }):find("Prefer the sepal tools", 1, true) ~= nil
   end
-  eq({ told(nil, "opus"), told("auto", "haiku"), told(nil), told("btw", "opus"), told("orchestrate"), told(nil, "opus", { SEPAL_MCP_TOOLS = "search_code" }) },
-    { false, false, false, true, true, true })
+  eq({ told(nil, "opus"), told("auto", "anthropic/Claude-Opus-5-6:high"), told(nil, "fable"), told("auto", "helium:low"), told(nil) },
+    { false, false, true, true, true })
+  eq({ told("btw", "opus"), told("orchestrate"), told(nil, "opus", { SEPAL_MCP_TOOLS = "search_code" }) }, { true, true, true })
   eq(acp.servers(work, nil, true), {})
   eq(acp.servers(work, "/s", true)[1].env[3], { name = "SEPAL_MCP_TOOLS", value = "delegate" })
   clean(); reset()
+  local models = sepal.config().models
+  sepal.config().models = { implement = "opus" }
   start("Goal: anything")
   eq(read(T .. "/mcp"), nil)
+  eq(prompts():find("Prefer the sepal tools", 1, true), nil)
   reset()
-  start("why?", "btw")
+  start("Goal: anything", nil, vim.tbl_extend("force", ACP, { model = "deepseek" }))
+  sepal.config().models = models
   eq(vim.trim(read(T .. "/mcp") or ""), "sepal")
+  assert(prompts():find("Prefer the sepal tools", 1, true))
   clean(); reset()
 end)
 

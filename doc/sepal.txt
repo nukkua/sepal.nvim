@@ -197,30 +197,34 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              file's script included, or keywords and
              indentation without a parser for it; a file of 120
              lines or fewer comes whole; a doc without definitions
-             lists its markdown headings or vimdoc tags; past 200
-             entries it gives the `path:<line>` to continue from),
+             lists its markdown headings or vimdoc tags; at 200
+             entries or the byte limit it gives the `path:<line>`
+             to continue from),
              gives the lines of `path:10-40,90-120` and maps a directory: its files with their line counts
              and top-level names, its directories with their
              files' names when they fit a line,
              `find_symbol` where a name is defined and used, each
              use with the function it's in (`M.acquire > done`:
-             a local one's owner too; `M.name`: only the
-             `.name` uses, the others counted; several names
-             share the answer's lines),
-             `get_definition` a name's source (`M.name` prefers
-             `M`'s and labels alternatives) and the definitions
+             a local one's owner too; several names share the
+             answer's lines, identical results shown once),
+             `get_definition` a name's source and the definitions
              using it with the lines that do
              (`callers: true`: their source too, a long one's
              around the use, then every other line with the name,
              and that it's all of them when it is; both need a git repo, and see new files that
-             aren't ignored; a long
-             class comes as its members' signatures; past 5 of a
-             name, 3 and the rest's lines to pick from), each
-             several names or paths a call. A single existing path
+             aren't ignored; a long class comes as its members'
+             signatures; past 5 of a name, 3 and the rest's lines
+             to pick from), each several names or paths a call.
+             Both prefer `foo`'s definition for `foo.name` (in Lua,
+             also `M.name` in `foo.lua` or `foo/init.lua`), but look
+             for `.name` uses on any receiver. `get_definition`
+             labels alternatives. A single existing path
              can contain spaces; in a list or for a deleted file,
              double-quote it (`"app config.lua":10-20 other.lua`).
-             `search_code` greps a
-             Perl regex (`path`: files, directories or globs; one
+             Both `find_symbol` and `search_code` accept `path`:
+             files, directories or globs (`lua/` for just the plugin,
+             `file:10` from line 10, `file:10-40` for that range).
+             `search_code` greps a Perl regex (one
              that matches nothing is searched as text, and another
              dialect's escapes are pointed out) and
              says which definition or doc section each match is

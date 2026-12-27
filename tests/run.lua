@@ -3762,6 +3762,13 @@ test("mcp outline: caps long files and maps docs without definitions", function(
   eq(rest:find("\n250: local function f250() return 250 end", 1, true) ~= nil, true)
   eq(rest:find("\n1: local function f1()", 1, true), nil)
   eq(rest:find("more definitions", 1, true), nil)
+  local bytes = mcp.BYTES
+  mcp.BYTES = 2 * #lua + 250
+  local page = mcp.outline(lua)
+  mcp.BYTES = bytes
+  local nextrow = tonumber(page:match(":(%d+) for them$"))
+  eq(page:find("\n" .. (nextrow - 1) .. ": local function", 1, true) ~= nil, true)
+  eq(mcp.outline(lua .. ":" .. nextrow):match("\n(%d+):"), tostring(nextrow))
   local md = work .. "/outline130.md"
   local ms = { "# Title", "text", "```", "# x", "```" }
   for i = 6, 129 do ms[i] = "line " .. i end
@@ -4117,6 +4124,10 @@ test("mcp across languages: ranges, signatures, C by its tree, no parser by keyw
   vim.fn.mkdir(dir .. "/d", "p")
   put(dir .. "/p.lua", "local function p() end\n")
   eq(mcp.outline(dir), dir .. "/ (file lines: top-level names)\nd/\np.lua 1: p")
+  local longname = "M." .. ("x"):rep(90)
+  put(dir .. "/p.lua", "function " .. longname .. "()\n  local s = 'text' .. table.concat(vim.tbl_map(function(x) return x end, xs))\nend\nfunction M.another() end\n" .. ("print(1)\n"):rep(120))
+  eq(mcp.outline(dir), dir .. "/ (file lines: top-level names)\nd/\np.lua 124: " .. longname .. " …")
+  eq(mcp.outline(dir .. "/p.lua"), dir .. "/p.lua: 124 lines\n1-3: function " .. longname .. "()\n4: function M.another() end\nend of outline; read the remaining lines: outline_file " .. dir .. "/p.lua:5-")
   -- a miss says what to ask next
   eq({ mcp.outline("lua/m.lua") }, { nil, "no such file: lua/m.lua; there is: m.lua" })
   put("b.bin", "a\0b")
@@ -4221,7 +4232,7 @@ test("mcp: search_code says where a match is, review_changes the uses an edit le
   git("add", "."); git("commit", "-qm", "x")
   eq(text("review_changes"), "no changes since HEAD") -- no arguments at all
   -- several matches in one definition name it once; a doc's section; a broken regex is text
-  eq(text("search_code", { pattern = "M\\.(run|gone)\\(" }), "m.lua:\n  2: function M.run(a, b)\n  11: function M.gone()\nu.lua:\n  in user (2-5):\n    3: M.gone()\n    4: return M.run(1, 2)")
+  eq(text("search_code", { pattern = "M\\.(run|gone)\\(" }), "m.lua:\n  2: function M.run(a, b)\n  11: function M.gone()\nu.lua:\n  3 in user (2-5): M.gone()\n  4 in user (2-5): return M.run(1, 2)")
   eq(text("search_code", { pattern = "run here", path = "*.md" }), "n.md:4 in ## Two (3): M.run here")
   eq(text("search_code", { pattern = "gone(", path = "u.lua" }), "not a regex, searched as text\nu.lua:3 in user (2-5): M.gone()")
   eq({ text("search_code", { pattern = "nowhere" }), text("search_code", { pattern = "x", path = "lua/u.lua" }) }, { "no line matches", "no such file: lua/u.lua; there is: u.lua" })
@@ -4230,7 +4241,7 @@ test("mcp: search_code says where a match is, review_changes the uses an edit le
     { "no line matches; it's a Perl regex: \\ escapes, not %", "no line matches; it's a Perl regex: | is or, \\b a word's edge (\\| \\< \\> are plain characters)" })
   eq(text("search_code", { pattern = "M.run(1, 2)" }), "no line matches the regex, searched as text\nu.lua:4 in user (2-5): return M.run(1, 2)")
   -- M.run: not every run; a name without such uses keeps them all
-  eq(mcp.symbols("M.run"), "defined:\nm.lua:2: function M.run(a, b)\nu.lua:6: local run = 1\nused (2):\nn.md:4 in ## Two (3): M.run here\nu.lua:4 in user (2-5): return M.run(1, 2)")
+  eq(mcp.symbols("M.run"), "defined:\nm.lua:2: function M.run(a, b)\nused (2):\nn.md:4 in ## Two (3): M.run here\nu.lua:4 in user (2-5): return M.run(1, 2)")
   write("w.lua", "run()\n")
   eq(mcp.symbols("M.run"):match("[^\n]+$"), "not listed: 1 lines with run but no .run: find_symbol run")
   eq(mcp.symbols("M.mine"):match("used.*$"), "used (1):\nm.lua:17: mine()")
@@ -4301,8 +4312,10 @@ test("mcp: paths with spaces, batched names, qualified misses and a partial symb
   eq({ both:match("\n\n([^\n]+)"), both:match("[^\n]+$") }, { "otherName:", "… more (search_code path:<line>): needle data.lua:32 (32)" }) -- they share the lines
   eq(text("search_code", { pattern = "otherName" }):match("[^\n]+$"), "… more (path:<line> goes on from it): needle data.lua:62 (2)")
   eq(text("search_code", { pattern = "otherName", path = "needle data.lua:62" }), "needle data.lua:\n  62: otherName()\n  63: otherName()")
+  eq(text("search_code", { pattern = "otherName", path = "needle data.lua:61-62" }), "needle data.lua:\n  61: otherName()\n  62: otherName()")
   put("early.txt", "needle\nneedle\n")
   mcp.ROWS = 1
+  eq(text("find_symbol", { name = "otherName", path = '"needle data.lua":61-61' }), "used (1):\nneedle data.lua:61: otherName()")
   eq(mcp.definition("needle", { path = "needle data.lua" }), def .. "\n… more: 2 matches not examined; narrow with search_code")
   mcp.cwd, mcp.ROWS = was, rows
 end)
@@ -4330,6 +4343,14 @@ test("mcp: ranges of lines, a cut search shows every file and goes on, near name
   mcp.MAX = max
   write("git.lua", "function M.stat_bg()", "end")
   write("t.lua", "local function stat()", "end")
+  write("caller.lua", "local function caller()", "  git.stat_bg()", "end")
+  write("note.md", "git.stat_bg()")
+  eq(text("get_definition", { name = "git.stat_bg", callers = true }), "git.lua:1-2\nfunction M.stat_bg()\nend\nused in: caller (caller.lua:2)\ncaller.lua:1-3\nlocal function caller()\n  git.stat_bg()\nend\nits other uses:\nnote.md:1: git.stat_bg()")
+  local hits = "defined:\ngit.lua:1: function M.stat_bg()\nused (1):\ncaller.lua:2 in caller (1-3): git.stat_bg()"
+  eq(text("find_symbol", { name = "M.stat_bg git.stat_bg M.stat_bg", path = "*.lua" }), "M.stat_bg:\n" .. hits .. "\n\ngit.stat_bg: same as M.stat_bg")
+  write("other.lua", "function M.stat_bg() end")
+  eq(text("find_symbol", { name = "git.stat_bg", path = "*.lua" }), hits)
+  eq(mcp.definition("git.stat_bg"), "git.lua:1-2\nfunction M.stat_bg()\nend\nused in: caller (caller.lua:2)")
   eq(mcp.definition("M.stat", { path = "git.lua" }), "stat: no definition in git.lua, near it there: M.stat_bg (1); defined at: t.lua:1")
   eq(mcp.definition("M.stat"), "no M.stat; near it: M.stat_bg. Others named stat:\nt.lua:1-2\nlocal function stat()\nend")
   -- one's local gone, another's of the name; two functions of a name, the second changed; a comment, a field
@@ -4416,7 +4437,7 @@ test("mcp tools/list: every listed tool called, its filters, strict arguments, c
   end
   local CASES = { -- a call per tool, and what its answer starts with
     outline_file = { { path = "g.lua" }, "g.lua: 5 lines, short: all of it" },
-    find_symbol = { { name = "greet" }, "defined:\ng.lua:2: function M.greet(name)" },
+    find_symbol = { { name = "greet", path = "g.lua:2-4" }, "defined:\ng.lua:2: function M.greet(name)" },
     get_definition = { { name = "greet", path = "g.lua" }, "g.lua:2-4\nfunction M.greet(name)" },
     search_code = { { pattern = "return \\w+", path = "g.lua" }, "g.lua:\n  3 in M.greet (2-4): return name\n  5: return M" },
     review_changes = { { path = "g.lua" }, "1 file changed since HEAD, +5 −0\ng.lua new, 5 lines: M.greet" },

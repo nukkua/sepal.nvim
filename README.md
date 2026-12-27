@@ -401,12 +401,14 @@ dropped).
   the task's worktree with its own tools and sepal's MCP server's. Apart from [delegate](#delegation),
   the tools are read-only (allowed like a search; a client may run them unasked; `$SEPAL_MCP_TOOLS`, names comma-separated, narrows them; `$SEPAL_MCP_PROFILE`, a file, gets a line per call: its time, its answer's bytes and what was asked): `outline_file` lists a file's functions as `start-end: signature` (treesitter, a Vue or Svelte file's script included, or keywords and indentation without a
   parser for it; a file of 120 lines or fewer comes whole;
-  a doc without definitions lists its markdown headings or vimdoc tags; past 200 entries it gives the `path:<line>` to
+  a doc without definitions lists its markdown headings or vimdoc tags; at 200 entries or the byte limit it gives the `path:<line>` to
   continue from), gives the lines of `path:10-40,90-120` and maps a directory: its files with their line counts and top-level names, its directories with their files' names when they fit a line, `find_symbol` where
-  a name is defined and used, each use with the function it's in (`M.acquire > done`: a local one's owner too; `M.name`: only the `.name` uses, the others counted; several names share the answer's lines), `get_definition` a name's full source (both need a git repo, and see new files that aren't ignored) (`M.name` prefers `M`'s and labels alternatives; a long
-  class comes as its members' signatures; past 5 of a name, 3 and the rest's lines to pick from) and the definitions using it with the lines that do (`callers: true`: their source too, a long one's around the use, then every other line with the name, and that it's all of them when it is), so it reads less of a long file; each
-  takes several names or paths in one call. A single existing path can contain spaces; in a list or for a deleted file,
-  double-quote it (`"app config.lua":10-20 other.lua`). `search_code` greps a Perl regex (`path`: files, directories or globs; one that matches nothing is searched as text, and another dialect's escapes are pointed out) and
+  a name is defined and used, each use with the function it's in (`M.acquire > done`: a local one's owner too; several names share the answer's lines, identical results shown once).
+  `get_definition` gives a name's full source (a long class comes as its members' signatures; past 5 of a name, 3 and the rest's lines to pick from) and the definitions using it with the lines that do (`callers: true`: their source too, a long one's around the use, then every other line with the name, and that it's all of them when it is).
+  Both need a git repo and see new files that aren't ignored. Both prefer `foo`'s definition for `foo.name` (in Lua, also `M.name` in `foo.lua` or `foo/init.lua`), but look for `.name` uses on any receiver. `get_definition` labels alternatives.
+  Each takes several names or paths in one call. A single existing path can contain spaces; in a list or for a deleted file,
+  double-quote it (`"app config.lua":10-20 other.lua`). Both `find_symbol` and `search_code` accept `path`: files, directories or globs (`lua/` for just the plugin, `file:10` from line 10, `file:10-40` for that range).
+  `search_code` greps a Perl regex (one that matches nothing is searched as text, and another dialect's escapes are pointed out) and
   says which definition or doc section each match is in, with its lines (too many: some of every file, and the `path:<line>` to go on from); `review_changes` sums up the uncommitted changes as the
   definitions they touch, after the uses left to check: those of a definition whose signature changed or that is gone, but for the lines you changed
   (by name, so another's of the same name may be among them; a Lua local's only where it was in scope, a bare name's not in comments).

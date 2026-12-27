@@ -11,6 +11,8 @@
 -- "none,context,adaptive": no MCP, task-derived context alone, that context with fewer tools, and full MCP (no context).
 -- No delegation in this comparison. All four see the same fixtures. Include context preparation in elapsed time.
 -- An edit has no search tools in the arms that know the rule (acp.lua's bare): for the tools' share, ask for an older ref (83feb2c).
+-- An arm named after tools ("find_symbol", "find_symbol+review_changes"): only those of the work tree's and a line on each,
+-- even in an edit; there "now" is "none" again, so it isn't added. No delegation in them.
 -- $SEPAL_AGENTS_TASKS: a Lua file returning { repo = path, commit = ref (nil: HEAD), tasks = { … } }, tasks as below,
 -- to measure on another repo: find its answers with grep and by reading, not with sepal's tools.
 local model, runs, ref, only = arg[1] or "haiku", tonumber(arg[2]) or 3, arg[3] or "none,HEAD", arg[4] and vim.split(arg[4], ",")
@@ -62,6 +64,13 @@ nvim --clean -l check.lua]] },
     check = "! git grep -qw stat_bg && test $(git grep -ow stats_bg -- lua tests | wc -l) -eq 4" },
   { name = "signature", edit = "Goal: swap the first two parameters of delete_refs_bg in lua/sepal/git.lua (prefixes first, then root) and update every caller.",
     check = "git grep -q 'function M.delete_refs_bg(prefixes, root, cb)' && git grep -q 'git.delete_refs_bg(prefixes, root)' && ! git grep -q 'delete_refs_bg(root'" },
+  -- 19 uses in 5 files, some through M, many .find( that aren't it
+  { name = "order", edit = "Goal: swap the two parameters of find in lua/sepal/inbox.lua (id first, then root) and update every caller, tests included.",
+    check = [[git grep -q 'function M.find(id, root)' -- lua/sepal/inbox.lua && test $(git grep -ohE '(inbox|M)\.find\(' -- lua tests | wc -l) -eq 17]]
+      .. [[ && ! git grep -qE '(inbox|M)\.find\((root|e\.root|r\[1\]|work|vim\.b)' -- lua tests]] },
+  -- said without naming where
+  { name = "tries", edit = "Goal: when a file keeps changing while sepal works out what a land would do to the work tree, it gives up after 3 tries. Make it 5, wherever the code or its comments say it.",
+    check = "git grep -qE 'tries (>= 4|> 3)|tries \\+ 1 (>= 5|> 4)' -- lua/sepal/git.lua && ! git grep -q 'after 3 tries' -- lua && test $(git diff --name-only | wc -l) -eq 1" },
   -- independent but trivial: a subagent for each costs more than doing them
   { name = "easy", auto = true, edit = "Goal: three independent changes: M.MAX in lua/sepal/transport/mcp.lua goes from 60 to 70; M.TOTAL in the same file from 300 to 350;"
       .. " and the default of max_running in lua/sepal/init.lua from 3 to 5 (only there, not the docs).",
@@ -86,19 +95,24 @@ nvim --clean -l check.lua]] },
 }
 
 sh(("git clone -q '%s' '%s/base' && git -C '%s/base' checkout -q --detach %s"):format(REPO, T, T, COMMIT))
-local ARMS, experiment = {}, false
+local ARMS, experiment, alone = {}, false, false
+local USE = { outline_file = "outline_file for a directory, a long file or line ranges", find_symbol = "find_symbol for who uses a name",
+  get_definition = "get_definition to read a name (no search first)", search_code = "search_code for other text",
+  review_changes = "review_changes to find the uses left of a changed signature or a removed name" }
 for _, r in ipairs(vim.split(ref, ",", { trimempty = true })) do
   local context = r == "context" or r == "adaptive"
   if context then experiment = true end
-  local dir = (r == "solo" or r == "split" or r == "adaptive" or r == "full") and HERE or nil
+  local tools = vim.split(r, "+", { plain = true })
+  if not USE[tools[1]] then tools = nil else alone = true end
+  local dir = (tools or r == "solo" or r == "split" or r == "adaptive" or r == "full") and HERE or nil
   if not dir and r ~= "none" and not context then
     dir = T .. "/" .. r
     sh(("mkdir '%s' && git archive %s | tar -x -C '%s'"):format(dir, r, dir))
   end
-  ARMS[#ARMS + 1] = { name = r, dir = dir, context = context }
+  ARMS[#ARMS + 1] = { name = r, dir = dir, context = context, tools = tools }
 end
 if not experiment or not vim.iter(ARMS):any(function(a) return a.name == "full" end) then
-  ARMS[#ARMS + 1] = { name = experiment and "full" or "now", dir = HERE }
+  if not alone then ARMS[#ARMS + 1] = { name = experiment and "full" or "now", dir = HERE } end
 end
 
 -- what sepal of dir (nil: without the tools) tells an agent with the task; a check, as a real one has: without it, it tries to run
@@ -119,8 +133,12 @@ for _, a in ipairs(ARMS) do
   assert(not experiment or a.name ~= "split", "context comparison runs solo")
   a.notes = { q = notes(a.dir, "btw"), auto = notes(a.dir, "auto") }
   a.notes.edit, a.bare = notes(a.dir, "implement")
+  if a.tools then
+    local use = " Prefer the sepal tools to a grep and reading whole files: " .. table.concat(vim.tbl_map(function(t) return USE[t] end, a.tools), ", ") .. "; several names, paths or ranges in one call."
+    a.notes, a.bare = { q = plain.q .. use, edit = plain.edit .. use }, false
+  end
   local file = (a.dir or HERE) .. "/lua/sepal/context.lua"
-  if a.context or (not experiment and a.dir and a.name ~= "full" and not vim.env.SEPAL_MCP_TOOLS and vim.uv.fs_stat(file)) then a.lookup = dofile(file) end
+  if a.context or (not experiment and a.dir and a.name ~= "full" and not a.tools and not vim.env.SEPAL_MCP_TOOLS and vim.uv.fs_stat(file)) then a.lookup = dofile(file) end
 end
 vim.opt.rtp:prepend(HERE) -- sepal.delegate runs the subagents of every arm
 -- a subagent's asks: reads, edits and searches only, no command that could reach out of the clone
@@ -154,7 +172,8 @@ local function start(j, done)
   local context = symbol and lookup.find(wt, symbol)
   local adaptive = context and j.arm.name == "adaptive"
   local tools = adaptive and ("search_code,get_definition" .. (j.task.edit and ",review_changes" or ""))
-  local auto = not experiment and j.task.edit and j.arm.name ~= "solo" and (j.task.auto or j.task.split or j.arm.name == "split")
+  if j.arm.tools then tools = table.concat(j.arm.tools, ",") end
+  local auto = not experiment and not j.arm.tools and j.task.edit and j.arm.name ~= "solo" and (j.task.auto or j.task.split or j.arm.name == "split")
   local bare = j.task.edit and j.arm.bare -- as sepal does it: only delegate, or no server
   if bare then tools = "delegate" end
   if j.arm.dir and (not context or adaptive) and (not bare or auto) then

@@ -44,6 +44,24 @@ Edits, what the tools add to no MCP:
 
 To compare the tools' share of edits again use `none,83feb2c`: later refs apply the rule, as sepal does.
 
+### Each tool alone, Opus edits
+
+Dec 27, Opus 5.6, one tool per arm and a prompt naming only it. The four edits above plus two harder ones: `order` (swap a function's parameters, 17 matches in 5 files) and `tries` (a behavior described without saying where). 13 complete sets of six arms: `default` three times, the others twice. All 78 runs were right.
+
+| Tool | Runs that used it | Tokens vs no MCP | 95% interval | Cost change |
+|---|---:|---:|---:|---:|
+| `review_changes` | 4/13 | −0.8% | −9 to +9 | +1.5% |
+| `outline_file` | 2/13 | +6.5% | −4 to +16 | +1.5% |
+| `get_definition` | 5/13 | +7.5% | −4 to +19 | +2.4% |
+| `search_code` | 13/13 | +12.5% | +2 to +24 | +7.6% |
+| `find_symbol` | 11/13 | +17.3% | +11 to +24 | +11.1% |
+
+**None pays, so edits still get none.** Opus already finds and changes every use in 3 or 4 requests with `git grep` and `sed`; `find_symbol` and `search_code` add to that rather than replace it. `review_changes` ties: it was used in both `order` runs (−8.0% tokens) but not in either `tries` run (+19.9%, so chance). It's the one to measure again, on signature changes. Intervals resample the 13 sets. The plan's limit cut the batch short of four repetitions; one Lua repo.
+
+```sh
+nvim -l tests/mcp_agents.lua opus 4 none,review_changes signature,order,rename
+```
+
 ## Confirmation: the rule kept for btw
 
 Use C only when a short lookup succeeds, otherwise B. Three fresh repetitions of the same 14 questions (not 42 independent tasks), comparing the rule to both baselines. This tests prompt/tool choices through the CLI; the fake ACP tests cover the actual worktree and transport.

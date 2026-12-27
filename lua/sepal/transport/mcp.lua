@@ -185,11 +185,11 @@ local function outline(base, nlines, entries, from)
         out[#out + 1] = ("… %d more definitions: outline_file %s:%s for them"):format(#entries - i + 1, base, row)
         return table.concat(out, "\n")
       end
-      out[#out + 1], last = e, tonumber(finish) or tonumber(row)
+      out[#out + 1], last = e, math.max(last, tonumber(finish) or tonumber(row)) -- one inside another ends before it
     end
   end
   if nlines - last > 40 then
-    out[#out + 1] = ("end of outline; read the remaining lines: outline_file %s:%d-"):format(base, last + 1)
+    out[#out + 1] = ("no definition starts in the last %d lines, to read them: outline_file %s:%d-"):format(nlines - last, base, last + 1)
   end
   return table.concat(out, "\n")
 end
@@ -511,9 +511,10 @@ local ahead
 -- a capped list's order: the session's files, a definition's directory, other code, tests, docs (the end
 -- of a long answer is what an agent uses least, Liu et al. 2023 "Lost in the Middle")
 local DATA = { po = true, pot = true, lock = true, map = true, cache = true, snap = true, svg = true, csv = true } -- made, not written
+local function is_test(p) return p:find("%f[%w]tests?%f[%W]") or p:find("%f[%w]spec%f[%W]") or p:find("_test%.") or p:find("_spec%.") end
 local function rank(p, dirs)
   if seen[p] then return 0 end
-  if p:find("%f[%w]tests?%f[%W]") or p:find("%f[%w]spec%f[%W]") or p:find("_test%.") or p:find("_spec%.") then return 3 end
+  if is_test(p) then return 3 end
   if p:match("%.md$") or p:match("%.txt$") or p:find("^docs?/") then return 4 end
   if DATA[p:match("%.(%w+)$")] or p:find("%.min%.") or p:find("%-lock%.") then return 5 end
   return dirs[vim.fs.dirname(p)] and 1 or 2
@@ -613,11 +614,11 @@ end
 
 M.PARSED = 1500000 -- bytes of the files parsed to say it: about 0.3 s, an agent's next question costs more
 -- rows as lines, cut around word, each with the definition it's in. A shared path is said once;
--- past max, the rest's count by file (paged: and its first line)
+-- past max, the rest's count by file (paged: and its first line), and a file cut short says so
 local function placed(out, rows, word, max, paged)
-  local rest = {}
+  local rest, n = {}, {}
   if #rows > max then
-    local n, order, at = {}, {}, {}
+    local order, at = {}, {}
     for i = max + 1, #rows do
       local p = rows[i].path
       if not n[p] then n[p], at[p] = 0, rows[i].lnum; order[#order + 1] = p end
@@ -634,8 +635,10 @@ local function placed(out, rows, word, max, paged)
     local file = vim.fs.joinpath(M.cwd, path)
     local c = load(file)
     parsed = parsed + (c and #c.src or 0) -- cached or not: the answer mustn't follow the cache
-    if j > i then out[#out + 1] = path .. ":" end
-    local pre = j > i and "  " or path .. ":"
+    local cut_short, shown = n[path], j - i + 1
+    if cut_short then out[#out + 1] = ("%s (%d of %d):"):format(path, shown, shown + cut_short)
+    elseif shown > 1 then out[#out + 1] = path .. ":" end
+    local pre = (cut_short or shown > 1) and "  " or path .. ":"
     for k = i, j do
       local row, p, outer = rows[k]
       if c and parsed <= M.PARSED then p, outer = place_at(c, file, row.lnum, row.lnum) end
@@ -667,6 +670,21 @@ local function qualified(defs, name, word)
   end, defs)
 end
 
+-- the definitions that only name word again (local x = M.x, a test's M.x = stub) are uses when something else
+-- defines it: they'd bury it
+local function demote(defs, uses, word)
+  local w = "%f[%w_$]" .. vim.pesc(word)
+  local alias, stub = "^[^=(]*=%s*%S-" .. w .. "[;,]?%s*$", "^%s*[%w_.]+[.:]" .. vim.pesc(word) .. "%s*=[^=]"
+  local real, again = {}, {}
+  for _, d in ipairs(defs) do
+    table.insert((d.text:find(alias) or is_test(d.path) and d.text:find(stub)) and again or real, d)
+  end
+  if #real == 0 or #again == 0 then return defs end
+  vim.list_extend(uses, again)
+  table.sort(uses, function(a, b) return a.path < b.path or a.path == b.path and a.lnum < b.lnum end)
+  return real
+end
+
 local NEXT_PAGE = "search_code path:<line>"
 function M.symbols(name, args, of) -- of: the names asked at once, they share an answer's lines
   local word, why = word_of(name)
@@ -690,9 +708,9 @@ function M.symbols(name, args, of) -- of: the names asked at once, they share an
     uses = rest
   end
   local bare = 0
+  local exact = name ~= word and qualified(defs, name, word) or {}
+  defs = demote(#exact > 0 and exact or defs, uses, word)
   if name ~= word then -- M.land: x.land and x->land, not every land; none so: all of them
-    local exact = qualified(defs, name, word)
-    if #exact > 0 then defs = exact end
     local member = vim.tbl_filter(function(u) return u.text:find(use_of(word, true)) or u.text:find("->" .. word, 1, true) end, uses)
     if #member > 0 then
       bare, member.more = #uses - #member, uses.more
@@ -820,6 +838,22 @@ local function used_in(word, uses, shown, member)
   return "used in: " .. table.concat(names, ", ") .. (more and " … more: find_symbol " .. word or ""), at_of
 end
 
+-- the uses that can be of only's definitions of word, when other files define it too: its own, chat.add for
+-- chat.lua's, and, unless it's a Lua local or an M.add, those in files without a definition of their own
+local function uses_from(only, word, defs, uses)
+  local theirs, open = {}, false
+  for _, d in ipairs(defs) do
+    if d.path ~= only then theirs[d.path] = true
+    elseif not d.text:find("^%s*local ") and not d.text:find("%f[%w_$]M[.:]" .. vim.pesc(word) .. "%f[^%w_$-]") then open = true end
+  end
+  if not next(theirs) then return uses, 0 end
+  local module = vim.fs.basename((only:gsub("/init%.lua$", ".lua"))):gsub("%.%w+$", "")
+  local member = "%f[%w_$]" .. vim.pesc(module) .. "[\"'()%]]*[.:]" .. vim.pesc(word) .. "%f[^%w_$-]"
+  local own = vim.tbl_filter(function(u) return u.path == only or open and not theirs[u.path] or u.text:find(member) ~= nil end, uses)
+  own.more = uses.more
+  return own, #uses - #own
+end
+
 -- the full source of name's definitions: each as path:start-end, then its lines
 function M.definition(name, args)
   local word, why = word_of(name)
@@ -847,7 +881,7 @@ function M.definition(name, args)
     end
   end
   vim.list_extend(defs, #defs + #found == 0 and loose or found)
-  local other
+  local other, all = nil, defs
   if word ~= name and #defs > 0 then
     local exact = qualified(defs, name, word)
     if #exact > 0 then defs = exact
@@ -936,6 +970,8 @@ function M.definition(name, args)
     out[#out + 1] = ("%d more (path picks one):"):format(#rest)
     placed(out, rest, word, 10)
   end
+  local dropped = 0
+  if only then uses, dropped = uses_from(only, word, all, uses) end
   local callers, at = used_in(word, uses, shown, word ~= name)
   out[#out + 1] = callers
   local total = 0
@@ -963,6 +999,7 @@ function M.definition(name, args)
       out[#out + 1] = ("That is every line with %s in the repo, docs and tests too: no search needed."):format(word)
     end
   end
+  if dropped > 0 then out[#out + 1] = ("not listed: %d lines with %s, other files define it too: find_symbol %s"):format(dropped, word, word) end
   if uses.more then out[#out + 1] = "… more: " .. unexamined(uses) end
   return table.concat(out, "\n")
 end

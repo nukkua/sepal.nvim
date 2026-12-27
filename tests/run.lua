@@ -4127,7 +4127,9 @@ test("mcp across languages: ranges, signatures, C by its tree, no parser by keyw
   local longname = "M." .. ("x"):rep(90)
   put(dir .. "/p.lua", "function " .. longname .. "()\n  local s = 'text' .. table.concat(vim.tbl_map(function(x) return x end, xs))\nend\nfunction M.another() end\n" .. ("print(1)\n"):rep(120))
   eq(mcp.outline(dir), dir .. "/ (file lines: top-level names)\nd/\np.lua 124: " .. longname .. " …")
-  eq(mcp.outline(dir .. "/p.lua"), dir .. "/p.lua: 124 lines\n1-3: function " .. longname .. "()\n4: function M.another() end\nend of outline; read the remaining lines: outline_file " .. dir .. "/p.lua:5-")
+  eq(mcp.outline(dir .. "/p.lua"), dir .. "/p.lua: 124 lines\n1-3: function " .. longname .. "()\n4: function M.another() end\nno definition starts in the last 120 lines, to read them: outline_file " .. dir .. "/p.lua:5-")
+  put(dir .. "/p.lua", "function M.outer()\n  local function inner() end\n" .. ("  print(1)\n"):rep(120) .. "end\n")
+  eq(mcp.outline(dir .. "/p.lua"), dir .. "/p.lua: 123 lines\n1-123: function M.outer()\n  2: local function inner() end") -- outer's lines aren't left over
   -- a miss says what to ask next
   eq({ mcp.outline("lua/m.lua") }, { nil, "no such file: lua/m.lua; there is: m.lua" })
   put("b.bin", "a\0b")
@@ -4338,7 +4340,7 @@ test("mcp: ranges of lines, a cut search shows every file and goes on, near name
   mcp.TOTAL = 4
   eq(mcp.outline("a.lua:2-"), "a.lua:2-3\nhit 2\nhit 3\n… 2 more lines: outline_file a.lua:4-5")
   mcp.TOTAL, mcp.MAX = total, 3
-  eq(mcp.search("hit", {}), "a.lua:\n  1: hit 1\n  2: hit 2\nb.lua:2: hit b\n… more (path:<line> goes on from it): a.lua:3 (3)")
+  eq(mcp.search("hit", {}), "a.lua (2 of 5):\n  1: hit 1\n  2: hit 2\nb.lua:2: hit b\n… more (path:<line> goes on from it): a.lua:3 (3)")
   eq(mcp.search("hit", { path = "a.lua:3" }), "a.lua:\n  3: hit 3\n  4: hit 4\n  5: hit 5")
   mcp.MAX = max
   write("git.lua", "function M.stat_bg()", "end")
@@ -4374,6 +4376,31 @@ test("mcp: ranges of lines, a cut search shows every file and goes on, near name
   mcp.ROWS, mcp.cwd = rows, was
 end)
 
+test("mcp: a file's definition gets its own callers, an alias or a test's stub is a use", function()
+  local mcp = require("sepal.transport.mcp")
+  local was = mcp.cwd
+  local dir = vim.fs.joinpath(T, "mcpowners")
+  vim.fn.mkdir(dir .. "/tests", "p")
+  local function write(p, s) local f = assert(io.open(dir .. "/" .. p, "w")); f:write(s); f:close() end
+  vim.system({ "git", "init", "-q" }, { cwd = dir }):wait()
+  mcp.cwd = dir
+  write("chat.lua", "function M.put(id) end\n")
+  write("box.lua", "function M.put(e) end\n")
+  write("git.lua", "local function stat()\n  local put = 0\n  return put\nend\n")
+  write("use.lua", "local function a()\n  chat.put(1)\nend\nlocal function b()\n  box.put(2)\nend\nlocal function c()\n  require('x.chat').put(3)\nend\n")
+  eq(mcp.definition("put", { path = "chat.lua" }), "chat.lua:1-1\nfunction M.put(id) end\nused in: a (use.lua:2), c (use.lua:8)\nnot listed: 2 lines with put, other files define it too: find_symbol put")
+  -- no module to go by: the files that don't define it
+  write("p.py", "def pack(x):\n    return x\n")
+  write("q.py", "def pack(y):\n    return y\npack(1)\n")
+  write("r.py", "pack(2)\n")
+  eq(mcp.definition("pack", { path = "p.py", callers = true }):match("its other uses.*"), "its other uses:\nr.py:1: pack(2)\nnot listed: 1 lines with pack, other files define it too: find_symbol pack")
+  write("n.lua", "function M.tell(m) end\nlocal tell = require('n').tell\n")
+  write("tests/t.lua", "vim.tell = function() end\nvim.tell = tell\n")
+  eq(mcp.symbols("tell"), "defined:\nn.lua:1: function M.tell(m) end\nused (3):\nn.lua:2: local tell = require('n').tell\ntests/t.lua:\n  1: vim.tell = function() end\n  2: vim.tell = tell")
+  eq(mcp.symbols("vim.tell"):match("^defined:\ntests/t.lua:\n  1: ") ~= nil, true) -- asked for: all there is of it
+  mcp.cwd = was
+end)
+
 test("mcp: a Vue file's script, whose a nested use is, a C definition, data files last, an odd encoding", function()
   local mcp = require("sepal.transport.mcp")
   local was, short = mcp.cwd, mcp.SHORT
@@ -4391,7 +4418,7 @@ test("mcp: a Vue file's script, whose a nested use is, a C definition, data file
   for i = 1, 8 do po[i + 1] = 'msgid "E242: x' .. i .. '"' end
   write("a.po", table.concat(po, "\n") .. "\n")
   write("z.lua", "error('E242: x \\233\233')\nerror('E242: é')\n") -- its first line isn't UTF-8: only that one is converted
-  eq(mcp.search("E242", {}), "z.lua:\n  1: error('E242: x \\233é')\n  2: error('E242: é')\na.po:\n"
+  eq(mcp.search("E242", {}), "z.lua:\n  1: error('E242: x \\233é')\n  2: error('E242: é')\na.po (5 of 8):\n"
     .. '  2: msgid "E242: x1"\n  3: msgid "E242: x2"\n  4: msgid "E242: x3"\n  5: msgid "E242: x4"\n  6: msgid "E242: x5"\n… more (path:<line> goes on from it): a.po:7 (3)')
   -- its script's definitions at their lines in the file; a template's use is one too. CI has no TypeScript parser: keywords then
   write("v.vue", '<template>\n  <b @click="pay(1)" />\n</template>\n<script>\nexport default {\n  methods: {\n    pay(n) {\n      return n\n    },\n  },\n}\n</script>\n')

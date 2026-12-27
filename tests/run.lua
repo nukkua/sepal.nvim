@@ -4344,8 +4344,12 @@ test("mcp: paths with spaces, batched names, qualified misses and a partial symb
   eq(text("search_code", { pattern = "otherName" }):match("[^\n]+$"), "… more (path:<line> goes on from it): needle data.lua:62 (2)")
   eq(text("search_code", { pattern = "otherName", path = "needle data.lua:62" }), "needle data.lua:\n  62: otherName()\n  63: otherName()")
   eq(text("search_code", { pattern = "otherName", path = "needle data.lua:61-62" }), "needle data.lua:\n  61: otherName()\n  62: otherName()")
+  -- a name with a qualifier and no definition; a path:line for a name
+  eq(text("find_symbol", { name = "x.otherName", path = "needle data.lua:61-61" }), "used (1):\nneedle data.lua:61: otherName()")
+  eq(text("find_symbol", { name = "a.txt:999999" }), "a.txt:999999: a line, not a name: outline_file path:<line> reads it")
   put("early.txt", "needle\nneedle\n")
   mcp.ROWS = 1
+  eq(text("find_symbol", { name = "x.otherName", code = true }), "used (1):\nneedle data.lua:2: otherName()\n… more: 61 matches not examined; narrow with search_code")
   eq(text("find_symbol", { name = "otherName", path = '"needle data.lua":61-61' }), "used (1):\nneedle data.lua:61: otherName()")
   eq(mcp.definition("needle", { path = "needle data.lua" }), def .. "\n… more: 2 matches not examined; narrow with search_code")
   mcp.cwd, mcp.ROWS = was, rows

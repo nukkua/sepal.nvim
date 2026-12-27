@@ -633,10 +633,16 @@ local function unexamined(uses)
   return ("%d matches not examined; narrow with search_code"):format(uses.more)
 end
 
+-- the rows f keeps: vim.tbl_filter also goes through a list's fields (uses.more), which aren't rows
+local function keep(f, rows)
+  return vim.tbl_filter(f, vim.list_slice(rows))
+end
+
 -- the word of a name (M.foo: foo), or nil and why it isn't one
 local function word_of(name)
   local word = name:match("^[%w_.:$-]+[?!]?$") and last_word(name)
   if not word or not word:find("[%w_]") then return nil, "a name: letters, digits, _ . : $ - (one identifier, not a pattern)" end
+  if name:find("[^:]:%d+$") then return nil, name .. ": a line, not a name: outline_file path:<line> reads it" end
   return word
 end
 
@@ -816,7 +822,7 @@ function M.symbols(name, args, of) -- of: the names asked at once, they share an
   if not defs then return nil, uses end
   local all = #defs + #uses
   if args.code and not want.docs then
-    local function code(rows) return vim.tbl_filter(function(x) return not is_doc(x.path) end, rows) end
+    local function code(rows) return keep(function(x) return not is_doc(x.path) end, rows) end
     local more = uses.more
     defs, uses = code(defs), code(uses)
     uses.more = more
@@ -843,7 +849,7 @@ function M.symbols(name, args, of) -- of: the names asked at once, they share an
   local exact = name ~= word and qualified(defs, name, word) or {}
   defs = demote(#exact > 0 and exact or defs, uses, word)
   if name ~= word then -- M.land: x.land and x->land, not every land; none so: all of them
-    local member = vim.tbl_filter(function(u) return u.text:find(use_of(word, true)) end, uses)
+    local member = keep(function(u) return u.text:find(use_of(word, true)) end, uses)
     if #member > 0 then
       bare, member.more = #uses - #member, uses.more
       uses = member
@@ -990,7 +996,7 @@ local function uses_from(mine, word, defs, uses)
     local module = vim.fs.basename((p:gsub("/init%.lua$", ".lua"))):gsub("%.%w+$", "")
     members[#members + 1] = "%f[%w_$]" .. vim.pesc(module) .. "[\"'()%]]*[.:]" .. whole(word)
   end
-  local own = vim.tbl_filter(function(u)
+  local own = keep(function(u)
     return mine[u.path] or open and not theirs[u.path] or vim.iter(members):any(function(m) return u.text:find(m) ~= nil end)
   end, uses)
   own.more = uses.more
@@ -1153,7 +1159,7 @@ function M.definition(name, args)
   end
   if type(args) == "table" and args.callers then -- docs, strings, top-level uses, a big file's: unsaid, the agent searches again
     local pat = use_of(word, true)
-    local left = vim.tbl_filter(function(u)
+    local left = keep(function(u)
       for _, s in ipairs(shown) do if s[4] and s[1] == u.path and s[2] <= u.lnum and u.lnum <= s[5] then return false end end
       return word == name or u.text:find(pat) ~= nil
     end, uses)

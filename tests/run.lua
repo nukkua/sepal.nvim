@@ -4137,6 +4137,10 @@ test("mcp across languages: ranges, signatures, C by its tree, no parser by keyw
   eq(mcp.symbols("inne"), "inne: not found in the repo; near it: inner")
   eq({ mcp.symbols("-") }, { nil, "a name: letters, digits, _ . : $ - (one identifier, not a pattern)" })
   eq(mcp.definition("schedule"), "schedule: no definition found, 1 lines with it: find_symbol schedule") -- a call with a callback isn't one
+  -- A Go method after too many uses to parse: don't send the agent back to grep.
+  put("server.go", "package server\n" .. ("// See Server.Serve\n"):rep(41) .. "func (s *Server) Serve() {}\n")
+  eq(mcp.definition("Serve", { path = "server.go" }):match("^[^\n]+"), "server.go:43-43")
+  os.remove(work .. "/server.go")
   -- a long definition made of definitions: their signatures; one inside one shown in full: not again; past 5: by their place
   local big = { "local function big()" }
   for _, n in ipairs({ "one", "two" }) do

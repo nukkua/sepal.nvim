@@ -1,10 +1,10 @@
 -- nvim -l tests/mcp_agents.lua [model] [runs] [arms] [tasks]  (from the repo root; it spends real tokens: about
--- $0.003 a run with haiku, 81 runs by default). arms and tasks are comma-separated: "none,HEAD" "rename,fix"
+-- $0.003 a run with haiku, 135 runs by default). arms and tasks are comma-separated: "none,HEAD" "rename,fix"
 -- sepal's MCP tools as real agents use them: Claude Code gets tasks with a known answer about a fixed commit of
 -- this repo, with no MCP ("none"), with the server and prompt of a git ref (HEAD: the last commit's) and with the work tree's ("now").
 -- Prints what each arm costs and gets right: a change to the tools is a gain when "now" costs less and is right
 -- as often. tests/mcp_bench.lua measures the answers alone, for free. $SEPAL_AGENTS_LOG: a directory that keeps each run's events.
--- An edit may delegate (sepal.delegate), its subagents run by claude-agent-acp: their cost is in "cost", "subs" counts them, but
+-- Ordinary edits run solo unless the arm is split. Tasks marked auto or with a split may delegate: their cost is in "cost", "subs" counts them, but
 -- "tokens" is only the caller's (ACP doesn't tell theirs): for "easy" and "parts", compare cost and seconds instead.
 -- arms solo and split: the work tree's too, one never given delegate, the other told to use it (a task's split): when each is better
 -- (tests/split_tasks.lua). "": only the work tree's.
@@ -60,11 +60,11 @@ nvim --clean -l check.lua]] },
   { name = "signature", edit = "Goal: swap the first two parameters of delete_refs_bg in lua/sepal/git.lua (prefixes first, then root) and update every caller.",
     check = "git grep -q 'function M.delete_refs_bg(prefixes, root, cb)' && git grep -q 'git.delete_refs_bg(prefixes, root)' && ! git grep -q 'delete_refs_bg(root'" },
   -- independent but trivial: a subagent for each costs more than doing them
-  { name = "easy", edit = "Goal: three independent changes: M.MAX in lua/sepal/transport/mcp.lua goes from 60 to 70; M.TOTAL in the same file from 300 to 350;"
+  { name = "easy", auto = true, edit = "Goal: three independent changes: M.MAX in lua/sepal/transport/mcp.lua goes from 60 to 70; M.TOTAL in the same file from 300 to 350;"
       .. " and the default of max_running in lua/sepal/init.lua from 3 to 5 (only there, not the docs).",
     check = "grep -q '^M.MAX = 70' lua/sepal/transport/mcp.lua && grep -q '^M.TOTAL = 350' lua/sepal/transport/mcp.lua && grep -q 'max_running = 5,' lua/sepal/init.lua" },
   -- independent and sizable
-  { name = "parts", edit = "Goal: three new, unrelated, pure Lua modules, each with all its edge cases handled. lua/sepal/csv.lua: parse(s) returns a list of rows,"
+  { name = "parts", auto = true, edit = "Goal: three new, unrelated, pure Lua modules, each with all its edge cases handled. lua/sepal/csv.lua: parse(s) returns a list of rows,"
       .. " each a list of strings, per RFC 4180 (quoted fields with commas, newlines and doubled quotes, CRLF or LF, a last newline adds no row), and format(rows), its inverse."
       .. " lua/sepal/semver.lua: compare(a, b) returns -1, 0 or 1 per SemVer 2.0.0 precedence (prereleases, build metadata ignored), and satisfies(v, range) for space-separated"
       .. " comparators with >=, >, <, <=, =, ^ and ~. lua/sepal/template.lua: render(s, data) replaces {{a.b}} with data's value (missing: empty), {{#list}}...{{/list}} once per item,"
@@ -103,7 +103,7 @@ local function notes(dir, kind)
 end
 
 local jobs, results = {}, {}
-for _, a in ipairs(ARMS) do a.notes = { q = notes(a.dir, "btw"), edit = notes(a.dir, a.name == "solo" and "implement" or "auto") } end
+for _, a in ipairs(ARMS) do a.notes = { q = notes(a.dir, "btw"), edit = notes(a.dir, "implement"), auto = notes(a.dir, "auto") } end
 vim.opt.rtp:prepend(HERE) -- sepal.delegate runs the subagents of every arm
 -- a subagent's asks: reads, edits and searches only, no command that could reach out of the clone
 local SAFE = { "git grep", "git diff", "git status", "grep", "rg", "ls", "cat", "head", "tail", "wc" }
@@ -114,12 +114,15 @@ local function answer(ev)
   for _, o in ipairs(ev.options) do if o.kind == (safe and "allow_once" or "reject_once") then return ev.respond(o.id) end end
   ev.respond()
 end
--- the arms in turns: one after another, the last finds the others' prompt cached and looks cheaper
+-- Rotate the first arm: always going last can make one look cheaper on a warm prompt cache.
 for i = 1, runs do
   for _, t in ipairs(TASKS) do
-    for _, a in ipairs((not only or vim.tbl_contains(only, t.name)) and ARMS or {}) do jobs[#jobs + 1] = { arm = a, task = t, i = i } end
+    if not only or vim.tbl_contains(only, t.name) then
+      for k = 1, #ARMS do jobs[#jobs + 1] = { arm = ARMS[(k + i - 2) % #ARMS + 1], task = t, i = i } end
+    end
   end
 end
+assert(#jobs > 0, "no benchmark tasks selected")
 
 local function start(j, done)
   local name = ("%s-%s-%d"):format(j.arm.name:gsub("%W", "_"), j.task.name, j.i)
@@ -127,9 +130,10 @@ local function start(j, done)
   if j.task.edit then sh(("cp -r --reflink=auto '%s/base' '%s'"):format(T, wt)) end
   if j.task.setup then sh(j.task.setup, wt) end
   local servers, stop, costs = vim.empty_dict(), nil, {} -- costs: subagent's worktree -> its cost so far
+  local auto = j.task.edit and j.arm.name ~= "solo" and (j.task.auto or j.task.split or j.arm.name == "split")
   if j.arm.dir then
     servers.sepal = { command = vim.v.progpath, args = { "--clean", "-l", j.arm.dir .. "/lua/sepal/transport/mcp.lua", wt }, env = { SEPAL_RTP = vim.o.runtimepath } }
-    if j.task.edit and j.arm.name ~= "solo" then
+    if auto then
       local socket = vim.fn.tempname()
       servers.sepal.env.SEPAL_DELEGATE = socket
       stop = require("sepal.delegate").listen(socket, { root = wt, cwd = wt, model = model, agent = { cmd = { "claude-agent-acp" }, mode = "acceptEdits" },
@@ -146,24 +150,30 @@ local function start(j, done)
   vim.system({ "claude", "-p", "--model", model, "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--strict-mcp-config",
     "--mcp-config", vim.json.encode({ mcpServers = servers }), "--disable-slash-commands", "--no-session-persistence", "--permission-mode", j.task.edit and "acceptEdits" or "default",
     "--tools", "Read,Edit,Write,Bash", "--allowedTools", allowed, "--max-budget-usd", "1" },
-    { cwd = wt, text = true, timeout = 600000, stdin = (j.task.q or j.task.edit) .. (j.arm.name == "split" and "\n" .. (j.task.split or "Call sepal's delegate, a task per part.") or "") .. "\n" .. j.arm.notes[j.task.q and "q" or "edit"] }, function(out)
+    { cwd = wt, text = true, timeout = 600000, stdin = (j.task.q or j.task.edit) .. (j.arm.name == "split" and "\n" .. (j.task.split or "Call sepal's delegate, a task per part.") or "") .. "\n" .. j.arm.notes[j.task.q and "q" or auto and "auto" or "edit"] }, function(out)
     vim.schedule(function()
       if stop then stop() end
-      local r = { arm = j.arm.name, task = j.task.name, secs = (vim.uv.now() - t0) / 1000, subs = 0, calls = 0, bytes = 0, cost = 0, tokens = 0, turns = 0, out = 0, used = {} }
+      local r = { arm = j.arm.name, task = j.task.name, group = j.task.q and "questions" or "edits", secs = (vim.uv.now() - t0) / 1000, subs = 0, calls = 0, bytes = 0, cost = 0, tokens = 0, requests = 0, out = 0, used = {} }
+      local messages = {} -- parallel calls share one model request, not necessarily one Claude Code turn
       for l in (out.stdout or ""):gmatch("[^\n]+") do
         local ok, m = pcall(vim.json.decode, l, { luanil = { object = true, array = true } })
+        local id = ok and m.type == "assistant" and m.message and m.message.id
+        if id and not messages[id] then messages[id], r.requests = true, r.requests + 1 end
         for _, c in ipairs(ok and m.message and type(m.message.content) == "table" and m.message.content or {}) do
           if c.type == "tool_use" then r.calls = r.calls + 1; r.used[#r.used + 1] = c.name:gsub("^mcp__sepal__", "") end
           if c.type == "tool_result" then r.bytes = r.bytes + (type(c.content) == "string" and #c.content or #vim.json.encode(c.content or "")) end
         end
         if ok and m.type == "result" then
           local u = m.usage or {}
-          r.reply, r.cost, r.turns, r.out = m.result, m.total_cost_usd or 0, m.num_turns or 0, u.output_tokens or 0
+          r.reply, r.cost, r.out = m.result, m.total_cost_usd or 0, u.output_tokens or 0
           r.tokens = (u.input_tokens or 0) + (u.cache_creation_input_tokens or 0) + (u.cache_read_input_tokens or 0) + r.out
           r.error = m.is_error
         end
       end
-      for _, c in pairs(costs) do r.subs, r.cost = r.subs + 1, r.cost + c end
+      for _, c in pairs(costs) do
+        if c == 0 then r.unpriced = true end
+        r.subs, r.cost = r.subs + 1, r.cost + c
+      end
       r.right = r.reply ~= nil and not r.error
       for _, w in ipairs(j.task.has or {}) do
         r.right = r.right and vim.iter(type(w) == "table" and w or { w }):any(function(x) return r.reply:find(x) ~= nil end)
@@ -191,19 +201,39 @@ local function more()
   if jobs[nextjob] then start(jobs[nextjob], function() left = left - 1; more() end) end
 end
 for _ = 1, 5 do more() end -- at once: they wait on the API, about 300 MB each, and so does each subagent
-vim.wait(3600000, function() return left == 0 end, 100)
+assert(vim.wait(3600000, function() return left == 0 end, 100), "incomplete benchmark")
 
-print(("\n%-10s %-10s %7s %9s %6s %8s %8s %8s %6s %5s"):format("task", "arm", "right", "tokens", "calls", "answers", "output", "cost", "secs", "subs"))
-local function row(task, arm)
-  local n, s = 0, { right = 0, tokens = 0, calls = 0, bytes = 0, out = 0, cost = 0, secs = 0, subs = 0 }
+print(("\n%-10s %-10s %7s %9s %5s %6s %8s %8s %8s %6s %5s"):format("task", "arm", "right", "tokens", "reqs", "calls", "answers", "output", "cost", "secs", "subs"))
+local function row(task, arm, group)
+  local n, s = 0, { right = 0, tokens = 0, requests = 0, calls = 0, bytes = 0, out = 0, cost = 0, secs = 0, subs = 0 }
+  local complete = true
   for _, r in ipairs(results) do
-    if r.arm == arm and (not task or r.task == task) then
+    if r.arm == arm and (not task or r.task == task) and (not group or r.group == group) then
       n = n + 1
+      if r.tokens == 0 or r.cost == 0 or r.unpriced or r.error then complete = false end
       for k in pairs(s) do s[k] = s[k] + (k == "right" and (r.share or r.right and 1 or 0) or k ~= "right" and r[k]) end
     end
   end
-  if n > 0 then print(("%-10s %-10s %4.1f/%-2d %9.0f %6.1f %8.0f %8.0f  $%.5f %6.0f %5.1f"):format(task or "all", arm, s.right, n, s.tokens / n, s.calls / n, s.bytes / n, s.out / n, s.cost / n, s.secs / n, s.subs / n)) end
+  if n == 0 then return end
+  print(("%-10s %-10s %4.1f/%-2d %9.0f %5.1f %6.1f %8.0f %8.0f  $%.5f %6.0f %5.1f"):format(task or group or "all", arm, s.right, n, s.tokens / n, s.requests / n, s.calls / n, s.bytes / n, s.out / n, s.cost / n, s.secs / n, s.subs / n))
+  s.complete = complete
+  return s
 end
 for _, t in ipairs(TASKS) do for _, a in ipairs(ARMS) do row(t.name, a.name) end end
-for _, a in ipairs(ARMS) do row(nil, a.name) end
+local function compare(group)
+  local totals = {}
+  for _, a in ipairs(ARMS) do totals[a.name] = row(nil, a.name, group) end
+  local base, now = totals.none, totals.now
+  if not base or not now then return end
+  if not base.complete or not now.complete then print("  no comparison: failed run or missing usage"); return end
+  local tokens = now.subs > 0 and "caller tokens" or "tokens"
+  local half = now.cost <= base.cost / 2 and now.right > 0 and now.right >= base.right
+  print(("  now vs none: $%.5f vs $%.5f total (%+.1f%%), %s %+.1f%%; half cost without losing accuracy: %s"):format(
+    now.cost, base.cost, 100 * (now.cost / base.cost - 1), tokens, 100 * (now.tokens / base.tokens - 1), half and "yes" or "no"))
+end
+if vim.iter(results):any(function(r) return r.group ~= results[1].group end) then
+  compare("questions")
+  compare("edits")
+end
+compare()
 vim.fn.delete(T, "rf")

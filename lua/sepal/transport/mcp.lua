@@ -470,6 +470,7 @@ local DEFINES = { "function", "def", "class", "fn", "func", "struct", "type", "i
   "local", "const", "let", "var", "module", "macro" }
 local function defines(text, name)
   local e = whole(name, "%w_")
+  if text:find("^%s*func%s*%b()%s*" .. e .. "%s*%(") then return true end -- Go receiver before the name
   for _, k in ipairs(DEFINES) do
     if text:find(k, 1, true) and text:find("%f[%w_]" .. k .. "%f[^%w_][%w_%s.:*&]-%f[%w_]" .. e) then return true end
   end
@@ -827,7 +828,7 @@ function M.symbols(name, args, of) -- of: the names asked at once, they share an
     return word .. ": not found in the repo" .. near(word)
   end
   defs = genuine(defs, uses, word)
-  if #defs == 0 then -- a C function, a Go method: no keyword before the name, its tree says it's one
+  if #defs == 0 then -- a C function: no keyword before the name, its tree says it's one
     local parsed, rest = 0, { more = uses.more }
     for _, u in ipairs(uses) do
       local file = vim.fs.joinpath(M.cwd, u.path)
@@ -1010,7 +1011,7 @@ function M.definition(name, args)
   if not defs then return nil, uses end
   local lines_with = #defs + #uses + (uses.more or 0)
   defs = genuine(defs, uses, word, only)
-  -- the definitions defines() can't see (a C function, a Go method: no keyword before the name): the lines a
+  -- the definitions defines() can't see (a C function: no keyword before the name): the lines a
   -- definition node named word starts on; without any, one assigned to the word (greet = function)
   local found, loose, checked = {}, {}, 0
   for _, u in ipairs(uses) do

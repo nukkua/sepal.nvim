@@ -21,7 +21,10 @@ local function call(name, args)
   return text
 end
 
-local files = vim.split(vim.system({ "git", "ls-files" }, { cwd = mcp.cwd, text = true }):wait().stdout or "", "\n", { trimempty = true })
+local tracked = vim.system({ "git", "ls-files", "-z" }, { cwd = mcp.cwd }):wait()
+assert(tracked.code == 0, tracked.stderr)
+local files = vim.split(tracked.stdout, "\0", { plain = true, trimempty = true })
+assert(#files > 0 and max > 0, "no tracked files to benchmark")
 math.randomseed(1) -- the same files every run: a change to the tools is what moves the numbers
 while #files > max do table.remove(files, math.random(#files)) end
 local outlined, of, names = 0, 0, {}
@@ -30,17 +33,24 @@ for _, f in ipairs(files) do
   local text = call("outline_file", { path = f })
   if st and st.type == "file" and text:match("^[^\n]*: %d+ lines\n") then -- an outline, not a short file whole
     outlined, of = outlined + #text, of + st.size
-    for row, name in text:gmatch("\n%s*(%d+)[%d-]*: [%a ]-%f[%a]f[unctio]+ ([%a_][%w_.:]*)%(") do names[#names + 1] = { name, f, row } end
-    for row, name in text:gmatch("\n%s*(%d+)[%d-]*: ([%a_][%w_.]*) = function%(") do names[#names + 1] = { name, f, row } end
+    for row, line in text:gmatch("\n *(%d+)[%d-]*: ([^\n]+)") do
+      local name = line:match("^[%a ]-%f[%a]f[unctio]+ ([%a_][%w_.:]*)%s*[(<%[]") -- function, func, fn
+        or line:match("^func %b() ([%a_][%w_]*)%(") -- Go method
+        or line:match("^[%a ]-%f[%a]def ([%a_][%w_]*)%(")
+        or line:match("^([%a_][%w_.]*) = function%(")
+      if name then names[#names + 1] = { name, f, row } end
+    end
   end
 end
-local found, asked, bytes, missed = 0, 0, 0, {}
+local found, asked, bytes, missed, narrowed = 0, 0, 0, {}, 0
 for i = 1, #names, math.max(1, math.floor(#names / 400)) do
   local name, f, row = unpack(names[i])
   local text = call("get_definition", { name = name, path = f })
   if not text:find("\n") and text:find("unchanged since your last", 1, true) then text = call("get_definition", { name = name, path = f }) end
   asked, bytes = asked + 1, bytes + #text
-  if text:find(("%s:%s-"):format(f, row), 1, true) or text:find(("  %s: "):format(row), 1, true) then found = found + 1
+  local at = ("%s:%s-"):format(f, row)
+  if text:find(at, 1, true) or text:find(("  %s: "):format(row), 1, true) then found = found + 1
+  elseif vim.startswith(call("get_definition", { name = name, path = at .. row }), at) then narrowed = narrowed + 1
   else missed[#missed + 1] = ("%s %s:%s"):format(name, f, row) end
   if i % 5 == 0 then call("find_symbol", { name = name }); call("search_code", { pattern = vim.pesc(name) .. "\\(" }) end
 end
@@ -53,7 +63,8 @@ end
 
 print(("%s: %d files, %d calls, %d errors, %d over the cap, %d slower than 150 ms"):format(vim.fs.basename(mcp.cwd), #files, n, #errors, #over, #slow))
 print(("outline_file    %.1f%% of its files' bytes (%d of %d)"):format(100 * outlined / math.max(1, of), outlined, of))
-print(("get_definition  %d of %d outlined functions found at their line, %d bytes each"):format(found, asked, bytes / math.max(1, asked)))
+print(("get_definition  %d of %d outlined functions found at their line, %d bytes each; %d more by line range"):format(found, asked, bytes / math.max(1, asked), narrowed))
+if asked == 0 then print("  no function lookups tested") end
 for what, list in pairs({ error = errors, ["over the cap"] = over, slow = slow, ["not found"] = missed }) do
   for i = 1, math.min(#list, 10) do print(("  %s: %s"):format(what, list[i])) end
 end

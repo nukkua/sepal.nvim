@@ -4036,7 +4036,7 @@ test("every ACP session gets sepal's MCP server: outline and symbols", function(
   eq(got, { "sepal", "g.lua: 6 lines, short: all of it\n1: local M = {}\n2: function M.greet(name)\n3:   return name\n4: end\n5: local x = M.greet(1)\n6: return M",
     "defined:\ng.lua:2: function M.greet(name)\nused (1):\ng.lua:5: local x = M.greet(1)", "no such file: nope.lua",
     "g.lua:2-4\nfunction M.greet(name)\n  return name\nend", "greet: no definition in nope.lua; defined at: g.lua:2",
-    "nope: not found in the repo\n\ndefined:\ng.lua:\n  1: local M = {}\n  2: function M.greet(name)\nused (2):\ng.lua:\n  5: local x = M.greet(1)\n  6: return M" })
+    "nope: not found in the repo\n\nM:\ndefined:\ng.lua:\n  1: local M = {}\n  2: function M.greet(name)\nused (2):\ng.lua:\n  5: local x = M.greet(1)\n  6: return M" })
 end)
 
 test("mcp definition: a node that starts on the line, misses, a call's cap", function()
@@ -4111,8 +4111,8 @@ test("mcp across languages: ranges, signatures, C by its tree, no parser by keyw
   eq(mcp.definition("f"), "m.zzz:6-7\ndef f(x):\n    return x")
   mcp.SHORT = short
   -- a directory: its directories' file counts, its files' lines and top-level names
-  eq(mcp.outline("."), "./ (file lines: top-level names)\nsub/ 2 files\na.txt 3\nm.c 7: item add main\nm.lua 12: M.run M.stop\nm.zzz 7: A f")
-  eq(mcp.outline("sub/"), "sub/ (file lines: top-level names)\ndeep/ 1 file\ny.txt 1")
+  eq(mcp.outline("."), "./ (file lines: top-level names)\nsub/ 2 files: deep/x.txt y.txt\na.txt 3\nm.c 7: item add main\nm.lua 12: M.run M.stop\nm.zzz 7: A f")
+  eq(mcp.outline("sub/"), "sub/ (file lines: top-level names)\ndeep/ 1 file: x.txt\ny.txt 1")
   local dir = T .. "/plain"
   vim.fn.mkdir(dir .. "/d", "p")
   put(dir .. "/p.lua", "local function p() end\n")
@@ -4225,6 +4225,16 @@ test("mcp: search_code says where a match is, review_changes the uses an edit le
   eq(text("search_code", { pattern = "run here", path = "*.md" }), "n.md:4 in ## Two (3): M.run here")
   eq(text("search_code", { pattern = "gone(", path = "u.lua" }), "not a regex, searched as text\nu.lua:3 in user (2-5): M.gone()")
   eq({ text("search_code", { pattern = "nowhere" }), text("search_code", { pattern = "x", path = "lua/u.lua" }) }, { "no line matches", "no such file: lua/u.lua; there is: u.lua" })
+  -- another dialect's escapes, a call's text: said, not a bare miss
+  eq({ text("search_code", { pattern = "M%.nowhere" }), text("search_code", { pattern = "nowhere\\|never" }) },
+    { "no line matches; it's a Perl regex: \\ escapes, not %", "no line matches; it's a Perl regex: | is or, \\b a word's edge (\\| \\< \\> are plain characters)" })
+  eq(text("search_code", { pattern = "M.run(1, 2)" }), "no line matches the regex, searched as text\nu.lua:4 in user (2-5): return M.run(1, 2)")
+  -- M.run: not every run; a name without such uses keeps them all
+  eq(mcp.symbols("M.run"), "defined:\nm.lua:2: function M.run(a, b)\nu.lua:6: local run = 1\nused (2):\nn.md:4 in ## Two (3): M.run here\nu.lua:4 in user (2-5): return M.run(1, 2)")
+  write("w.lua", "run()\n")
+  eq(mcp.symbols("M.run"):match("[^\n]+$"), "not listed: 1 lines with run but no .run: find_symbol run")
+  eq(mcp.symbols("M.mine"):match("used.*$"), "used (1):\nm.lua:17: mine()")
+  os.remove(dir .. "/w.lua")
   mcp.MAX = 1
   eq(text("search_code", { pattern = "M\\.gone" }):match("[^\n]+$"), "… more (path:<line> goes on from it): u.lua:3 (1)")
   mcp.MAX = max
@@ -4287,8 +4297,8 @@ test("mcp: paths with spaces, batched names, qualified misses and a partial symb
   eq(text("get_definition", { name = "needle", path = "./needle data.lua" }), def)
   eq(text("get_definition", { name = "M.needle", path = "needle data.lua" }), "no M.needle. Others named needle:\n" .. def)
   local both = text("find_symbol", { name = "needle otherName" })
-  eq(both:match("^(.-)\n\n"), text("find_symbol", { name = "needle" })) -- the path isn't a use
-  eq(both:match("[^\n]+$"), "… more (search_code path:<line>): needle data.lua:62 (2)")
+  eq(both:match("^(.-)\n\n"), "needle:\n" .. text("find_symbol", { name = "needle" })) -- the path isn't a use
+  eq({ both:match("\n\n([^\n]+)"), both:match("[^\n]+$") }, { "otherName:", "… more (search_code path:<line>): needle data.lua:32 (32)" }) -- they share the lines
   eq(text("search_code", { pattern = "otherName" }):match("[^\n]+$"), "… more (path:<line> goes on from it): needle data.lua:62 (2)")
   eq(text("search_code", { pattern = "otherName", path = "needle data.lua:62" }), "needle data.lua:\n  62: otherName()\n  63: otherName()")
   put("early.txt", "needle\nneedle\n")

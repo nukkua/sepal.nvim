@@ -200,10 +200,13 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              lists its markdown headings or vimdoc tags; past 200
              entries it gives the `path:<line>` to continue from),
              gives the lines of `path:10-40,90-120` and maps a directory: its files with their line counts
-             and top-level names,
+             and top-level names, its directories with their
+             files' names when they fit a line,
              `find_symbol` where a name is defined and used, each
              use with the function it's in (`M.acquire > done`:
-             a local one's owner too),
+             a local one's owner too; `M.name`: only the
+             `.name` uses, the others counted; several names
+             share the answer's lines),
              `get_definition` a name's source (`M.name` prefers
              `M`'s and labels alternatives) and the definitions
              using it with the lines that do
@@ -217,7 +220,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              can contain spaces; in a list or for a deleted file,
              double-quote it (`"app config.lua":10-20 other.lua`).
              `search_code` greps a
-             Perl regex (`path`: files, directories or globs) and
+             Perl regex (`path`: files, directories or globs; one
+             that matches nothing is searched as text, and another
+             dialect's escapes are pointed out) and
              says which definition or doc section each match is
              in, with its lines (too many: some of every file, and
              the `path:<line>` to go on from). `review_changes` sums up the

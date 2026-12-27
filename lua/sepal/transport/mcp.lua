@@ -13,6 +13,8 @@
 local M = {}
 M.MAX = 60 -- lines of an answer: past it, a count of the rest
 M.BODY = 150 -- lines of a definition shown in full: a cut one costs the agent another read
+M.AROUND = 60 -- lines of matches with context: past it, only the matches (hidden ones, the agent asked again)
+M.WHOLE = 4000 -- bytes of a search's long lines shown whole: a cut one costs the agent a read
 M.CALLER = 40 -- lines of a caller shown in full: past it, half that around the use
 M.SHORT = 120 -- lines of a file outline answers with its source: about an outline and a read of it, a turn less
 M.OUTLINE = 200 -- entries of an outline: past it, the line to continue from
@@ -695,8 +697,9 @@ end
 
 M.PARSED = 1500000 -- bytes of the files parsed to say it: about 0.3 s, an agent's next question costs more
 -- rows as lines, cut around word, each with the definition it's in. A shared path is said once;
--- past max, the rest's count by file (paged: and its first line), and a file cut short says so. around: that many lines before and after each too
-local function placed(out, rows, word, max, paged, around)
+-- past max, the rest's count by file (paged: and its first line), and a file cut short says so. around: that many lines before and after each too, while M.AROUND has room
+-- room: the bytes of rows past 120 characters to show whole before cutting them
+local function placed(out, rows, word, max, paged, around, room)
   local rest, n = {}, {}
   if #rows > max then
     local order, at = {}, {}
@@ -727,6 +730,7 @@ local function placed(out, rows, word, max, paged, around)
     end
     for k = i, j do
       local row, p, outer = rows[k]
+      local near = around and c and k * (2 * around + 2) <= M.AROUND
       if c and parsed <= M.PARSED then p, outer = place_at(c, file, row.lnum, row.lnum) end
       local where = ""
       if p and p.first ~= row.lnum then -- on its first line: the line says it
@@ -734,9 +738,11 @@ local function placed(out, rows, word, max, paged, around)
           .. (p == at_last and "" or (" (%d%s)"):format(p.first, p.last and "-" .. p.last or ""))
         at_last = p
       end
-      if around and c then last = math.max(last, row.lnum - around - 1); lines_to(row.lnum - 1) end
-      out[#out + 1] = ("%s%d%s: %s"):format(pre, row.lnum, where, about(row.text, word))
-      if around and c then
+      if near then last = math.max(last, row.lnum - around - 1); lines_to(row.lnum - 1) end
+      local text = vim.trim(row.text)
+      if #text > 120 and #text <= (room or 0) then room = room - #text else text = about(text, word) end
+      out[#out + 1] = ("%s%d%s: %s"):format(pre, row.lnum, where, text)
+      if near then
         last = row.lnum
         lines_to(math.min(row.lnum + around, #c.lines, k < j and rows[k + 1].lnum - 1 or math.huge))
       end
@@ -1168,7 +1174,8 @@ function M.definition(name, args)
       out[#out + 1] = ("That is every line with %s in the repo, docs and tests too: no search needed."):format(word)
     end
   end
-  if dropped > 0 then out[#out + 1] = ("not listed: %d lines with %s, other files define it too: find_symbol %s"):format(dropped, word, word) end
+  -- only before a signature changes: a path already said which one is meant
+  if dropped > 0 and args.callers then out[#out + 1] = ("not listed: %d lines with %s, other files define it too: find_symbol %s"):format(dropped, word, word) end
   if uses.more then out[#out + 1] = "… more: " .. unexamined(uses) end
   return table.concat(out, "\n")
 end
@@ -1217,8 +1224,9 @@ function M.search(pattern, args)
   local word = "" -- the pattern's longest literal: what a long line is cut around
   for w in pattern:gsub("\\%a", " "):gmatch("[%w_]+") do if #w > #word then word = w end end
   local out = {}
-  local max = fit(rows, {}, around and math.min(M.MAX, math.floor(M.TOTAL / (2 * around + 2))) or M.MAX)
-  placed(out, spread(rows, max), word, max, "path:<line> goes on from it", around)
+  if around and #rows * (2 * around + 2) > M.AROUND then ranked(rows, {}) end -- the context goes to code first
+  local max = fit(rows, {}, M.MAX)
+  placed(out, spread(rows, max), word, max, "path:<line> goes on from it", around, M.WHOLE)
   if want.missing then out[#out + 1] = want.missing end
   return head .. table.concat(out, "\n")
 end

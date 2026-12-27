@@ -43,6 +43,7 @@ local function model_name(e)
   local kind = e.kind == "auto" and "implement" or e.kind
   return e.verifying and (e.verify_model or (C().models or {}).verify) or e.agent and e.agent.model or (C().models or {})[kind or "implement"]
 end
+M.model_name = model_name
 -- m with e's reasoning level, as the panel shows it: its agent's effort or thought_level option, else its model's ":high"
 local function leveled(e, m)
   local o = e.agent and e.agent.options

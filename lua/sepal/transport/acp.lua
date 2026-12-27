@@ -41,10 +41,18 @@ end
 -- sepal's own MCP server (sepal.transport.mcp) for a session in cwd: its tools save the agent reads
 local DIR = vim.fs.dirname(debug.getinfo(1, "S").source:sub(2))
 local MCP = vim.fs.joinpath(DIR, "mcp.lua")
-function M.servers(cwd, delegate)
+-- bare: without the repo tools, only delegate if it has it
+function M.servers(cwd, delegate, bare)
+  if bare and not delegate then return {} end
   local vars = { { name = "SEPAL_RTP", value = vim.o.runtimepath } }
   if delegate then vars[2] = { name = "SEPAL_DELEGATE", value = delegate } end
+  if bare then vars[3] = { name = "SEPAL_MCP_TOOLS", value = "delegate" } end
   return { { name = "sepal", command = vim.v.progpath, args = { "--clean", "-l", MCP, cwd }, env = vars } }
+end
+-- whether an edit goes without the repo tools: Opus is right as often and cheaper with its own (tests/mcp_cost.md).
+-- A $SEPAL_MCP_TOOLS of yours offers those it names
+function M.bare(agent, model, readonly)
+  return not readonly and (model or ""):lower():find("opus", 1, true) ~= nil and not (vim.env.SEPAL_MCP_TOOLS or (agent.env or {}).SEPAL_MCP_TOOLS)
 end
 -- pi-acp passes mcpServers on to pi untouched (it reads only its mcp.json, 2026-12): run pi through
 -- pi/pi, a wrapper loading sepal's extension, which registers the server from $SEPAL_MCP. The
@@ -109,7 +117,7 @@ local function env(agent, delegate, no_mcp)
   return vim.tbl_extend("force", {
     PI_ACP_PI_COMMAND = WRAPPER,
     SEPAL_PI = vim.env.SEPAL_PI or vim.env.PI_ACP_PI_COMMAND or "pi", -- a nested sepal mustn't wrap itself
-    SEPAL_MCP = no_mcp and "" or vim.json.encode({ command = vim.v.progpath, args = { "--clean", "-l", MCP }, env = { SEPAL_RTP = vim.o.runtimepath, SEPAL_DELEGATE = delegate } }),
+    SEPAL_MCP = no_mcp and not delegate and "" or vim.json.encode({ command = vim.v.progpath, args = { "--clean", "-l", MCP }, env = { SEPAL_RTP = vim.o.runtimepath, SEPAL_DELEGATE = delegate, SEPAL_MCP_TOOLS = no_mcp and "delegate" or nil } }),
   }, agent.env or {})
 end
 -- a call of its tools (titled "sepal: outline_file" by claude-agent-acp, mcp__sepal__outline_file by its
@@ -125,6 +133,7 @@ end
 
 function M.start(o)
   local emit, agent = o.on_event, o.agent
+  local bare = M.bare(agent, o.model, o.readonly)
   local sid, ready, queued, loading, resumed, tools, pending = nil, false, {}, false, false, {}, {}
   local turns, cancelled = 0, false -- text outside a turn (an adapter's banner) is no reply
   local settle -- after a new session: called on each update until the adapter's startup ones stop
@@ -216,7 +225,7 @@ function M.start(o)
       if file then os.remove(file) end
       emit({ type = "exit", code = code, stderr = stderr })
     end,
-  }, env(agent, o.delegate, o.no_mcp))
+  }, env(agent, o.delegate, o.no_mcp or bare))
   if not rpc then return nil, "could not run " .. tostring((agent.cmd or {})[1] or agent.cmd) .. ": " .. tostring(why) end
   local function session(r)
     if type(r) == "table" and r.sessionId then sid = r.sessionId end
@@ -388,7 +397,7 @@ function M.start(o)
     end
     local caps = type(init.agentCapabilities) == "table" and init.agentCapabilities or {}
     local function fresh()
-      rpc.request("session/new", { cwd = cwd, mcpServers = o.no_mcp and {} or M.servers(cwd, o.delegate), _meta = meta }, function(r, e)
+      rpc.request("session/new", { cwd = cwd, mcpServers = M.servers(cwd, o.delegate, o.no_mcp or bare), _meta = meta }, function(r, e)
         if e or type(r) ~= "table" or not r.sessionId then return fail("no session: " .. tostring(e and e.message)) end
         session(r)
       end)
@@ -396,7 +405,7 @@ function M.start(o)
     opener = function()
       if o.resume and caps.loadSession then
         sid, loading = o.resume, true
-        return rpc.request("session/load", { sessionId = o.resume, cwd = cwd, mcpServers = M.servers(cwd, o.delegate), _meta = meta }, function(r, e)
+        return rpc.request("session/load", { sessionId = o.resume, cwd = cwd, mcpServers = M.servers(cwd, o.delegate, bare), _meta = meta }, function(r, e)
           loading = false
           -- a session it can't load is gone on its side: start over (the task is sent again)
           if e then sid = nil; return fresh() end

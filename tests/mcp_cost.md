@@ -17,6 +17,20 @@ C and D use the first code-like identifier in the task, never the expected answe
 
 D saved 32.5% in dollars and 30.4% in tokens vs A, but once answered with the callee instead of the caller (`boundary`). We rescored all blink.cmp answers after fixing a check that rejected a correct `full` if its explanation mentioned `prefix`. On the 24 edits B/C/D cost 13.5%/5.4%/10.3% **more** than A. No change to edit sessions.
 
+## Edits with Opus: no search tools
+
+Five repetitions of the four ordinary edits (`default,fix,rename,signature`) with Opus on `be1afb6`, solo, on Dec 27.
+
+| Edit | No MCP | Full MCP | Cost change | Token change |
+|---|---:|---:|---:|---:|
+| default | $0.0723 | $0.0766 | +6.0% | +16.7% |
+| fix | $0.1761 | $0.2002 | +13.7% | +27.6% |
+| rename | $0.0523 | $0.0560 | +7.1% | +15.5% |
+| signature | $0.0735 | $0.0648 | −11.9% | −8.5% |
+| Mean | $0.0935 | $0.0994 | +6.3% | +16.2% |
+
+Both arms were right 20/20 times. `fix` was 79% of the extra tokens and varied most (56,566 to 96,038 without MCP, 66,550 to 136,407 with it), so its size is uncertain; `default` and `rename` cost more tokens in every repetition. `signature` was cheaper with MCP. So Opus edits get no search tools; other models and questions are unchanged. To compare again use `opus 5 none,83feb2c`: later refs apply the rule, as sepal does.
+
 ## Confirmation: the rule kept for btw
 
 Use C only when a short lookup succeeds, otherwise B. Three fresh repetitions of the same 14 questions (not 42 independent tasks), comparing the rule to both baselines. This tests prompt/tool choices through the CLI; the fake ACP tests cover the actual worktree and transport.

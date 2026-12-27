@@ -10,6 +10,7 @@
 -- (tests/split_tasks.lua). "": only the work tree's.
 -- "none,context,adaptive": no MCP, task-derived context alone, that context with fewer tools, and full MCP (no context).
 -- No delegation in this comparison. All four see the same fixtures. Include context preparation in elapsed time.
+-- An edit with Opus has no search tools in the arms that know the rule (acp.lua's bare): for the tools' share, ask for an older ref (83feb2c).
 -- $SEPAL_AGENTS_TASKS: a Lua file returning { repo = path, commit = ref (nil: HEAD), tasks = { … } }, tasks as below,
 -- to measure on another repo: find its answers with grep and by reading, not with sepal's tools.
 local model, runs, ref, only = arg[1] or "haiku", tonumber(arg[2]) or 3, arg[3] or "none,HEAD", arg[4] and vim.split(arg[4], ",")
@@ -106,16 +107,18 @@ local function notes(dir, kind)
   for k in pairs(package.loaded) do if k:find("^sepal") then package.loaded[k] = nil end end
   local rtp = vim.o.runtimepath
   vim.opt.rtp:prepend(dir or HERE)
-  local text = require("sepal.contract").notes({ kind = kind, check = "nvim -l tests/run.lua", agent = { cmd = { "claude-agent-acp" }, transport = not dir and "term" or nil } })
+  local text = require("sepal.contract").notes({ kind = kind, check = "nvim -l tests/run.lua", agent = { cmd = { "claude-agent-acp" }, model = model, transport = not dir and "term" or nil } })
+  local bare = dir and require("sepal.transport.acp").bare -- a ref from before it: nil
   vim.o.runtimepath = rtp
-  return text
+  return text, bare and bare({}, model, kind == "btw") or false
 end
 
 local jobs, results = {}, {}
 local plain = { q = notes(nil, "btw"), edit = notes(nil, "implement") }
 for _, a in ipairs(ARMS) do
   assert(not experiment or a.name ~= "split", "context comparison runs solo")
-  a.notes = { q = notes(a.dir, "btw"), edit = notes(a.dir, "implement"), auto = notes(a.dir, "auto") }
+  a.notes = { q = notes(a.dir, "btw"), auto = notes(a.dir, "auto") }
+  a.notes.edit, a.bare = notes(a.dir, "implement")
   local file = (a.dir or HERE) .. "/lua/sepal/context.lua"
   if a.context or (not experiment and a.dir and a.name ~= "full" and not vim.env.SEPAL_MCP_TOOLS and vim.uv.fs_stat(file)) then a.lookup = dofile(file) end
 end
@@ -152,7 +155,9 @@ local function start(j, done)
   local adaptive = context and j.arm.name == "adaptive"
   local tools = adaptive and ("search_code,get_definition" .. (j.task.edit and ",review_changes" or ""))
   local auto = not experiment and j.task.edit and j.arm.name ~= "solo" and (j.task.auto or j.task.split or j.arm.name == "split")
-  if j.arm.dir and (not context or adaptive) then
+  local bare = j.task.edit and j.arm.bare -- as sepal does it: only delegate, or no server
+  if bare then tools = "delegate" end
+  if j.arm.dir and (not context or adaptive) and (not bare or auto) then
     servers.sepal = { command = vim.v.progpath, args = { "--clean", "-l", j.arm.dir .. "/lua/sepal/transport/mcp.lua", wt }, env = { SEPAL_RTP = vim.o.runtimepath } }
     if tools then servers.sepal.env.SEPAL_MCP_TOOLS = tools end
     if auto then

@@ -230,13 +230,16 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              leaves docs out of `find_symbol` and `search_code`
              (unless `path` is only docs),
              `context: 2` shows that many lines around each match of
-             `search_code`.
+             `search_code` (about 60 lines an answer, then
+             only the matches).
              `search_code` greps a Perl regex (one
              that matches nothing is searched as text, and another
              dialect's escapes are pointed out) and
              says which definition or doc section each match is
              in, with its lines (too many: some of every file, and
-             the `path:<line>` to go on from). `review_changes` sums up the
+             the `path:<line>` to go on from; long lines come
+             whole up to 4,000 bytes an answer, then cut around
+             the match). `review_changes` sums up the
              uncommitted changes (`base`: those since another commit
              or branch) as the definitions they touch,
              after the uses left to check: those of a definition
@@ -259,7 +262,10 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              text or less, which skips them otherwise (a grep is as
              cheap there); `$SEPAL_MCP_PROFILE` (a file) gets a line
              per call: its time, its answer's bytes and what was
-             asked. pi never starts a
+             asked. A feat or auto whose configured model is an
+             Opus gets no search tools either, only `delegate` in
+             auto, unless `$SEPAL_MCP_TOOLS` names some: it is as
+             often right and cheaper with its own. pi never starts a
              session's servers, so sepal runs pi through its own
              wrapper (pi/pi) whose extension registers it;
              its tool calls reach the panel, its usage the context

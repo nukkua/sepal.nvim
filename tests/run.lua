@@ -3825,6 +3825,24 @@ test("a feat's notes say how much to test and how long it has", function()
   eq(ok, true)
 end)
 
+test("an Opus edit gets no search tools, nor a word about them: delegate in auto, all of them if $SEPAL_MCP_TOOLS says so", function()
+  local acp, notes = require("sepal.transport.acp"), require("sepal.contract").notes
+  local function told(kind, model, env)
+    return notes({ kind = kind, agent = { cmd = { "claude-agent-acp" }, model = model, env = env } }):find("Prefer the sepal tools", 1, true) ~= nil
+  end
+  eq({ told(nil, "opus"), told("auto", "claude-opus-5-6"), told("btw", "opus"), told(nil, "haiku"), told(nil, "opus", { SEPAL_MCP_TOOLS = "search_code" }) },
+    { false, false, true, true, true })
+  eq(acp.servers(work, nil, true), {})
+  eq(acp.servers(work, "/s", true)[1].env[3], { name = "SEPAL_MCP_TOOLS", value = "delegate" })
+  clean(); reset()
+  start("Goal: anything", nil, vim.tbl_extend("force", ACP, { model = "opus" }))
+  eq(read(T .. "/mcp"), nil)
+  reset()
+  start("why?", "btw", vim.tbl_extend("force", ACP, { model = "opus" }))
+  eq(vim.trim(read(T .. "/mcp") or ""), "sepal")
+  clean(); reset()
+end)
+
 test("mcp delegate: only n auto gets the tool, not f feat, regardless of landing mode", function()
   for _, k in ipairs({ "f", "n" }) do
     clean(); reset()
@@ -4455,7 +4473,7 @@ test("mcp: a file's definition gets its own callers, an alias or a test's stub i
   write("box.lua", "function M.put(e) end\n")
   write("git.lua", "local function stat()\n  local put = 0\n  return put\nend\n")
   write("use.lua", "local function a()\n  chat.put(1)\nend\nlocal function b()\n  box.put(2)\nend\nlocal function c()\n  require('x.chat').put(3)\nend\n")
-  eq(mcp.definition("put", { path = "chat.lua" }), "chat.lua:1-1\nfunction M.put(id) end\nused in: a (use.lua:2), c (use.lua:8)\nnot listed: 2 lines with put, other files define it too: find_symbol put")
+  eq(mcp.definition("put", { path = "chat.lua" }), "chat.lua:1-1\nfunction M.put(id) end\nused in: a (use.lua:2), c (use.lua:8)")
   -- no module to go by: the files that don't define it
   write("p.py", "def pack(x):\n    return x\n")
   write("q.py", "def pack(y):\n    return y\npack(1)\n")
@@ -4532,6 +4550,15 @@ test("mcp: paths and ranges in every tool, all callers, whole signatures, consta
   -- lines around, once each
   eq(text("search_code", { pattern = "hit [24]", path = "a.lua", context = 1 }), "a.lua:\n  1- hit 1\n  2: hit 2\n  3- hit 3\n  4: hit 4\n  5- hit 5")
   eq(text("search_code", { pattern = "x", context = 1.5 }), "context: a whole number")
+  -- too many matches with context: the first have it, the rest are only their line; long lines come whole while there's room, then cut
+  write("far.txt", ("spot\n" .. ("-\n"):rep(9)):rep(40))
+  local spots = text("search_code", { pattern = "spot", context = 3 })
+  eq({ select(2, spots:gsub(": spot", "")), spots:find("\n  64- -\n", 1, true) ~= nil, spots:match("\n  71: spot\n(.*)"):find("%d%- ") }, { 40, true, nil })
+  local long = "wide = " .. ("x"):rep(1500)
+  write("far.txt", (long .. "\n"):rep(3))
+  local wide = vim.split(text("search_code", { pattern = "wide" }), "\n")
+  eq({ wide[2], wide[3], #wide[4] < 140 }, { "  1: " .. long, "  2: " .. long, true })
+  os.remove(dir .. "/far.txt")
 
   -- callers after a page of docs; a definition's path: a directory, several files, a line
   write("AAA.md", ("the target here, l.target()\n"):rep(25))

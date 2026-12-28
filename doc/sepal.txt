@@ -84,9 +84,10 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 `format`     what formats the files a feat's agent changed, in the worktree
              after each of its turns, before the check. What it does is
              part of the result.
-             nil: the formatters the root of the repo declares, if
-             installed (node_modules and .venv first), each on the files
-             of its language. The draft's top line names them:
+             nil: the repo's Format files command (|:SepalConfig|),
+             otherwise no formatting. Set Format: auto there to run the
+             installed tools the repo declares (node_modules and .venv
+             first), each on its language. The draft names them:
                stylua         stylua.toml
                biome          biome.json
                prettier       .prettierrc*, prettier.config.*, "prettier"
@@ -97,11 +98,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                gofmt          go.mod
                rustfmt        Cargo.toml
                clang-format   .clang-format
-             For any other, a line in the repo's AGENTS.md or CLAUDE.md
-             replaces those: "- Format files: `my-formatter --write`". It
-             gets every changed file after it, whatever its type, so it
-             must be a command that takes files.
-             A shell command: like that line, but in every repo.
+             A shell command: use it in every repo. Like a custom command
+             in |:SepalConfig| it gets every changed file after it, whatever
+             its type, so it must be a command that takes files.
              false: nothing is formatted.
              A file that wasn't formatted before the task is left as the
              agent wrote it: the diff only has the task's lines. The
@@ -432,6 +431,24 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 ==============================================================================
 4. COMMANDS                                                    *sepal-commands*
 
+                                                                *:SepalConfig*
+:SepalConfig      Edit two commands for the current repo, e.g. >
+                    Format: prettier --write --ignore-unknown
+                    Done when: npm test
+<                 Format takes changed files as arguments. Done when is
+                  the check for new drafts. Empty or `off` disables either.
+                  :w updates just those commands in the root AGENTS.md,
+                  creating it if needed. :q! cancels. The lines look like: >
+                    - Format files: `prettier --write --ignore-unknown`
+                    - Tests: `npm test`
+<                 `Test:` also works. An explicit command in CLAUDE.md
+                  still works for a field missing from AGENTS.md. Global
+                  `format` and `check` options take priority when set.
+                  For missing fields the editor suggests `auto` for the
+                  tools in |sepal-format| and a check from Makefile,
+                  package.json, Cargo.toml, go.mod or pytest. Suggestions
+                  don't run until saved.
+
                                                                       *:Sepal*
 :[range]Sepal [task]
                   Pick `f` feat, `n` auto, `s` swarm, `b` btw or `g` guide.
@@ -501,14 +518,10 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   Implement: write a task in a buffer above the code: Goal,
                   Done when, Files. Fields left
                   empty aren't sent; an empty Goal: sends nothing.
-                  Done when: starts as `check` when set. Otherwise sepal
-                  looks for a test command: a `Test:` or `Tests:` line with
-                  a command in backticks in AGENTS.md or CLAUDE.md, a
-                  Makefile test target, a package.json test script,
-                  Cargo.toml, go.mod or pytest.
-                  Pytest needs pytest.ini or a [tool.pytest…] section in
-                  pyproject.toml. Its line says where it was found; dd it
-                  to skip that check. Empty or missing Done when: uses
+                  Done when: starts as `check` when set, otherwise the
+                  repo's Tests command (|:SepalConfig|). Change it for
+                  this task or dd to skip the repo's check. The draft
+                  names the formatter. Empty or missing Done when: uses
                   the `check` option (unset by default: no check).
                   In it:
                     <c-c><c-c>  send it and close the buffer; it lands by
@@ -756,7 +769,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   one plan item per file, each with its entries as
                   "lnum: text" lines. It opens the inbox; `s` swarms it
                   (even for one item), `m` sets the models. It uses
-                  `check` or the detected test command, and `land`.
+                  `check` or the repo's Tests command, and `land`.
 
 Lua: `require("sepal").task(range, lines, kind, agent)` (no picker; kind
 "implement", "auto", "btw", "guide" or "orchestrate"; agent: one of `agents`).

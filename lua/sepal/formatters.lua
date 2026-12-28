@@ -1,5 +1,5 @@
 -- sepal.formatters — what formats a task's changed files (session.lua's format step): the format option, else
--- what the repo itself declares, each on the files of its language. Read from your work tree, never the
+-- the repo's Format files command (auto: each tool on its language). Read from your work tree, never the
 -- task's worktree: an agent can't pick what sepal runs.
 
 local M = {}
@@ -9,12 +9,8 @@ local WEB = "js jsx mjs cjs ts tsx mts cts vue css json jsonc graphql"
 local PRETTIER, BIOME = set(WEB .. " scss less html md mdx yaml yml svelte astro"), set(WEB)
 local PY, LUA, GO, RUST, C = set("py pyi"), set("lua"), set("go"), set("rs"), set("c h cc cpp cxx hh hpp hxx")
 
--- the formatters for root's files, in order: { { name, cmd, exts } }, cmd a shell command its files are added
--- to, exts the extensions it gets (nil: every file). One that isn't installed isn't there
-function M.list(root)
-  local option = require("sepal").config().format
-  if option == false then return {} end
-  if option then return { { name = option, cmd = option } } end
+-- Suggest only installed tools, preferring the version pinned by the repo.
+function M.detect(root)
   local has, out = {}, {}
   for name in vim.fs.dir(root) do has[name] = true end
   local function text(name)
@@ -23,10 +19,6 @@ function M.list(root)
     local s = f:read("a")
     f:close()
     return "\n" .. (s or "")
-  end
-  for _, name in ipairs({ "AGENTS.md", "CLAUDE.md" }) do -- not "Format:": that's often a command for the whole repo
-    local c = text(name):match("\n[ \t%-%*]*Format files:[^\n`]*`([^`\n]+)`")
-    if c then return { { name = c, cmd = c } } end
   end
   local function add(tool, args, exts)
     for _, dir in ipairs({ "node_modules/.bin", ".venv/bin", "venv/bin" }) do -- the version the repo pins
@@ -57,6 +49,16 @@ function M.list(root)
   end
   if has[".clang-format"] or has["_clang-format"] then add("clang-format", " -i", C) end
   return out
+end
+
+-- cmd is a shell command its files are added to, exts the extensions it gets (nil: every file)
+function M.list(root)
+  local cmd = require("sepal").config().format
+  if cmd == nil then
+    cmd = require("sepal.project").command(root, "Format files")
+    if cmd == "auto" then return M.detect(root) end
+  end
+  return cmd and { { name = cmd, cmd = cmd } } or {}
 end
 
 -- those of paths that f formats

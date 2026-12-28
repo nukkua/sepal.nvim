@@ -82,14 +82,30 @@ narrower tests, then runs the check itself after the agent's turn. On failure it
 that fails the same way ends the retries early. Leave the line empty or delete it to use the `check`
 option (unset by default: no check).
 
-A feat, an auto task or a swarm with the feat template prefills `Done when:` from `check` when set.
-Otherwise sepal looks for a `Test:` or `Tests:` line with a command in backticks in `AGENTS.md`
-or `CLAUDE.md`, a Makefile `test` target
-(`make test`), a `test` script in `package.json` (`npm test`), `Cargo.toml` (`cargo test`), `go.mod`
-(`go test ./...`), pytest (`pytest`). Its line says so: `✔ green lands  ✘ red goes back to the agent
-· found in AGENTS.md, dd: no check`. Delete the line to skip the detected check (unless you've set
-`check`). `<c-c><c-f>` adds more files. Pytest is detected from `pytest.ini` or a `[tool.pytest…]`
-section in `pyproject.toml`.
+Run `:SepalConfig` once per repo. Edit the two commands, then `:w` to save or `:q!` to cancel:
+
+```text
+Format: prettier --write --ignore-unknown
+Done when: npm test
+```
+
+`Format` gets the changed files as arguments. `Done when` runs in the worktree. Clear either
+value or type `off` to disable it. `:w` updates `Format files:` and `Tests:` in the root `AGENTS.md`
+(creating it if needed), keeping the rest of the file. You can also edit those lines by hand:
+
+```markdown
+- Format files: `prettier --write --ignore-unknown`
+- Tests: `npm test`
+```
+
+The editor suggests `auto` for installed formatters the repo declares (see How it works), and a
+check from Makefile, package.json, Cargo, Go or pytest. **Suggestions don't run until you save.**
+Existing commands in `CLAUDE.md` still work where `AGENTS.md` has no entry (`Test:` also works).
+Global `format` and `check` options take priority if set.
+
+A feat, an auto task or a swarm with the feat template starts with that `Done when:`. Change it
+for just this task, or delete the line to skip the repo check. The draft names the formatter
+above the task. `<c-c><c-f>` adds more files.
 
 Fields you leave empty (`Done when:` or `Files:` with nothing under it, say) aren't sent; code in a ``` block is
 sent as it is. An empty `Goal:` sends nothing.
@@ -354,7 +370,7 @@ tasks. `SEPAL_DEMO_REAL=1 nvim -u tests/demo.lua` uses Claude's ACP adapter inst
 require("sepal").setup({
   cmd = { "claude-agent-acp" }, -- the agent: an ACP adapter's argv (see Agents)
   check = nil,         -- the check for tasks without a `Done when:` line, e.g. "make test"
-  format = nil,        -- formats the files each agent's turn changed, before the check; nil: with the formatters each repo declares (see How it works); a shell command: with it, in every repo; false: never
+  format = nil,        -- nil: this repo's Format files (:SepalConfig); a shell command: with it, in every repo; false: never
   retries = 1,         -- when the check fails, the agent gets its output and this many more tries (a retry that fails the same way ends them early)
   tournament = nil,    -- models for a best of n, { "opus", "sonnet" }: <c-c><c-n> runs a feat on each; a failed check runs one instead of the retry (see Best of n)
   escalate = nil,      -- a model (or an agents key or name) a feat whose check still fails after its retries reruns on once, from scratch (see Best of n)
@@ -540,6 +556,7 @@ vim.o.statusline = "%f %= %{v:lua.require'sepal'.status()}"
 | Command              | Does                                                                     |
 | -------------------- | ------------------------------------------------------------------------ |
 | `:[range]Sepal [task]` | write a task (with a range: those lines go in as a `Selection:`)         |
+| `:SepalConfig`       | edit this repo's formatter and `Done when`; `:w` saves to `AGENTS.md` |
 | `:Sepal inbox`       | every task of this repo and where it stands                              |
 | `:Sepal panel`       | a board at the right: each task, what its agent is doing, a summary (toggle) |
 | `:Sepal land`        | land the newest eligible task with a saved result (see How it works)     |
@@ -568,7 +585,7 @@ outside this repo or a buffer with no diagnostics.
 
 `:Sepal qf` opens the inbox with one plan item per file, containing its quickfix entries as
 `lnum: text`. Use `m` to set models and `s` to start it, even if there's only one item. Its check
-comes from `check` or the detected test command; landing follows `land`.
+comes from `check` or the repo's `Tests:` command; landing follows `land`.
 
 ### Why is this line here?
 
@@ -593,10 +610,10 @@ the task's anymore. Tasks you undo or drop (`dd`, `C`) are forgotten, and it doe
    should make the smallest complete change that follows the codebase's conventions and cover new
    non-trivial logic with a small test. It shouldn't commit, push, switch branches or run the full
    check itself. It reports anything left undone or unchecked and the decisions it made.
-3. **Format**: after each turn of the agent sepal runs the repo's formatters in the worktree, each on the files of its
-   language the task changed, and what they do is part of the result. There's nothing to set up: a formatter runs
-   when the root of the repo declares it and it's installed (the one in `node_modules` or `.venv` first), and the
-   draft's top line names those found.
+3. **Format**: after each turn of the agent sepal runs the configured formatter in the worktree.
+   Without a command it skips this step. Set `Format: auto` in `:SepalConfig` to run each installed
+   tool on the files of its language. The repo root declares the tools; sepal prefers the version
+   in `node_modules` or `.venv`.
 
    | Formatter | Declared by |
    | --- | --- |
@@ -607,8 +624,7 @@ the task's anymore. Tasks you undo or drop (`dd`, `C`) are forgotten, and it doe
    | `rustfmt` | `Cargo.toml` |
    | `clang-format` | `.clang-format` |
 
-   For any other, add a line to the repo's `AGENTS.md` or `CLAUDE.md`; it replaces those found:
-   ``- Format files: `my-formatter --write` ``. It gets every changed file after it, whatever its type
+   A command instead of `auto` gets every changed file after it, whatever its type
    (`my-formatter --write ./a.x ./b.y`), so it must be a command that takes files, not one for the whole repo.
    The `format` option is the same for every repo; `format = false` turns formatting off.
 
@@ -774,11 +790,11 @@ formatting and checking; the rest wait as `queued`. Btw, guide and swarm plannin
 
 `:Sepal panel` toggles a board at the right that only shows; your cursor stays where it is. Its
 header counts the tasks by state (running, queued, need you, ready, answered, planned, landed).
-Each task is a card behind a rail in its state's color: its title and age, the logo and model
+Each task is a card, its icon at the margin in its state's color and the rest indented under its title: its title and age, the logo and model
 working on it, its state with what to do about it (`r in :Sepal inbox to fix it`), the try
 (`try 2/2`) and the check, its `+`/`−` counts, what the agent is doing right now, a swarm's tasks with their models (once swarmed, the plan's card says `swarmer` and its tasks sit under it, two lines each: logo, model with its thinking level and state, then the files it changes, instead of as their own cards), the parts an auto task delegated (the same two lines, see Delegation), why it needs you or its error, a short summary of
 what the agent said, and how many decisions there are to read. A working card's icon spins and a
-light runs down its rail and over its state. `o` opens the chat of the task under the cursor, `q` closes the panel. To act on a task, use the inbox.
+light runs over its state. `o` opens the chat of the task under the cursor, `q` closes the panel. To act on a task, use the inbox.
 
 ### Context bar
 

@@ -1483,25 +1483,25 @@ test(":Sepal panel shows each task as a card at the right, and redraws with the 
   local lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
   assert(lines[2]:match("1 landed"), lines[2])
   assert(not lines[1]:find("▐", 1, true) and lines[1]:match("^ %S+ sepal"), lines[1]) -- no mascot: the title at the cards' indent
-  assert(lines[6]:match("^ ▎ ✔ carded%s+now$"), lines[6])
-  eq(lines[7], " ▎ ✻ opus 5.5") -- the model and its provider's logo, between the name and the status
-  assert(lines[8]:match("^ ▎ landed  in your work tree · %d+s$"), lines[8]) -- how long its run took
-  eq(lines[9], " ▎ 1 file +1 −3")
-  eq(lines[10], " ▎ Did it.")
-  eq(lines[11], " ▎ · 2 decisions to read")
+  assert(lines[6]:match("^ ✔ carded%s+now$"), lines[6])
+  eq(lines[7], "   ✻ opus 5.5") -- the model and its provider's logo, between the name and the status
+  assert(lines[8]:match("^   landed  in your work tree · %d+s$"), lines[8]) -- how long its run took
+  eq(lines[9], "   1 file +1 −3")
+  eq(lines[10], "   Did it.")
+  eq(lines[11], "   · 2 decisions to read")
   local e = newest()
   local m0, a0 = e.model, e.agent
   for _, case in ipairs({ -- Devin models on Pi: provider logo and the model as it is read
-    { "devin/fusion", " ▎ ❖ fusion" },
-    { "devin/fusion:high", " ▎ ❖ fusion high" },
-    { "devin/swe-2", " ▎ ❖ swe 2" },
-    { "devin/claude-opus-5-5", " ▎ ✻ opus 5.5" },
-    { "devin/gpt-5", " ▎ ֎ gpt 5" },
-    { "devin/deepseek-v4-pro", " ▎ 🐋 deepseek-v4-pro" },
-    { "helium:high", " ▎ ⋀ helium high" }, -- Antigravity's
-    { "hydrogen:low", " ▎ ⋀ hydrogen low" },
-    { "fusion-claude-opus-5-5-medium-sidekick-swe-2-high", " ▎ ❖ opus 5.5 medium + swe 2 high" },
-    { "devin/fusion-claude-opus-5-5-medium-sidekick-swe-2-high", " ▎ ❖ opus 5.5 medium + swe 2 high" },
+    { "devin/fusion", "   ❖ fusion" },
+    { "devin/fusion:high", "   ❖ fusion high" },
+    { "devin/swe-2", "   ❖ swe 2" },
+    { "devin/claude-opus-5-5", "   ✻ opus 5.5" },
+    { "devin/gpt-5", "   ֎ gpt 5" },
+    { "devin/deepseek-v4-pro", "   🐋 deepseek-v4-pro" },
+    { "helium:high", "   ⋀ helium high" }, -- Antigravity's
+    { "hydrogen:low", "   ⋀ hydrogen low" },
+    { "fusion-claude-opus-5-5-medium-sidekick-swe-2-high", "   ❖ opus 5.5 medium + swe 2 high" },
+    { "devin/fusion-claude-opus-5-5-medium-sidekick-swe-2-high", "   ❖ opus 5.5 medium + swe 2 high" },
   }) do
     e.model = case[1]
     inbox.changed(e)
@@ -1511,26 +1511,26 @@ test(":Sepal panel shows each task as a card at the right, and redraws with the 
   e.model, e.agent = nil, { cmd = "pi" } -- Pi without a model: its agent's logo instead
   inbox.changed(e)
   lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
-  eq(lines[7], " ▎ π pi")
+  eq(lines[7], "   π pi")
   e.agent = { cmd = { "agy", "acp" } } -- Antigravity's ACP server, by its CLI
   inbox.changed(e)
-  eq(vim.api.nvim_buf_get_lines(b, 6, 7, false)[1], " ▎ ⋀ agy")
+  eq(vim.api.nvim_buf_get_lines(b, 6, 7, false)[1], "   ⋀ agy")
   e.model, e.agent = m0, a0
   inbox.changed(e)
   e.status, e.activity, e.summary = "running", "Edit a.txt", nil
   inbox.changed(e)
   lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
   assert(lines[2]:match("1 running"), lines[2])
-  assert(vim.tbl_contains(lines, " ▎ → Edit a.txt"), vim.inspect(lines))
-  assert(lines[6]:match("^ ▎ ⠋ carded"), lines[6]) -- it spins, and so does the inbox
+  assert(vim.tbl_contains(lines, "   → Edit a.txt"), vim.inspect(lines))
+  assert(lines[6]:match("^ ⠋ carded"), lines[6]) -- it spins, and so does the inbox
   vim.wait(350, function() return not vim.api.nvim_buf_get_lines(b, 5, 6, false)[1]:match("⠋") end)
   assert(not vim.api.nvim_buf_get_lines(b, 5, 6, false)[1]:match("⠋"), "the panel's spinner moves on its own")
-  assert(vim.api.nvim_buf_get_lines(b, 5, 6, false)[1]:match("^ ▎ %S+ carded%s+now$"), "a tick rewrites only the spinner")
+  assert(vim.api.nvim_buf_get_lines(b, 5, 6, false)[1]:match("^ %S+ carded%s+now$"), "a tick rewrites only the spinner")
   local anim = vim.api.nvim_create_namespace("sepal.panel.anim")
   local function lit() return vim.inspect(vim.tbl_map(function(m) return { m[2], m[3] } end, vim.api.nvim_buf_get_extmarks(b, anim, 0, -1, {}))) end
   vim.wait(1500, function() return lit() ~= "{}" end)
   local l0 = lit()
-  assert(l0 ~= "{}", "its rail and label light up while it runs")
+  assert(l0 ~= "{}", "its label lights up while it runs")
   vim.wait(350, function() return lit() ~= l0 end)
   assert(lit() ~= l0, "and the light moves")
   vim.cmd("Sepal inbox")
@@ -2221,6 +2221,58 @@ test("task opens the template above, <c-c><c-f> adds files with fff", function()
   vim.api.nvim_feedkeys(vim.keycode("<c-c><c-k>"), "tx", false)
 end)
 
+test(":SepalConfig edits only the commands, not the rest of AGENTS.md; empty disables both", function()
+  put("AGENTS.md", "# Rules\n\n* Test: run `old` from the root\n- Format files: `fmt` only changed files\n")
+  put("CLAUDE.md", "- Tests: `fallback`\n- Format files: `other`\n")
+  vim.cmd("SepalConfig")
+  eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), { "Format: fmt", "Done when: old" })
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "Format: fmt -w", "Done when: test 10% = 10%" })
+  vim.cmd.write()
+  eq(file("AGENTS.md"), "# Rules\n\n* Test: run `test 10% = 10%` from the root\n- Format files: `fmt -w` only changed files\n")
+  eq(sepal.find_check(work), "test 10% = 10%")
+  eq(require("sepal.formatters").list(work)[1].cmd, "fmt -w")
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "Format:", "Done when: " })
+  vim.cmd("wq")
+  eq(sepal.find_check(work), nil)
+  eq(require("sepal.formatters").list(work), {})
+  vim.cmd("SepalConfig")
+  eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), { "Format: off", "Done when: off" })
+end)
+
+test(":SepalConfig from a subdirectory suggests the root check and appends only missing fields", function()
+  put("Makefile", "test:\n\ttrue\n")
+  put("AGENTS.md", "# Commands\r\n- Format files: `fmt`\r\n")
+  vim.fn.mkdir(work .. "/sub")
+  vim.cmd.lcd("sub")
+  vim.cmd("SepalConfig")
+  eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), { "Format: fmt", "Done when: make test" })
+  local b = vim.api.nvim_get_current_buf()
+  vim.cmd("SepalConfig")
+  eq(vim.api.nvim_get_current_buf(), b)
+  vim.cmd("wq")
+  vim.cmd.lcd("..")
+  eq(file("AGENTS.md"), "# Commands\r\n- Format files: `fmt`\r\n- Tests: `make test`\r\n")
+end)
+
+test(":SepalConfig refuses invalid fields, unsaved edits and a stale file", function()
+  put("AGENTS.md", "# Rules\n")
+  vim.cmd.edit("AGENTS.md")
+  local b = vim.api.nvim_get_current_buf()
+  vim.cmd("SepalConfig")
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "Format: fmt", "Done when: `test`" })
+  assert(not pcall(vim.cmd.write))
+  vim.api.nvim_buf_set_lines(0, 1, 2, false, { "Done when: true" })
+  vim.api.nvim_buf_set_lines(b, 0, 1, false, { "unsaved" })
+  assert(not pcall(vim.cmd.write))
+  eq(file("AGENTS.md"), "# Rules\n")
+  eq(vim.api.nvim_buf_get_lines(b, 0, -1, false), { "unsaved" })
+  vim.api.nvim_buf_call(b, function() vim.cmd("edit!") end)
+  put("AGENTS.md", "newer\n")
+  assert(not pcall(vim.cmd.write))
+  eq(file("AGENTS.md"), "newer\n")
+  eq(vim.bo.modified, true)
+end)
+
 test("a new task's Done when: is the project's test command, found and said so; dd sends no check", function()
   put("AGENTS.md", "# x\n\n- Tests: `grep -q one a.txt` from the repo root\n")
   sepal.task()
@@ -2232,7 +2284,7 @@ test("a new task's Done when: is the project's test command, found and said so; 
   vim.api.nvim_feedkeys(vim.keycode("<c-c><c-k>"), "tx", false)
   os.remove(vim.fs.joinpath(work, "AGENTS.md"))
   put("Makefile", "all:\n\ttrue\ntest:\n\ttrue\n")
-  eq({ sepal.find_check(work) }, { "make test", "Makefile" })
+  eq(sepal.find_check(work), nil) -- a Makefile only suggests a check in :SepalConfig
   os.remove(vim.fs.joinpath(work, "Makefile"))
   eq(sepal.find_check(work), nil)
   reset()
@@ -2727,7 +2779,7 @@ test("s (swarm) orchestrates: the agent plans the tasks and their models; edit t
   eq(sepal.status(), "●1") -- waits for you, like a task ready to land
   vim.cmd("Sepal panel")
   local pl = vim.api.nvim_buf_get_lines(vim.fn.bufnr("sepal://panel"), 0, -1, false)
-  assert(vim.tbl_contains(pl, " ▎ 1. [opus] Shout two") and vim.tbl_contains(pl, " ▎ 2. [haiku] Add b"), vim.inspect(pl))
+  assert(vim.tbl_contains(pl, "   1. [opus] Shout two") and vim.tbl_contains(pl, "   2. [haiku] Add b"), vim.inspect(pl))
   vim.cmd("Sepal panel")
   -- the inbox: the plan unfolded under it; the [model] edited in place and :w, or m
   vim.cmd("Sepal inbox")
@@ -3142,7 +3194,7 @@ local function hl_on(text) -- the highlight groups on the panel line that is tex
   return hls
 end
 local function has_bar() -- a bar row of a card: cells or a "no limit"
-  for _, l in ipairs(panel_lines()) do if vim.startswith(l, " ▎ █") or vim.startswith(l, " ▎ ░") or l:find("no limit", 1, true) then return l end end
+  for _, l in ipairs(panel_lines()) do if vim.startswith(l, "   █") or vim.startswith(l, "   ░") or l:find("no limit", 1, true) then return l end end
 end
 
 test("the card's context bar is the agent's usage_update: its numbers, over the limit; the header shows it while running", function()
@@ -3162,18 +3214,18 @@ test("the card's context bar is the agent's usage_update: its numbers, over the 
   end
   fed('{"used":39149,"size":1000000}', "fed", function(e)
     eq(e.usage, { used = 39149, limit = 1000000 })
-    assert(vim.wait(1000, function() return has_bar() == " ▎ ░░░░░░░░░░ 39.1k/1M · 4%" end, 10), tostring(has_bar()))
+    assert(vim.wait(1000, function() return has_bar() == "   ░░░░░░░░░░ 39.1k/1M · 4%" end, 10), tostring(has_bar()))
     eq(panel_lines()[3], " ░░░░░░░░░░ 4% context · fed")
   end)
   local e = newest()
-  eq({ e.status, e.usage, has_bar() }, { "landed", { used = 39149, limit = 1000000 }, " ▎ ░░░░░░░░░░ 39.1k/1M · 4%" }) -- kept after the run
+  eq({ e.status, e.usage, has_bar() }, { "landed", { used = 39149, limit = 1000000 }, "   ░░░░░░░░░░ 39.1k/1M · 4%" }) -- kept after the run
   assert(not panel_lines()[3]:find("% context", 1, true), panel_lines()[3])
   fed('{"used":1100000,"size":1000000}', "over", function()
-    assert(vim.wait(1000, function() return has_bar() == " ▎ ██████████ 1.1M/1M · 110% · over the limit" end, 10), tostring(has_bar()))
+    assert(vim.wait(1000, function() return has_bar() == "   ██████████ 1.1M/1M · 110% · over the limit" end, 10), tostring(has_bar()))
     assert(vim.tbl_contains(hl_on(has_bar()), "SepalError"), vim.inspect(hl_on(has_bar())))
   end)
   fed('{"used":150000,"size":200000}', "warm", function()
-    assert(vim.wait(1000, function() return has_bar() == " ▎ ████████░░ 150k/200k · 75%" end, 10), tostring(has_bar()))
+    assert(vim.wait(1000, function() return has_bar() == "   ████████░░ 150k/200k · 75%" end, 10), tostring(has_bar()))
     assert(vim.tbl_contains(hl_on(has_bar()), "SepalWarn"), vim.inspect(hl_on(has_bar())))
   end)
   vim.cmd("Sepal panel")
@@ -4098,7 +4150,7 @@ test("format runs on the files a turn changed, not on those that weren't formatt
   sh("git reset -q --hard " .. head)
 end)
 
-test("each repo's own formatters run on their language's files, with nothing set; the draft names them; format = false: none", function()
+test(":SepalConfig suggests both, only :w opts into each repo's own formatters on their language's files; format = false: none", function()
   clean(); reset()
   local bin, path = T .. "/fmtbin", vim.env.PATH
   vim.fn.mkdir(bin, "p")
@@ -4108,7 +4160,15 @@ test("each repo's own formatters run on their language's files, with nothing set
   end
   vim.env.PATH = bin .. ":" .. path
   put("stylua.toml", ""); put("go.mod", "module x\n")
+  vim.cmd("SepalConfig")
+  eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), { "Format: auto", "Done when: go test ./..." })
+  eq(file("AGENTS.md"), nil)
+  eq(require("sepal.formatters").list(work), {})
+  eq(sepal.find_check(work), nil)
+  vim.cmd("wq")
+  eq(file("AGENTS.md"), "- Format files: `auto`\n- Tests: `go test ./...`\n")
   sepal.task()
+  eq(vim.api.nvim_buf_get_lines(task_buf(), 2, 3, false), { "Done when: go test ./..." })
   local top = vim.inspect(vim.api.nvim_buf_get_extmarks(task_buf(), vim.api.nvim_create_namespace("sepal.keys"), 0, -1, { details = true }))
   assert(top:find("formats with stylua, gofmt", 1, true), top)
   vim.api.nvim_feedkeys(vim.keycode("<c-c><c-k>"), "tx", false)
@@ -4119,7 +4179,7 @@ test("each repo's own formatters run on their language's files, with nothing set
   local list = require("sepal.formatters").list
   local function names() return require("sepal.formatters").names(list(work)) end
   put("AGENTS.md", "- Format: `make format`\n") -- for the whole repo: not that one
-  eq(names(), "stylua, gofmt")
+  eq(names(), nil)
   put("AGENTS.md", "- Format files: `mine --write`\n")
   eq(list(work), { { name = "mine --write", cmd = "mine --write" } })
   sepal.config().format = false

@@ -1,7 +1,7 @@
 -- sepal.panel — :Sepal panel, a board at the right that only shows: each task as a card with its
 -- status, what the agent is doing right now and a short summary. It redraws with the inbox (and
--- while a task runs its icon spins and a light slides down its rail and over its status); o watches
--- the task under the cursor, q closes it. To act, :Sepal inbox.
+-- while a task runs its icon spins and a light slides over its status); o watches the task under
+-- the cursor, q closes it. To act, :Sepal inbox.
 
 local M = {}
 
@@ -96,7 +96,6 @@ local drawn -- true once drawn: the timer may move its spinners
 local prev -- the last draw, for patching only the rows that changed
 local anim_lit = false -- shimmer extmarks are set
 local spun = {} -- { row, col } of each spinner drawn
-local glows = {} -- a list of { row, col, end_col } of the "▎" of each drawn row, per card
 local shines = {} -- { row, col, text } of each live status label drawn
 local rows = {} -- row -> task id
 local function buf() return panel_buf and vim.api.nvim_buf_is_valid(panel_buf) and panel_buf or nil end
@@ -191,7 +190,7 @@ local EMPTY_ROW = { text = "", marks = EMPTY_MARKS }
 local function same_row(a, b)
   if a == b then return true end
   if not a or not b or a.text ~= b.text or #a.marks ~= #b.marks then return false end
-  if a.spin_col ~= b.spin_col or a.pulse_col ~= b.pulse_col or a.shimmer_col ~= b.shimmer_col or a.shimmer_text ~= b.shimmer_text then return false end
+  if a.spin_col ~= b.spin_col or a.shimmer_col ~= b.shimmer_col or a.shimmer_text ~= b.shimmer_text then return false end
   for i = 1, #a.marks do
     local x, y = a.marks[i], b.marks[i]
     if x[1] ~= y[1] or x[2] ~= y[2] or x[3] ~= y[3] then return false end
@@ -206,7 +205,6 @@ local function bake(chunks)
     parts[#parts + 1] = text
     if hl and hl ~= "Normal" and #text > 0 then r.marks[#r.marks + 1] = { at, at + #text, hl } end
     if c.spin and not r.spin_col then r.spin_col = at end
-    if c.pulse and not r.pulse_col then r.pulse_col = at end
     if c.shimmer and not r.shimmer_col then r.shimmer_col, r.shimmer_text = at, text end
     at = at + #text
   end
@@ -222,20 +220,19 @@ local function bake(chunks)
   return r
 end
 
--- a task as rows of { text, hl } chunks, behind a rail in its status's color (each row starts
--- with the " " margin chunk: rows are cached whole by card_sig)
+-- a task as rows of { text, hl } chunks: its icon hangs at the margin in its status's color, the
+-- rest is indented under its title (rows are cached whole by card_sig)
 local function card(e, w, now, C)
   local st = inbox.STATUS[e.status] or { "?", e.status, "Normal" }
   local live = inbox.LIVE[e.status]
   local icon = live and inbox.spin() or require("sepal").icon(e.status, st[1])
-  local rail, age = { "▎ ", st[3], pulse = live or nil }, inbox.ago(e.time, now)
+  local age = inbox.ago(e.time, now)
   local inner = w - 2
-  local pad = { " ", "Normal" }
   local out = {
-    { pad, rail, { icon .. " ", st[3], spin = live }, { inbox.fit(e.title or "", inner - dw(icon) - 2 - dw(age)), "SepalPanelTitle" },
+    { { " ", "Normal" }, { icon .. " ", st[3], spin = live }, { inbox.fit(e.title or "", inner - dw(icon) - dw(age)), "SepalPanelTitle" },
       { " " .. age, "SepalDim" } },
   }
-  local function row(...) out[#out + 1] = { pad, rail, ... } end
+  local function row(...) out[#out + 1] = { { "   ", "Normal" }, ... } end
   -- who works on it, under its name: its model's provider logo, else its agent's command's
   local l, hl, name = who(e, C)
   row({ l, hl }, { (inbox.fit(" " .. name, inner - dw(l)):gsub("%s+$", "")), "SepalDim" })
@@ -299,13 +296,13 @@ local function nested(t, last, width, C)
   local l, hl, name = who(t, C)
   local tree, under = (last and "└ " or "├ ") .. (t.part and t.part .. " " or ""), last and "  " or "│ "
   local lead = tree .. icon .. " " .. l .. " "
-  local head = bake({ { " ", "Normal" }, { "▎ ", "SepalDim" }, { tree, "SepalDim" },
+  local head = bake({ { "   ", "Normal" }, { tree, "SepalDim" },
     { icon, st[3], spin = live }, { " " .. l .. " ", hl },
     { inbox.fit(name, width - 4 - dw(lead) - dw(st[2]) - 1), "Normal" }, { " " .. st[2], st[3] } })
   -- what it changes, not what it said: its files once it has some, else what it was asked
   local s, names, order = t.stat, {}, t.order or ""
   for _, f in ipairs(s and s.paths or {}) do names[#names + 1] = vim.fs.basename(f) end
-  local chunks = { { " ", "Normal" }, { "▎ ", "SepalDim" }, { under .. "  " .. order, "SepalDim" } }
+  local chunks = { { "   ", "Normal" }, { under .. "  " .. order, "SepalDim" } }
   if #names > 0 then
     local nums = (" +%d −%d"):format(s.add, s.del)
     chunks[#chunks + 1] = { (inbox.fit(table.concat(names, ", "), width - 8 - dw(order .. nums)):gsub("%s+$", "")), "SepalDim" }
@@ -323,22 +320,7 @@ local function animate(b)
   local t = inbox.tick()
   local aopts = { hl_group = "SepalShimmer", priority = 4200 }
   local lit = false
-  for _, g in ipairs(glows) do -- a light two rows tall slides down the card's rail, then rests
-    local h = t % (#g + 4) + 1
-    local r = g[h - 1]
-    if r then
-      aopts.end_col = r[3]
-      vim.api.nvim_buf_set_extmark(b, ANIM, r[1], r[2], aopts)
-      lit = true
-    end
-    r = g[h]
-    if r then
-      aopts.end_col = r[3]
-      vim.api.nvim_buf_set_extmark(b, ANIM, r[1], r[2], aopts)
-      lit = true
-    end
-  end
-  for _, s in ipairs(shines) do -- and a glint three chars wide sweeps its status label off both ends
+  for _, s in ipairs(shines) do -- a glint three chars wide sweeps its status label off both ends
     local h = t % (#s[3] + 6) - 1
     for k = math.max(0, h - 1), math.min(#s[3] - 1, h + 1) do
       aopts.end_col = s[2] + k + 1
@@ -452,7 +434,7 @@ function M.render()
   rows = new_rows
   local cur_spin = inbox.spin()
   local lines, spins = {}, {}
-  local glow, shine, last = {}, {}, nil -- this draw's rail groups and status labels
+  local shine = {} -- this draw's status labels
   local same = prev and prev.buf == b and prev.win == w and prev.root == root and prev.width == width
   local unchanged = same and #all_rows == #prev.rows
   for i, r in ipairs(all_rows) do
@@ -462,15 +444,10 @@ function M.render()
     else
       lines[i] = r.text
     end
-    if r.pulse_col then -- the "▎" of a live card's row; the pulse is per card, so group by task
-      if last ~= rows[i] then glow[#glow + 1], last = {}, rows[i] end
-      local g = glow[#glow]
-      g[#g + 1] = { i - 1, r.pulse_col, r.pulse_col + #"▎" }
-    end
     if r.shimmer_col then shine[#shine + 1] = { i - 1, r.shimmer_col, r.shimmer_text } end -- the status label
     if unchanged and (rows[i] ~= prev.task_rows[i] or not same_row(r, prev.rows[i])) then unchanged = false end
   end
-  spun, glows, shines = spins, glow, shine
+  spun, shines = spins, shine
   if unchanged then
     prev.cards, prev.rows = cards, all_rows
     M.spin()
@@ -519,7 +496,7 @@ function M.render()
     for i, r in ipairs(all_rows) do set_row_marks(i, r) end
   end
   prev = { buf = b, win = w, root = root, cards = cards, lines = lines, rows = all_rows, task_rows = rows, width = width, spin = cur_spin }
-  if #glows > 0 or #shines > 0 or anim_lit then animate(b) end -- the lines changed, so its marks may have moved
+  if #shines > 0 or anim_lit then animate(b) end -- the lines changed, so its marks may have moved
   return #spins > 0
 end
 
@@ -537,7 +514,7 @@ function M.spin()
     if prev and prev.buf == b then prev.spin = f end
     vim.bo[b].modifiable, vim.bo[b].modified = false, false
   end
-  if #glows > 0 or #shines > 0 or anim_lit then animate(b) end
+  if #shines > 0 or anim_lit then animate(b) end
 end
 
 -- :Sepal panel: shows the board of root's tasks at the right, or hides it

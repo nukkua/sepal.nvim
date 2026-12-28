@@ -647,7 +647,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                           another, each once the one before is sent or
                           discarded
                     C     drop the tasks that are over (:Sepal clean)
-                    za    expand/collapse a task's fold (zM/zR: all)
+                    za    expand/collapse a task's fold (zM/zR: all);
+                          tasks start folded, swarms unfolded
                     q     close the inbox
                                                              *:Sepal-models*
 :Sepal models     The |sepal-agents| as a buffer, edited like the inbox

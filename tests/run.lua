@@ -1596,6 +1596,32 @@ test("inbox tasks are folds: j/k move over closed ones", function()
   vim.cmd("close")
 end)
 
+test("inbox tasks stay folded when lines come under them, swarms unfolded", function()
+  clean(); reset()
+  inbox.add({ id = "fold-swarm", root = work, title = "swarm", task = "swarm", status = "swarmed", kind = "orchestrate",
+    swarm = {}, plan = { { title = "implement" } } })
+  local e = { id = "fold-feat", root = work, title = "feat", task = "feat", status = "landed" }
+  inbox.add(e)
+  inbox.add({ id = "fold-top", root = work, title = "top", task = "top", status = "landed", assumptions = { "x" } })
+  local function closed(title)
+    for row, l in ipairs(vim.api.nvim_buf_get_lines(0, 0, -1, false)) do
+      if l:match("^%S+ " .. title) then return vim.fn.foldclosed(row) == row end
+    end
+  end
+  inbox.open(work)
+  e.assumptions = { "one", "two" } -- it had no fold: that's not one you opened
+  inbox.changed(e)
+  eq({ closed("top"), closed("feat"), closed("swarm") }, { true, true, false })
+  vim.cmd("close")
+  inbox.open(work) -- a new window
+  eq({ closed("top"), closed("feat"), closed("swarm") }, { true, true, false })
+  vim.api.nvim_win_set_cursor(0, { 3, 0 })
+  vim.cmd("normal dd")
+  vim.cmd("write") -- the rows moved up: each keeps its own fold
+  eq({ closed("top"), closed("feat"), closed("swarm") }, { nil, true, false })
+  vim.cmd("close")
+end)
+
 test("inbox :w saves multiple plan edits and a drop once", function()
   clean(); reset()
   for _, id in ipairs({ "one", "two" }) do

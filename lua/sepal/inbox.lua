@@ -454,7 +454,7 @@ local function details(e)
   return vim.iter(d):map(function(l) return vim.split(l, "\n", { plain = true }) end):flatten():totable()
 end
 
-local opened = {} -- task id -> true when you opened its fold: tasks start folded
+local opened = {} -- task id -> whether its fold was open at the last redraw: tasks start folded, swarms open
 local drawn -- true once drawn: the timer may move its spinners
 local next_age, last_now = math.huge, 0 -- when the first shown age rolls over, and when the draw happened
 local spun = {} -- the rows drawn with a spinner
@@ -644,13 +644,16 @@ draw = function()
   end
   -- each task is a fold (za/zc/zo/zM/zR); the lines change on every redraw, so its state is kept by task
   vim.api.nvim_win_call(w, function()
-    for row in pairs(heads) do
-      local id = row_ids[row]
-      if id then opened[id] = vim.fn.foldclosed(row) == -1 end
+    for row, l in ipairs(vim.api.nvim_buf_get_lines(b, 0, -1, false)) do -- by its text: your edits move the rows
+      local on = ids[tkey(l)]
+      -- no fold (nothing under it yet, or a new window) isn't an open one
+      if on and vim.fn.foldlevel(row) > 0 then
+        opened[vim.tbl_contains(on, row_ids[row]) and row_ids[row] or on[1]] = vim.fn.foldclosed(row) == -1
+      end
     end
   end)
-  local planned = {} -- a plan starts unfolded: its tasks and their models are what you act on
-  for _, e in ipairs(list) do planned[e.id] = e.status == "planned" end
+  local swarms = {} -- a swarm starts unfolded: its tasks and their models are what you act on
+  for _, e in ipairs(list) do swarms[e.id] = e.kind == "orchestrate" end
   quiet(b, function() vim.api.nvim_buf_set_lines(b, 0, -1, false, lines) end)
   ids = {}
   for row, id in pairs(rows) do
@@ -666,7 +669,7 @@ draw = function()
     for _, fr in ipairs(fold_ranges) do
       cmds[#cmds + 1] = ("%d,%dfold"):format(fr[1], fr[2])
       local o = opened[fr[3]]
-      if o or (o == nil and planned[fr[3]]) then cmds[#cmds + 1] = fr[1] .. "foldopen" end
+      if o or (o == nil and swarms[fr[3]]) then cmds[#cmds + 1] = fr[1] .. "foldopen" end
     end
     vim.cmd(table.concat(cmds, "\n"))
   end)

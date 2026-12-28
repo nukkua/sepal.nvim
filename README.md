@@ -193,7 +193,8 @@ running task shows what its agent is on (`Edit src/pool.cpp`).
   press `gW` again to cancel. Results are reused when reopening that revision in the same
   Neovim session. Unsupported changes (such as binaries) are skipped; a failing baseline
   leaves the ribbons unchanged.
-- Each task is a fold: `za` collapses or expands the lines under it, `zM`/`zR` all of them.
+- Each task is a fold, closed until you open it (a swarm's starts open): `za` collapses or expands
+  the lines under it, `zM`/`zR` all of them.
   `q` closes the inbox.
 
 That's all of it: write, send, keep working, read the `·` lines.

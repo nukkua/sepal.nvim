@@ -1052,7 +1052,7 @@ end
 -- since the task started stays. auto: only when it's clean (no conflicts, no unsaved buffers)
 function M.land(e, auto)
   if M.running(e) then return notify("it's still running") end
-  if e.status == "landed" then return notify("already landed: u takes it back") end
+  if e.status == "landed" then return notify("already landed: U takes it back") end
   if not e.result then return notify("nothing to land") end
   if landing[e.id] then return notify("a moment: it's " .. landing[e.id]) end
   local a, z = e.base, e.result

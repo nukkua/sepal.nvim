@@ -502,11 +502,15 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                     <c-c><c-p>  paste the clipboard's image (wl-paste,
                                 xclip or pngpaste); the agent may read it
                     <c-c><c-k>  discard the task
+                    <c-c><c-r>  bring back the last draft you closed or
+                                discarded, in place of this one's text
+                                (u undoes)
                   A btw or guide only sends with <c-c><c-c>; it doesn't
                   use <c-c><c-w> or task_sharpen. With a [range], those
                   lines go in as a "Selection:
                   path:10-20" code block. Closing the window drops the
-                  draft: :Sepal task always starts a new one. Outside a
+                  draft: :Sepal task always starts a new one (<c-c><c-r> in
+                  it brings the old text back, until you quit). Outside a
                   git repo the task stays in its buffer.
                                                                *:Sepal-inbox*
 :Sepal inbox      Every task of this repo, newest first, with what to read
@@ -673,6 +677,17 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   your worktree. Unsupported changes are skipped. Press
                   gW again to cancel; results are reused for that revision
                   in the same Neovim session.
+                                                                 *:Sepal-why*
+:Sepal why        The landed task that wrote the line under the cursor, in
+                  a float: its goal, its check, what the agent said and
+                  the decisions it made. Again: enters the float, where
+                  <CR> opens the task's diff, o its chat, r replies to it
+                  and q closes. It compares contents, so it works with
+                  unsaved edits and after you commit; a line you changed
+                  since isn't the task's anymore. Tasks you undo or drop
+                  are forgotten; renamed files aren't followed. Example: >lua
+  vim.keymap.set("n", "<leader>aw", "<cmd>Sepal why<cr>")
+<
                                                               *:Sepal-graph*
 :Sepal graph      The newest planned or swarmed swarm's plan as a graph,
                   in a tab of its own (o in the inbox), redrawn as its
@@ -681,7 +696,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 :Sepal clean      Drop the tasks that are over: landed, no changes, undone,
                   stopped, interrupted, answered, swarmed.
                                                               *:Sepal-status*
-:Sepal status     Say how many task of this repo are running, ready to land
+:Sepal status     Say how many tasks of this repo are running, ready to land
                   and need you (what the statusline's counts add up to);
                   "no sepal tasks here" when there are none.
                                                         *:Sepal-diagnostics*
@@ -704,7 +719,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 Lua: `require("sepal").task(range, lines, kind, agent)` (no picker; kind
 "implement", "auto", "btw", "guide" or "orchestrate"; agent: one of `agents`).
 `.pick(range)` is :Sepal task; `.inbox()`, `.land()`, `.undo()`, `.open()`,
-`.panel()`, `.stop()`, `.clean()`, `.diagnostics()`, `.qf()`, `.weigh()`, `.models()`,
+`.panel()`, `.stop()`, `.clean()`, `.diagnostics()`, `.qf()`, `.weigh()`, `.why()`, `.models()`,
 `.graph()` are the other commands.
 `.draft()` returns the open draft buffer or nil.
 

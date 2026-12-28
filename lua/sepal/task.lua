@@ -92,6 +92,11 @@ function M.qf()
   require("sepal.inbox").open(e.root)
 end
 function M.weigh() require("sepal.review").weigh() end
+-- :Sepal why: the landed task that wrote the line under the cursor, and what it decided
+function M.why()
+  local list, root = entries()
+  if list then require("sepal.why").line(root, list) end
+end
 -- :Sepal graph: the newest swarm's plan as a graph, in a tab of its own
 function M.graph()
   local e = newest({ "swarmed", "planned" }, "with a plan")
@@ -366,7 +371,7 @@ local function keys(buf, text_only)
     or kind == "orchestrate" and { "swarm", "<c-c><c-c> plan", "<c-c><c-w> plan, its tasks wait", C.task_sharpen and "<c-c><c-s> write" or nil }
     or vim.tbl_filter(function(x) return x end, { kind == "auto" and "auto" or "feat", "<c-c><c-c> send", "<c-c><c-w> wait", -- no holes: list_extend stops at one
       kind == "implement" and #require("sepal.agent").tournament() > 1 and "<c-c><c-n> best of " .. #require("sepal.agent").tournament() or false, C.task_sharpen and "<c-c><c-s> sharpen" or false })
-  vim.list_extend(help, { "<c-c><c-a> model", "<c-c><c-f> file", "<c-c><c-p> image", "<c-c><c-k> discard" })
+  vim.list_extend(help, { "<c-c><c-a> model", "<c-c><c-f> file", "<c-c><c-p> image", "<c-c><c-k> discard", M._last.draft and "<c-c><c-r> last draft" or nil })
   local items = vim.tbl_map(function(s) return { { s, "SepalDim" } } end, help)
   local w = vim.b[buf].sepal_who
   local b = BUSY[buf]
@@ -434,9 +439,11 @@ local DESC = { implement = "one agent, no delegation",
   btw = "answers a question, nothing changes",
   guide = "writes a step-by-step guide, you write the code" }
 
+local last = {} -- the kind and agent :Sepal task picked last: ● marks them, <CR> picks them again; draft: the lines of the last one closed unsent
+M._last = last -- tests forget it between tests
 -- :Sepal task: write a task in a buffer above the code, then run it in the background.
 -- <c-c><c-c> runs it and lands it by itself, <c-c><c-w> runs it and has it wait for L,
--- <c-c><c-k> discards, <c-c><c-f> adds a file (fff.nvim if installed), <c-c><c-p> pastes an image,
+-- <c-c><c-k> discards, <c-c><c-r> brings back the last one closed unsent, <c-c><c-f> adds a file (fff.nvim if installed), <c-c><c-p> pastes an image,
 -- <c-c><c-s> has task_sharpen turn what's there (an idea + files) into the task; on a feat
 -- (implement) it sharpens it: its filled-in fields go with the SHARPEN prompt.
 -- range: { first, last } lines of the current buffer to put in the task (:'<,'>Sepal task)
@@ -479,7 +486,7 @@ function M.task(range, lines, kind, agent)
       end
     end })
   end
-  vim.bo[buf].bufhidden = "wipe" -- closing the window drops the draft: :Sepal task always starts a new one
+  vim.bo[buf].bufhidden = "wipe" -- closing the window drops the draft: :Sepal task always starts a new one (<c-c><c-r> in it: the old text)
   -- the check option is used anyway when the line is gone, so only a found one says "dd: no check"
   local check = C.check
   if not check and not btw and not lines then
@@ -490,6 +497,11 @@ function M.task(range, lines, kind, agent)
   local template = idea and IDEA or template(check)
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines or template)
   if block then add_selection(buf, block, path) end
+  local sent, untouched = false, not lines and vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  vim.api.nvim_create_autocmd("BufUnload", { buffer = buf, once = true, callback = function()
+    local text = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+    if not sent and not vim.deep_equal(text, untouched) then last.draft = text end
+  end })
   local from = vim.api.nvim_get_current_win()
   local w = vim.api.nvim_open_win(buf, true, { split = "above", win = 0, height = 12 })
   -- a split copies its window's options: from the inbox, nowrap scrolls a long line sideways as you type
@@ -532,6 +544,7 @@ function M.task(range, lines, kind, agent)
     local lines, err = M.tidy(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
     if not lines then return M.notify(err, vim.log.levels.WARN) end
     vim.cmd.stopinsert()
+    sent = true
     vim.api.nvim_buf_delete(buf, { force = true })
     local text = table.concat(lines, "\n")
     local function back(why)
@@ -592,6 +605,13 @@ function M.task(range, lines, kind, agent)
     vim.cmd.stopinsert()
     vim.api.nvim_buf_delete(buf, { force = true })
   end, vim.tbl_extend("force", o, { desc = "Discard the task" }))
+  vim.keymap.set({ "n", "i" }, "<c-c><c-r>", function()
+    if not last.draft then return M.notify("no closed draft to bring back") end
+    local text = last.draft
+    last.draft = nil
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, text)
+    keys(buf)
+  end, vim.tbl_extend("force", o, { desc = "Bring back the last draft closed unsent" }))
   local sharpen = kind == "implement" or kind == "auto"
   local job -- the running task_sharpen
   vim.api.nvim_create_autocmd("BufUnload", { buffer = buf, once = true, callback = function()
@@ -830,8 +850,6 @@ function M.pick_model(title, cur, set)
     end)
   end
 end
-local last = {} -- the kind and agent :Sepal task picked last: ● marks them, <CR> picks them again
-M._last = last -- tests forget it between tests
 function M.pick(range)
   if M.draft() then return M.task(range) end
   -- each kind with its provider's logo and model, unless the agent is picked next

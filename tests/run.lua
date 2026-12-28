@@ -58,7 +58,7 @@ local function reset()
     "SEPAL_ACP_ASK", "SEPAL_ACP_TOOL", "SEPAL_ACP_DELEGATE", "SEPAL_ACP_SAY", "SEPAL_ACP_ROGUE", "SEPAL_ACP_RESULT", "SEPAL_ACP_PLAN", "SEPAL_ACP_VERDICT", "SEPAL_ACP_NOLOAD",
     "SEPAL_ACP_VERSION", "SEPAL_ACP_NOMODELS", "SEPAL_ACP_LOADFAIL", "SEPAL_ACP_REFUSE", "SEPAL_COST" }) do vim.env[k] = nil end
   local last = require("sepal")._last
-  last.kind, last.agent = nil, nil
+  last.kind, last.agent, last.draft = nil, nil, nil
 end
 -- release only this task's paused agent or check, then wait for it to consume the signal
 local function go(e)
@@ -1876,6 +1876,7 @@ test("a task shows its keys on top, like the inbox", function()
     end, vim.tbl_filter(function(l) return l[1][1] ~= "" end, m[4].virt_lines)), "  ")
     return { m[2], text:match("<c%-c>.*"), vim.fn.winsaveview().topfill == #m[4].virt_lines }
   end
+  reset() -- no closed draft: its key only shows when there's one
   sepal.task()
   local a = help()
   sepal.config().task_sharpen = suggest
@@ -2127,6 +2128,70 @@ test("closing the task window drops the draft: :Sepal task starts a new one", fu
   sepal.task()
   eq(vim.api.nvim_buf_get_lines(task_buf(), 0, 1, false), { "Goal: " })
   vim.api.nvim_buf_delete(task_buf(), { force = true })
+end)
+
+test("<c-c><c-r> brings back the last draft closed unsent, not a sent or untouched one", function()
+  clean(); reset()
+  local function restore() vim.api.nvim_feedkeys(vim.keycode("<c-c><c-r>"), "tx", false) end
+  sepal.task()
+  vim.api.nvim_buf_set_lines(task_buf(), 0, -1, false, { "Goal: a long one", "it took a while" })
+  vim.cmd.close()
+  sepal.task()
+  vim.cmd.close() -- untouched: it doesn't take the old one's place
+  sepal.task()
+  restore()
+  eq(vim.api.nvim_buf_get_lines(task_buf(), 0, -1, false), { "Goal: a long one", "it took a while" })
+  vim.api.nvim_feedkeys(vim.keycode("<c-c><c-c>"), "tx", false)
+  idle()
+  sepal.task()
+  eq(msgs(notified(restore)), { "no closed draft to bring back" })
+  eq(vim.api.nvim_buf_get_lines(task_buf(), 0, 1, false), { "Goal: " })
+  vim.api.nvim_buf_delete(task_buf(), { force = true })
+  clean()
+end)
+
+test(":Sepal why shows the landed task that wrote a line, past your edits and a commit, not on your lines", function()
+  clean(); reset()
+  vim.env.SEPAL_EDIT = "printf 'one\\nTWO\\nnew\\nthree\\n' > a.txt"
+  run({ "Goal: shout two" })
+  local e = newest()
+  eq(e.status, "landed")
+  sh("git -c user.name=t -c user.email=t@t commit -qam landed")
+  vim.cmd("edit! " .. vim.fs.joinpath(work, "a.txt"))
+  local src, buf = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
+  vim.api.nvim_buf_set_lines(buf, 0, 0, false, { "mine" }) -- unsaved: every line moves down
+  local function float() local w = vim.b[buf].lsp_floating_preview; return w and vim.api.nvim_win_is_valid(w) and w or nil end
+  local function why(l)
+    if float() then vim.api.nvim_win_close(float(), true) end
+    vim.api.nvim_win_set_cursor(src, { l, 0 })
+    return msgs(notified(function(got)
+      vim.cmd("Sepal why")
+      assert(vim.wait(3000, function() return got[1] or float() end, 10), "no answer")
+    end))
+  end
+  for _, l in ipairs({ 1, 2, 5 }) do eq(why(l), { "no landed task wrote this line" }, "line " .. l) end
+  for _, l in ipairs({ 3, 4 }) do
+    eq(why(l), {}, "line " .. l)
+    local shown = table.concat(vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(float()), 0, -1, false), "\n")
+    assert(shown:find("Goal: shout two", 1, true) and shown:find(e.assumptions[1], 1, true), shown)
+  end
+  vim.cmd("Sepal why") -- again: into the float, whose <CR> is the task's diff
+  assert(vim.wait(3000, function() return vim.api.nvim_get_current_win() == float() end, 10), "not in the float")
+  vim.api.nvim_feedkeys(vim.keycode("<CR>"), "x", false)
+  eq({ float(), vim.b.sepal_path }, { nil, "a.txt" })
+  vim.cmd.tabclose()
+  vim.cmd("bwipe! " .. buf)
+  sh("git reset -q --hard HEAD^")
+  clean()
+end)
+
+test("why: a line's origin across added, changed and deleted lines", function()
+  local origin = require("sepal.why")._origin
+  local function all(old, new, n) return vim.tbl_map(function(l) return origin(old, new, l) or 0 end, vim.fn.range(1, n)) end
+  eq(all("a\nb\nc\nd\n", "b\nc\nd\n", 3), { 2, 3, 4 }) -- the first line deleted
+  eq(all("a\nb\nc\nd\n", "a\nd\ne\n", 3), { 1, 4, 0 })
+  eq(all("a\nb\nc\n", "x\na\nB\nB2\nc\n", 5), { 0, 1, 0, 0, 3 })
+  eq(all("", "a\nb\n", 2), { 0, 0 })
 end)
 
 test("colors: sakura pinks or your theme's links, the highlights option over both; icons", function()

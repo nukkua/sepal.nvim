@@ -538,6 +538,7 @@ vim.o.statusline = "%f %= %{v:lua.require'sepal'.status()}"
 | `:Sepal undo`        | take the newest landed task back out                                     |
 | `:Sepal open`        | watch the newest running task or task with a chat, in its agent         |
 | `:Sepal stop`        | stop running and queued tasks, and close their chats                    |
+| `:Sepal why`         | which landed task wrote the line under the cursor, and what it decided (see Why is this line here?) |
 | `:Sepal models`      | edit the `agents` as a buffer: one line per agent, `:w` saves and keeps them (agents.json) |
 | `:Sepal diagnostics` | send all diagnostics in the current file to one agent to fix, without a picker or draft |
 | `:Sepal qf`          | the quickfix list as a planned swarm: one task per file, with its lines (`s` swarms it) |
@@ -560,6 +561,19 @@ outside this repo or a buffer with no diagnostics.
 `:Sepal qf` opens the inbox with one plan item per file, containing its quickfix entries as
 `lnum: text`. Use `m` to set models and `s` to start it, even if there's only one item. Its check
 comes from `check` or the detected test command; landing follows `land`.
+
+### Why is this line here?
+
+`:Sepal why` is a blame for agent changes: on a line in your file, a float shows the landed task that wrote it, its
+goal, its check, what the agent said and the decisions it made. Run it again to enter the float: `<CR>` opens
+the task's diff, `o` its chat, `r` replies to it, `q` closes.
+
+```lua
+vim.keymap.set("n", "<leader>aw", "<cmd>Sepal why<cr>", { desc = "Agent: why is this line here" })
+```
+
+It compares contents, so it works with unsaved edits and after you commit. A line you changed since isn't
+the task's anymore. Tasks you undo or drop (`dd`, `C`) are forgotten, and it doesn't follow renamed files.
 
 ## How it works
 
@@ -604,6 +618,7 @@ it does not rerun the check. Dropping a task removes its refs, chat and pasted i
 | `<c-c><c-f>` | add a file under `Files:` (fff.nvim if installed, else a prompt)       |
 | `<c-c><c-p>` | paste the clipboard's image (wl-paste, xclip or pngpaste)             |
 | `<c-c><c-k>` | discard the task                                                       |
+| `<c-c><c-r>` | bring back the last draft you closed or discarded, in place of this one's text (`u` undoes) |
 
 A dim line on top of the task shows who will work on it (the provider's logo and the model, or
 the agent's name) and lists these keys, like the one on top of the inbox. A swarm's
@@ -613,7 +628,8 @@ rather than overwriting your text.
 
 `:'<,'>Sepal task` puts the selected lines in the task as a `Selection: path:10-20` code block and
 lists the file. With a draft open, the selection is added to it. Closing the window drops the
-draft, so `:Sepal task` always starts a new one.
+draft, so `:Sepal task` always starts a new one; `<c-c><c-r>` in it brings the old text back (the last
+one's, until you quit Neovim).
 
 A pasted image is saved under `stdpath("cache")/sepal` and listed under `Files:` by its path; the
 agent is allowed to read it. It stays while its task is in the inbox (`r` may need it again) and is
@@ -773,7 +789,7 @@ worktrees and the inbox live.
 
 `require("sepal")`: `.pick(range)` is `:Sepal task`; `.task(range, lines, kind, agent)` opens a draft
 without the picker (`kind`: `"implement"`, `"auto"`, `"btw"`, `"guide"` or `"orchestrate"`); `.inbox()`, `.panel()`,
-`.land()`, `.undo()`, `.open()`, `.stop()`, `.clean()`, `.diagnostics()`, `.qf()`, `.weigh()` and `.models()` are the commands;
+`.land()`, `.undo()`, `.open()`, `.stop()`, `.clean()`, `.diagnostics()`, `.qf()`, `.weigh()`, `.why()` and `.models()` are the commands;
 `.status()` is the statusline; `.draft()` is the open task draft's buffer (nil when none).
 
 ## Tests

@@ -607,7 +607,7 @@ the task's anymore. Tasks you undo or drop (`dd`, `C`) are forgotten, and it doe
    new one, as `….json.bad-…`.
 
 Tasks move through `queued`, `running`, `checking`, then `ready` (manual landing) or `landed`.
-No diff gives `no changes`; exhausted checks give `check failed`; agent/setup errors give `failed`;
+No diff gives `no changes`, without running the check; exhausted checks give `check failed`; agent/setup errors give `failed`;
 unsafe automatic landing gives `needs you`. Stopping gives `stopped`, undo gives `undone`.
 Questions and guides finish as `answered`; a swarm becomes `swarmed` when its tasks start.
 `L` / `:Sepal land` can also apply saved results from failed, stopped, interrupted or undone tasks:

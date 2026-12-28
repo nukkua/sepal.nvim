@@ -368,7 +368,9 @@ local function turn_over(e, wt, j, reply, c)
       end
       if j.stopped then return finish(e, wt, "stopped") end -- x while its result was saved
       if resend(e, wt) then return end
-      if e.check then return check(e, wt) end
+      -- nothing changed (it's there already, it can't be done): no check. A retry's always runs: it failed before
+      local unchanged = e.stat and e.stat.files == 0 and (e.attempts or 0) == 0
+      if e.check and not unchanged then return check(e, wt) end
       done(e, wt)
     end
     if e.result then return git.stat_bg(e.root, e.base, e.result, function(st) e.stat = st; rest() end) end

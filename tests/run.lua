@@ -911,6 +911,15 @@ test("a short check output doesn't name .sepal/check.log", function()
   clean()
 end)
 
+test("a task that changes nothing ends without running its check", function()
+  clean(); reset()
+  local got = run({ "Goal: already there", "Done when: touch $SEPAL_T/checked; exit 1" })
+  eq(got[#got], "no changes: already there: Did it.")
+  local e = newest()
+  eq({ e.status, e.checked, (vim.uv.fs_stat(T .. "/checked")) }, { "nochange" })
+  eq(select(2, acp():gsub("session/prompt", "")), 1) -- no retry either
+end)
+
 test("check: the default for tasks without Done when:", function()
   clean(); reset()
   sepal.setup({ check = "true" })
@@ -1688,6 +1697,7 @@ test("a task that ends while you're elsewhere doesn't open its chat", function()
     idle()
   end)
   eq(vim.b.sepal_agent == true, false, "never opened, its chat opened")
+  vim.env.SEPAL_EDIT = "echo left > a.txt" -- no changes: no check
   notified(function()
     send({ "Goal: left", [[Done when: release="$SEPAL_T/go-${PWD##*/}"; while [ ! -f "$release" ]; do sleep 0.01; done; rm "$release"]] })
     assert(vim.wait(5000, function() return newest().activity ~= nil end, 5), "the agent never started")

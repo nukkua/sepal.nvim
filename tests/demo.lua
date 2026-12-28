@@ -31,6 +31,7 @@ for line in io.lines() do
   if ok and m.method == "initialize" then
     send({ id = m.id, result = { protocolVersion = 1, agentCapabilities = {} } })
   elseif ok and m.method == "session/new" then
+    assert(vim.uv.chdir(m.params.cwd)) -- a warm start runs it in the repo, before its worktree is there
     send({ id = m.id, result = { sessionId = "demo", models = { currentModelId = "default",
       availableModels = { { modelId = "opus", name = "opus" }, { modelId = "sonnet", name = "sonnet" }, { modelId = "haiku", name = "haiku" } } } } })
   elseif ok and m.method == "session/set_model" then

@@ -770,7 +770,8 @@ next to the new one, as "….json.bad-…". Dropping
 removes the task's refs, chat and pasted images, not its landed edits.
 
 Lifecycle: queued -> running -> checking -> ready (manual) or landed.
-No diff: nochange ("no changes"); exhausted checks: failed ("check failed");
+No diff: nochange ("no changes"), without running the check;
+exhausted checks: failed ("check failed");
 agent/setup errors: error ("failed"); unsafe auto-landing: needs ("needs you").
 Stopping gives stopped; undo gives undone. Btw and guide finish as answered;
 a swarm becomes swarmed when its tasks start.

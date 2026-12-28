@@ -643,9 +643,12 @@ draw = function()
     return
   end
   -- each task is a fold (za/zc/zo/zM/zR); the lines change on every redraw, so its state is kept by task
+  local pos = vim.api.nvim_win_get_cursor(w)
+  local cur, off -- the task under the cursor and how far under its line: the cursor stays on it when rows move
   vim.api.nvim_win_call(w, function()
     for row, l in ipairs(vim.api.nvim_buf_get_lines(b, 0, -1, false)) do -- by its text: your edits move the rows
       local on = ids[tkey(l)]
+      if on and row <= pos[1] then cur, off = vim.tbl_contains(on, row_ids[row]) and row_ids[row] or on[1], pos[1] - row end
       -- no fold (nothing under it yet, or a new window) isn't an open one
       if on and vim.fn.foldlevel(row) > 0 then
         opened[vim.tbl_contains(on, row_ids[row]) and row_ids[row] or on[1]] = vim.fn.foldclosed(row) == -1
@@ -662,6 +665,13 @@ draw = function()
   vim.api.nvim_buf_clear_namespace(b, NS, 0, -1)
   for row = 1, #lines do set_marks(row) end
   row_ids, heads = rows, new_heads
+  for row in pairs(new_heads) do
+    if cur and rows[row] == cur then
+      while off > 0 and rows[row + off] ~= cur do off = off - 1 end -- it has fewer lines now
+      vim.api.nvim_win_set_cursor(w, { row + off, pos[2] })
+      break
+    end
+  end
   keys_hint(b, w)
   prev_inbox = { buf = b, win = w, root = root, lines = lines, rows = rows, heads = heads, row_marks = row_marks }
   vim.api.nvim_win_call(w, function()

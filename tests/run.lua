@@ -1622,6 +1622,21 @@ test("inbox tasks stay folded when lines come under them, swarms unfolded", func
   vim.cmd("close")
 end)
 
+test("the inbox cursor stays on its task when a new one comes on top", function()
+  clean(); reset()
+  local e = { id = "cur-old", root = work, title = "old", task = "old", status = "landed", assumptions = { "one", "two" } }
+  inbox.add(e)
+  inbox.open(work)
+  vim.cmd("normal! zo")
+  inbox.add({ id = "cur-new", root = work, title = "new", task = "new", status = "landed" })
+  eq({ inbox.current().title, vim.api.nvim_win_get_cursor(0)[1], vim.fn.foldclosed(4) }, { "old", 4, -1 })
+  vim.api.nvim_win_set_cursor(0, { 6, 0 }) -- on its last line, which goes
+  e.assumptions = { "one" }
+  inbox.changed(e)
+  eq({ inbox.current().title, vim.api.nvim_win_get_cursor(0)[1] }, { "old", 5 })
+  vim.cmd("close")
+end)
+
 test("inbox :w saves multiple plan edits and a drop once", function()
   clean(); reset()
   for _, id in ipairs({ "one", "two" }) do

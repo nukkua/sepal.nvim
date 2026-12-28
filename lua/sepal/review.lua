@@ -232,13 +232,18 @@ function M.show(e)
         vim.bo[buf].buflisted = true
         notify((reverse and "Hunk reverted" or "Hunk applied") .. " in your work tree buffer · gf opens it; write to save")
       end
-      ribbons.attach(old, new, { decorate = function(h)
+      -- its gutter float, opened in a tick attach schedules, takes 'winborder': a border would cover the panes' text
+      local border = vim.o.winborder
+      vim.o.winborder = ""
+      local ok, err = pcall(ribbons.attach, old, new, { decorate = function(h)
         local weigh = package.loaded["sepal.weigh"]
         if weigh then return weigh.decorate(view, vim.b[h.after.buf].sepal_path, h) end
       end, actions = ribbons.copy_hunk and {
         apply = function(hunk) edit_hunk(hunk, false) end,
         revert = function(hunk) edit_hunk(hunk, true) end,
       } or nil })
+      vim.schedule(function() vim.o.winborder = border end)
+      if not ok then error(err, 0) end
     end
   end
 end

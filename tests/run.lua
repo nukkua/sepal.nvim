@@ -484,12 +484,19 @@ test("<CR> shows the file before | after in diff mode, its files in a location l
   eq(vim.fn.tabpagenr("$"), tabs - 1)
   eq(#vim.tbl_filter(function(b) return vim.api.nvim_buf_get_name(b):match("^sepal://.*/result/") end, vim.api.nvim_list_bufs()), 0, "result buffers left")
 
-  local old_ribbons, attached, actions, copied = package.loaded.diff_ribbons
+  local old_ribbons, attached, actions, copied, border = package.loaded.diff_ribbons
   package.loaded.diff_ribbons = {
-    attach = function(before, after, opts) attached, actions = { before, after }, opts.actions end,
+    attach = function(before, after, opts)
+      attached, actions = { before, after }, opts.actions
+      vim.schedule(function() border = vim.o.winborder end) -- when it opens its float
+    end,
     copy_hunk = function(hunk, buf, reverse) copied = { hunk, vim.api.nvim_buf_get_name(buf), reverse }; return true end,
   }
+  vim.o.winborder = "rounded"
   require("sepal.review").show(e)
+  vim.wait(1000, function() return border and vim.o.winborder ~= "" end, 5)
+  eq({ border, vim.o.winborder }, { "", "rounded" }, "the ribbon gutter got a border, or the user's is gone")
+  vim.o.winborder = ""
   local diff_wins = vim.tbl_filter(function(w) return vim.wo[w].diff end, vim.api.nvim_tabpage_list_wins(0))
   eq(attached, diff_wins)
   eq(#vim.fn.getloclist(attached[2]), 2)

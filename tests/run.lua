@@ -1787,16 +1787,25 @@ end)
 test(":Sepal open shows the agent's chat at work, and keeps it once it's done", function()
   clean(); reset()
   vim.env.SEPAL_HOLD = "1"
-  local id
+  local id, file
   notified(function()
     send({ "Goal: watched" })
     -- its first tool_call is the bare tool name ("edit"), the update with its path may come a batch later
     assert(vim.wait(5000, function() return newest().activity == "Edit a.txt" end, 5), "the agent never started")
     id = newest().id
     eq(newest().activity, "Edit a.txt") -- its tool call, the worktree's path cut
+    vim.cmd("silent! only | enew")
+    file = vim.api.nvim_get_current_win()
+    vim.wo.number, vim.wo.signcolumn = true, "yes"
+    vim.o.winborder = "rounded"
+    vim.cmd("Sepal inbox")
     vim.cmd("Sepal open")
+    vim.o.winborder = ""
     eq({ vim.bo.buftype, vim.api.nvim_buf_get_name(0) }, { "nofile", "sepal://chat/" .. id })
-    eq(vim.wo.number, false, "line numbers on the chat")
+    eq({ vim.wo.number, vim.wo.signcolumn }, { true, "yes" }, "the chat doesn't look like the user's windows")
+    eq(vim.fn.win_screenpos(0), { 1, 1 })
+    eq(vim.api.nvim_win_get_width(0), vim.o.columns, "a border on the chat")
+    assert(vim.tbl_contains({ "none", "nil" }, tostring(vim.api.nvim_win_get_config(0).border)), "a border on the chat")
     local bar = vim.api.nvim_eval_statusline(vim.wo.winbar, { winid = 0, use_winbar = true }).str; eq(bar:match("^ watched · Edit a%.txt · .* · q hides$") ~= nil, true, bar)
     go(newest())
     idle()
@@ -1806,6 +1815,7 @@ test(":Sepal open shows the agent's chat at work, and keeps it once it's done", 
   local text = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
   assert(text:find("› Goal: watched", 1, true) and text:find("● Edit a.txt", 1, true) and text:find("- no new deps", 1, true), text)
   sepal.close()
+  vim.wo[file].number, vim.wo[file].signcolumn = false, "auto"
 end)
 
 test("a task that ends while you're elsewhere doesn't open its chat", function()

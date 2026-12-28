@@ -1375,7 +1375,7 @@ function M.drop(e) M.drop_many({ e }) end
 
 -- the whole editor: a term agent's terminal is this size from its start to every :Sepal open
 local function screen()
-  return { relative = "editor", row = 0, col = 0, style = "minimal", zindex = 1, -- under notifications
+  return { relative = "editor", row = 0, col = 0, border = "none", zindex = 1, -- under notifications
     width = vim.o.columns, height = math.max(vim.o.lines - vim.o.cmdheight, 1) }
 end
 
@@ -1389,14 +1389,28 @@ function M.bar(b)
   return " " .. s:gsub("%%", "%%%%"):gsub("%z", " %%#SepalDim#· ") -- a % in a title isn't a statusline item
 end
 
+-- what makes a window look like the user's own; the inbox, which a float copies, changes most of them
+local LOOK = { "number", "relativenumber", "signcolumn", "foldcolumn", "statuscolumn", "cursorline", "cursorcolumn", "colorcolumn", "list", "spell", "fillchars" }
+
+-- a window of this tab on one of the user's files, if there is one
+local function file_win()
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    if vim.api.nvim_win_get_config(w).relative == "" and vim.bo[vim.api.nvim_win_get_buf(w)].buftype == "" then return w end
+  end
+end
+
 -- b (a term agent's terminal, an ACP agent's chat) in a full-screen float: no resize, no redraw.
 -- Leaving it (<c-w>w…) hides it
 show = function(b, e)
   vim.b[b].sepal_agent, vim.b[b].sepal_entry = true, { e.root, e.id } -- :Sepal open from here leaves it
   vim.keymap.set("n", "q", function() require("sepal").close() end, { buffer = b, desc = "Hide the agent" })
+  local term = vim.bo[b].buftype == "terminal"
   local w = vim.fn.bufwinid(b)
   if w ~= -1 then vim.api.nvim_set_current_win(w) else
-    w = vim.api.nvim_open_win(b, true, screen())
+    local config = screen()
+    if term then config.style = "minimal"
+    elseif vim.o.laststatus == 3 then config.height = math.max(config.height - 1, 1) end -- the global statusline stays in view
+    w = vim.api.nvim_open_win(b, true, config)
     vim.api.nvim_create_autocmd("WinLeave", { callback = function()
       if not vim.api.nvim_win_is_valid(w) then return true end -- closed with q: done
       if vim.api.nvim_get_current_win() ~= w then return end
@@ -1406,11 +1420,15 @@ show = function(b, e)
   end
   vim.wo[w].winbar = "%{%v:lua.require'sepal.session'.bar(" .. b .. ")%}"
   -- not the inbox's nowrap (a float copies it): a long chat line would scroll sideways
-  vim.wo[w].wrap, vim.wo[w].linebreak = true, vim.bo[b].buftype ~= "terminal"
-  vim.wo[w].number, vim.wo[w].relativenumber = false, false -- after the buffer: a window takes a buffer's options from where it was last shown
+  vim.wo[w].wrap, vim.wo[w].linebreak = true, not term
+  vim.wo[w].winhighlight = "NormalFloat:Normal"
+  -- after the buffer: a window takes a buffer's options from where it was last shown
+  local file = not term and file_win()
+  if term then vim.wo[w].number, vim.wo[w].relativenumber = false, false
+  elseif file then for _, o in ipairs(LOOK) do vim.wo[w][o] = vim.wo[file][o] end end
   -- a terminal window follows the output only with the cursor on its last line; a new one starts at the top
   vim.api.nvim_win_set_cursor(w, { vim.api.nvim_buf_line_count(b), 0 })
-  if vim.bo[b].buftype == "terminal" then vim.cmd.startinsert() end
+  if term then vim.cmd.startinsert() end
 end
 
 

@@ -767,7 +767,8 @@ Each task runs its agent as a process sepal talks to, no tmux needed. `o` in the
 calls (`● Edit src/pool.cpp`; a btw's or guide's chat leaves them out), following along while it works, then the
 `result.md` it wrote, whole. `q` hides it and the agent keeps
 going, and so does `:Sepal open` itself, so one key toggles it. Its top line shows the task, what
-it's doing, its model and `q hides`. The chat is kept while Neovim runs; after a restart, a swarm
+it's doing, its model and `q hides`; the rest looks like your own windows (no border, your numbers and
+sign column). The chat is kept while Neovim runs; after a restart, a swarm
 shows its answer and `r` continues the task in its session. A `term` agent's `o` shows its
 terminal instead, where you can type to it (`q` in normal mode hides it too).
 

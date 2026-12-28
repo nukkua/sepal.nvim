@@ -715,7 +715,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   calls (not for a btw or guide), live while it runs, then
                   the result.md it wrote, whole. `q` hides it, the
                   agent keeps going. Its winbar shows the task, what it's
-                  doing, its model and `q hides`. The chat is kept while
+                  doing, its model and `q hides`; the rest looks like your own
+                  windows (no border, your numbers). The chat is kept while
                   Neovim runs; after a restart, a swarm shows its answer
                   and `r` continues the task in its session. A `term` agent
                   shows its terminal instead, where you can type to it (`q` in

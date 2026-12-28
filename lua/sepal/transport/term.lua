@@ -18,7 +18,7 @@ function M.start(o)
   local idle, blocked, submit, idle_ms = a.idle or "^%s*>%s*$", a.blocked, a.submit or "\r", a.idle_ms or 1500
   local b = vim.api.nvim_create_buf(false, true)
   -- started in a hidden window the size of the float :Sepal open shows it in: no redraw on show
-  local win = vim.api.nvim_open_win(b, false, { relative = "editor", row = 0, col = 0, hide = true, focusable = false,
+  local win = vim.api.nvim_open_win(b, false, { relative = "editor", row = 0, col = 0, border = "none", hide = true, focusable = false,
     width = vim.o.columns, height = math.max(vim.o.lines - vim.o.cmdheight, 1) })
   local over, timer = false, vim.uv.new_timer()
   local function stop() over = true; if not timer:is_closing() then timer:stop(); timer:close() end end

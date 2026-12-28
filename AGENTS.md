@@ -4,7 +4,7 @@ A Neovim 0.12+ plugin: you write a task, an agent works on it alone in a git wor
 
 ## Commands
 
-- Tests: `nvim -l tests/run.lua` from the repo root (a fake agent, no Claude Code needed; it includes the swarm demo, tests/demo.lua). `SEPAL_TEST=<part of a test name> nvim -l tests/run.lua` runs just those: plain text, not a pattern, and a name that matches nothing still exits 0 with `0/0 passed`, so read the count.
+- Tests: `nvim -l tests/run.lua` from the repo root (a fake agent, no Claude Code needed; it includes the swarm demo, tests/demo.lua). `SEPAL_TEST=<part of a test name> nvim -l tests/run.lua` runs just those: plain text, not a pattern, and a name that matches nothing still exits 0 with `0/0 passed`, so read the count. The whole suite is split over up to 8 nvims.
 - With a Git config that uses `diff3` or `zdiff3`, the conflict-marker test needs `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=merge.conflictStyle GIT_CONFIG_VALUE_0=merge` in front.
 - Lint: `selene lua plugin tests` (CI runs it); not on PATH: `nix run nixpkgs#selene -- lua plugin tests`.
 - Measure before optimizing: process spawns are the main loop's cost, a parse and a git grep the MCP's. `SEPAL_PROFILE=<file>` on the test command samples the main loop; `SEPAL_MCP_PROFILE=<file>` in nvim's environment logs each MCP call of a real session; `nvim -l tests/mcp_bench.lua [repo] [files]` finds the MCP tools' errors, oversized answers and slow calls: run it before and after changing them, on repos in other languages too.
@@ -41,4 +41,5 @@ Every module opens with a comment saying what it's for: read that first. What it
 ## Tests
 
 - Behavior is tested through the fake ACP agent: the `SEPAL_*` variables at the top of tests/fixtures/fake_acp.lua script what it does. Add a new one to `reset()` in tests/run.lua too, or it leaks into later tests.
+- Each test starts clean (`isolate()`: no tasks, windows, buffers or config from the one before) and may run in any nvim of the split. One that goes on from the test above passes `true` as `test`'s third argument, and `SEPAL_TEST` must match both.
 - Wait with `idle()` (tasks done) or `settled()` (a land or undo done), never a sleep.

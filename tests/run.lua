@@ -1,4 +1,28 @@
 -- nvim -l tests/run.lua  (from the repo root)
+-- the whole suite is split over several nvims, each with its own temp repo; SEPAL_TEST and SEPAL_PROFILE run in this one
+local shard = vim.env.SEPAL_SHARD -- a directory they share: a test is run by the one that makes its file there
+vim.env.SEPAL_SHARD = nil -- not for the nvims the tests start
+if not shard and not vim.env.SEPAL_TEST and not vim.env.SEPAL_PROFILE then
+  local procs, passed, total, failed, dir = {}, 0, 0, false, vim.fn.tempname()
+  vim.fn.mkdir(dir, "p")
+  local count = math.min(8, vim.uv.available_parallelism())
+  for i = 1, count do
+    procs[i] = vim.system({ vim.v.progpath, "-l", "tests/run.lua" }, { env = { SEPAL_SHARD = dir }, text = true })
+  end
+  for i, p in ipairs(procs) do
+    local r = p:wait()
+    local out, ok, of = r.stdout:match("^(.-)(%d+)/(%d+) passed%s*$")
+    if (out or r.stdout) ~= "" then print(vim.trim(out or r.stdout)) end
+    if r.code ~= 0 or not ok then
+      failed = true
+      print(("nvim %d/%d exited %d\n%s"):format(i, count, r.code, ok and "" or r.stderr)) -- it died before its count
+    end
+    passed, total = passed + (tonumber(ok) or 0), total + (tonumber(of) or 0)
+  end
+  vim.fn.delete(dir, "rf")
+  print(("%d/%d passed"):format(passed, total))
+  os.exit(failed and 1 or 0)
+end
 local REPO = vim.fn.getcwd()
 local FIXTURES = REPO .. "/tests/fixtures"
 vim.opt.rtp:prepend(vim.fn.getcwd())
@@ -28,10 +52,20 @@ local FAKE = { vim.v.progpath, "--clean", "-l", FIXTURES .. "/fake_acp.lua" }
 
 sepal.setup({ cmd = FAKE, worktrees = vim.fs.joinpath(T, "state") })
 
-local fails, n = 0, 0
-local function test(name, fn)
+local fails, n, group, mine = 0, 0, 0, true
+local isolate
+-- follows: it goes on from what the test above left, so it runs in the same nvim, right after it
+local function test(name, fn, follows)
+  if shard and not follows then
+    group = group + 1
+    local fd = vim.uv.fs_open(shard .. "/" .. group, "wx", 420) -- fails when another nvim made it
+    mine = fd ~= nil
+    if fd then vim.uv.fs_close(fd) end
+  end
+  if not mine then return end
   if vim.env.SEPAL_TEST and not name:find(vim.env.SEPAL_TEST, 1, true) then return end -- SEPAL_TEST=<part of a name>: just those
   n = n + 1
+  if not follows then isolate() end
   local ok, err = pcall(fn)
   if not ok then
     fails = fails + 1
@@ -148,6 +182,32 @@ local function clean() -- back to the first commit, nothing in the inbox
   sh("git checkout -q -- . && git clean -qfd")
   for _, e in ipairs(vim.list_slice(inbox.list(work), 1)) do agent.drop(e) end
 end
+local defaults = vim.deepcopy(sepal.config())
+-- what a test left (windows, buffers, config, tasks) must not reach the next one: which one that is depends on the split
+function isolate()
+  vim.cmd("silent! tabonly! | silent! only! | enew! | silent! %bwipeout!")
+  local C = sepal.config()
+  for k in pairs(C) do C[k] = nil end
+  for k, v in pairs(vim.deepcopy(defaults)) do C[k] = v end
+  clean(); reset()
+end
+
+-- the slowest one goes first: last, the other nvims would wait for it
+test("mcp: every function this repo's outlines list is found by get_definition at its line", function()
+  local mcp = require("sepal.transport.mcp")
+  local cwd, short = mcp.cwd, mcp.SHORT
+  mcp.cwd, mcp.SHORT = REPO, 0
+  local missed, n = {}, 0
+  for _, f in ipairs(vim.fn.glob(REPO .. "/lua/sepal/**/*.lua", false, true)) do
+    local rel = f:sub(#REPO + 2)
+    for row, name in (mcp.outline(rel) or ""):gmatch("\n(%d+)[%d-]*: [%a ]-function ([%a_][%w_.:]*)%(") do
+      n = n + 1
+      if not (mcp.definition(name, { path = rel }) or ""):find(("%s:%d-"):format(rel, row), 1, true) then missed[#missed + 1] = ("%s %s:%s"):format(name, rel, row) end
+    end
+  end
+  mcp.cwd, mcp.SHORT = cwd, short
+  eq({ missed, n > 100 }, { {}, true })
+end)
 
 test("a repo root ending in whitespace still starts tasks", function()
   reset()
@@ -388,7 +448,9 @@ git add a tests; git -c user.name=t -c user.email=t@t commit -qm result; git rev
 end)
 
 test("<CR> shows the file before | after in diff mode, its files in a location list; ]q next, gf the real one", function()
-  local e = newest() -- the one above: a.txt changed, b.txt added
+  vim.env.SEPAL_EDIT = [[printf 'one\nTWO\nthree\n' > a.txt; printf 'new\n' > b.txt]]
+  run({ "Goal: shout two" })
+  local e = newest()
   require("sepal.review").show(e)
   local wins = vim.api.nvim_tabpage_list_wins(0)
   local function names() return vim.tbl_map(function(w) return vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w)):match("[^/]+/[^/]+$") or vim.bo[vim.api.nvim_win_get_buf(w)].buftype end, wins) end
@@ -976,13 +1038,9 @@ test("land = manual: a task started without a choice waits in the inbox until :S
 end)
 
 test("a reply continues the task's chat from what it did, and lands only what's new", function()
+  vim.env.SEPAL_EDIT = [[echo manual > a.txt]]
+  run({ "Goal: by hand" })
   local e = newest()
-  if not e then -- this test ran alone: it makes the landed task the one before it leaves
-    clean(); reset()
-    vim.env.SEPAL_EDIT = [[echo manual > a.txt]]
-    run({ "Goal: by hand" })
-    e = newest()
-  end
   reset()
   vim.env.SEPAL_FIX = [[printf 'manual\nmore\n' > a.txt]]
   put("a.txt", "manual\n")
@@ -995,13 +1053,9 @@ test("a reply continues the task's chat from what it did, and lands only what's 
 end)
 
 test("gc in the review comments a line; gC sends the comments to the agent's chat", function()
+  vim.env.SEPAL_EDIT = [[printf 'manual\nmore\n' > a.txt]] -- line 2 changes
+  run({ "Goal: commented" })
   local e = newest()
-  if not e then -- this test ran alone: a landed task that changed a.txt's line 2
-    clean(); reset()
-    vim.env.SEPAL_EDIT = [[printf 'manual\nmore\n' > a.txt]]
-    run({ "Goal: commented" })
-    e = newest()
-  end
   reset()
   require("sepal.review").show(e)
   local input = vim.ui.input
@@ -1030,7 +1084,7 @@ test("B makes a branch of a task's result: one commit on the HEAD it started fro
   eq(vim.trim(sh("git rev-parse sepal/" .. e.id .. "~1").stdout), vim.trim(sh("git rev-parse HEAD").stdout))
   eq(sh(("git diff --quiet sepal/%s %s"):format(e.id, e.result)).code, 0)
   sh("git branch -qD sepal/" .. e.id)
-end)
+end, true)
 
 test("without prepare, your ignored deps are linked into the worktree and aren't the agent's work", function()
   reset()
@@ -1201,6 +1255,7 @@ end)
 test("inbox keys isolate roots and read only their own legacy entries", function()
   local a, b = T .. "/foo-bar", T .. "/foo_bar"
   local state = sepal.config().worktrees
+  vim.fn.mkdir(state, "p")
   local legacy = vim.fs.joinpath(state, (a:gsub("[^%w]", "-")) .. ".json")
   local f = assert(io.open(legacy, "w"))
   f:write(vim.json.encode({
@@ -1813,6 +1868,7 @@ test("with task_sharpen a feat keeps its fields; a swarm starts as the idea", fu
 end)
 
 test("<c-c><c-s> shows a spinner in the task's keys while it sharpens", function()
+  sepal.setup({ task_sharpen = suggest })
   local function top(b)
     local m = vim.api.nvim_buf_get_extmarks(b, -1, 0, 0, { details = true, type = "virt_lines" })[1]
     return table.concat(vim.tbl_map(function(c) return c[1] end, m[4].virt_lines[1]))
@@ -1829,6 +1885,7 @@ test("<c-c><c-s> shows a spinner in the task's keys while it sharpens", function
 end)
 
 test("<c-c><c-s> sharpens a feat's filled-in fields; a swarm's idea is written as a task", function()
+  sepal.setup({ task_sharpen = suggest })
   sepal.task(nil, { "Goal: retry flaky uploads", "", "Constraints:", "- ", "", "Done when: ", "", "Files:", "- @a.lua" })
   local b = task_buf()
   vim.api.nvim_feedkeys(vim.keycode("<c-c><c-s>"), "tx", false)
@@ -1849,6 +1906,7 @@ test("<c-c><c-s> sharpens a feat's filled-in fields; a swarm's idea is written a
 end)
 
 test("an empty idea line shows a hint that goes away when you type", function()
+  sepal.setup({ task_sharpen = suggest })
   local ns = vim.api.nvim_create_namespace("sepal.hint")
   local function marks(b) return #vim.api.nvim_buf_get_extmarks(b, ns, 0, -1, {}) end
   sepal.task() -- a feat keeps its fields: no hint, and "Goal: " is not the idea line
@@ -2197,7 +2255,7 @@ test("a selection joins the open draft, its file listed once", function()
   vim.cmd("4Sepal task")
   local lines = vim.api.nvim_buf_get_lines(task_buf(), 0, -1, false)
   eq(vim.list_slice(lines, 11), { "Selection: tests/pool.lua:4", "```lua", "return b", "```", "", "Files:", "- @tests/pool.lua" })
-end)
+end, true)
 
 test("code in a selection is sent as it is, even a line that is just -", function()
   reset()
@@ -2208,7 +2266,7 @@ test("code in a selection is sent as it is, even a line that is just -", functio
   eq(vim.tbl_contains(got, "-"), true, "the - code line was dropped")
   eq(vim.tbl_contains(got, "- "), false, "the empty bullet was sent")
   vim.cmd("bwipeout! tests/pool.lua")
-end)
+end, true)
 
 test("<c-c><c-c> sends nothing and says so when the goal or the whole task is empty", function()
   for _, want in ipairs({ "the goal is empty, nothing sent", "the task is empty, nothing sent" }) do
@@ -4829,22 +4887,6 @@ test("mcp: paths and ranges in every tool, all callers, whole signatures, consta
   eq({ text("review_changes", {}), text("review_changes", { base = "HEAD~1" }), text("review_changes", { base = "nope" }), call("review_changes", { base = "--output=x" }).isError },
     { "no changes since HEAD", (review:gsub("since HEAD", "since HEAD~1")), "no such commit: nope", true })
   mcp.cwd, mcp.SHORT = was, short
-end)
-
-test("mcp: every function this repo's outlines list is found by get_definition at its line", function()
-  local mcp = require("sepal.transport.mcp")
-  local cwd, short = mcp.cwd, mcp.SHORT
-  mcp.cwd, mcp.SHORT = REPO, 0
-  local missed, n = {}, 0
-  for _, f in ipairs(vim.fn.glob(REPO .. "/lua/sepal/**/*.lua", false, true)) do
-    local rel = f:sub(#REPO + 2)
-    for row, name in (mcp.outline(rel) or ""):gmatch("\n(%d+)[%d-]*: [%a ]-function ([%a_][%w_.:]*)%(") do
-      n = n + 1
-      if not (mcp.definition(name, { path = rel }) or ""):find(("%s:%d-"):format(rel, row), 1, true) then missed[#missed + 1] = ("%s %s:%s"):format(name, rel, row) end
-    end
-  end
-  mcp.cwd, mcp.SHORT = cwd, short
-  eq({ missed, n > 100 }, { {}, true })
 end)
 
 test("mcp tools/list: every listed tool called, its filters, strict arguments, capped answers", function()

@@ -247,6 +247,46 @@ function M.stat_bg(root, a, b, cb)
   bg(root, NUMSTAT(a, b), nil, function(r) cb(stat_of(r.code == 0 and r.stdout or "")) end)
 end
 
+-- the paths a -> b modified and those it added, to cb(modified, added)
+function M.changed_bg(root, a, b, cb)
+  bg(root, { "diff", "--name-status", "-z", "--no-renames", a, b }, { binary = true }, function(r)
+    local by = { M = {}, A = {} }
+    for st, p in (r.code == 0 and r.stdout or ""):gmatch("(%u)%z([^%z]+)%z") do if by[st] then table.insert(by[st], p) end end
+    cb(by.M, by.A)
+  end)
+end
+
+-- paths as they are in commit, written in worktree wt (its index stays), to cb(ok)
+function M.restore_bg(wt, commit, paths, cb)
+  bg(wt, { "--literal-pathspecs", "restore", "--source=" .. commit, "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul" },
+    { stdin = table.concat(paths, "\0") }, function(r) cb(r.code == 0) end)
+end
+
+-- the tracked paths that differ in worktree wt from commit, to cb({ [path] = true }), nil if git failed
+function M.differs_bg(wt, commit, cb)
+  bg(wt, { "diff", "--name-only", "-z", "--no-renames", commit }, { binary = true }, function(r)
+    if r.code ~= 0 then return cb(nil) end
+    local out = {}
+    for p in r.stdout:gmatch("[^%z]+") do out[p] = true end
+    cb(out)
+  end)
+end
+
+-- the diffs of changes = { { a, b } } (full hashes, b a commit), one git process off the main loop,
+-- to cb({ [b] = diff }): an empty or failed one isn't there
+function M.diffs_bg(root, changes, cb)
+  local stdin, out, cur = {}, {}, nil
+  for i, p in ipairs(changes) do stdin[i] = p[2] .. " " .. p[1] .. "\n"; out[p[2]] = {} end -- "commit parent": printed under commit's hash
+  bg(root, { "diff-tree", "--stdin", "-p", "-M", "--no-color", "--no-ext-diff" }, { binary = true, stdin = table.concat(stdin) }, function(r)
+    for l in (r.code == 0 and r.stdout or ""):gmatch("[^\n]*\n") do
+      local id = l:sub(1, -2)
+      if out[id] then cur = id elseif cur then table.insert(out[cur], l) end
+    end
+    for id, ls in pairs(out) do out[id] = #ls > 0 and table.concat(ls) or nil end
+    cb(out)
+  end)
+end
+
 -- a git process started, not waited: { p } or nil when it couldn't start
 local function start(root, args, o)
   local ok, p = pcall(vim.system, vim.list_extend({ "git", "-C", root }, args), o or { text = true })

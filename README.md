@@ -154,9 +154,12 @@ running task shows what its agent is on (`Edit src/pool.cpp`).
   short while sepal ran its check only has the check run again, on what the agent had finished (with
   `prepare` and a fresh `retries` budget), and the agent isn't sent anything unless it fails.
 - `o` shows the agent's chat, live while it works (when it asks a permission, `o` answers it like `a`, also in the panel). See Watching.
+- `O` (also in the panel) shows the task as a graph in a tab of its own: its box, then its stages (queued, running,
+  formatting, checking, landed) with the one it's at marked, or where it failed or was cut short, redrawn as it
+  moves. A stage it doesn't have (no `format`, no check) isn't shown. On a swarm with a plan: the plan (see Swarm).
 - `a` answers a task that asks for a permission (`▲ … · a in :Sepal inbox answers`): pick one of
   the agent's options. See Permissions.
-- `x` stops a running or queued task (including preparation or checking, with every process they started; work so far is kept).
+- `x` stops a running or queued task (including preparation, formatting or checking, with every process they started; work so far is kept).
 - `m` picks the model of the task's next run: a queued task starts on it; `r` and `c` use it
   for tasks that have already started. Picking a model from `agents` also selects that agent.
   Switching to an agent with another `cmd` clears the task's saved session, since the new agent
@@ -304,10 +307,10 @@ as `planned`, its plan unfolded:
 - `o` (or `:Sepal graph`) on a swarm with a plan shows the plan as a graph in a tab of its own: the planner's box on top
   (its logo, model and status) with arrows down to the tasks it can start at once, then a column per
   step, the tasks side by side in one are separable, each box with what its agent will do, its logo,
-  model and status, centered and redrawn as they move.
+  model and status, centered and redrawn as they move. On any other task, `O` shows its stages.
 - `v` once a swarm is swarmed and its tasks are over: the planner verifies them, in its own chat (read-only,
-  in your repo). It gets each task's instructions, its status, any check outcome and the `git diff`
-  command for any saved result, and says whether the task did what it was asked and what to ask of
+  in your repo). It gets each task's instructions, its status, any check outcome and the diff
+  of any saved result (past 30 kB in all, the `git diff` command for what doesn't fit), and says whether the task did what it was asked and what to ask of
   it if not, also when it weakened a test to pass or went beyond its task. A task it rejects (in
   `verdict.json`; a plain reply is only shown) makes the swarm `needs` you, and an ok doesn't
   outvote a failed check. `<CR>` reads the verdict under the swarm. It runs on `models.verify`
@@ -350,6 +353,7 @@ tasks. `SEPAL_DEMO_REAL=1 nvim -u tests/demo.lua` uses Claude's ACP adapter inst
 require("sepal").setup({
   cmd = { "claude-agent-acp" }, -- the agent: an ACP adapter's argv (see Agents)
   check = nil,         -- the check for tasks without a `Done when:` line, e.g. "make test"
+  format = nil,        -- shell command run on the files each agent's turn changed, before the check: "stylua" (see How it works); nil: none
   retries = 1,         -- when the check fails, the agent gets its output and this many more tries (a retry that fails the same way ends them early)
   tournament = nil,    -- models for a best of n, { "opus", "sonnet" }: <c-c><c-n> runs a feat on each; a failed check runs one instead of the retry (see Best of n)
   escalate = nil,      -- a model (or an agents key or name) a feat whose check still fails after its retries reruns on once, from scratch (see Best of n)
@@ -519,7 +523,7 @@ provider logo, `~` until it's known), ready to land (`●`) and needing you (`�
 or nothing when there are none. A
 missed notification still shows there. sepal fires `User SepalChanged` and redraws the statusline
 when the counts move.
-Running includes queued and checking tasks; ready includes planned swarms; needing you
+Running includes queued, formatting and checking tasks; ready includes planned swarms; needing you
 includes check failures and agent errors. `icons` overrides status icons and the provider logos
 (`devin`, `pi`, `claude`, `openai`, `gemini`, `deepseek`, `opencode`, `antigravity`).
 
@@ -545,7 +549,7 @@ vim.o.statusline = "%f %= %{v:lua.require'sepal'.status()}"
 | `:Sepal models`      | edit the `agents` as a buffer: one line per agent, `:w` saves and keeps them (agents.json) |
 | `:Sepal diagnostics` | send all diagnostics in the current file to one agent to fix, without a picker or draft |
 | `:Sepal qf`          | the quickfix list as a planned swarm: one task per file, with its lines (`s` swarms it) |
-| `:Sepal graph`       | the newest swarm's plan as a graph, full screen (`o` on it in the inbox) |
+| `:Sepal graph`       | the newest task's stages as a graph, or the plan of the swarm it's part of (`O` on any task in the inbox) |
 | `:Sepal weigh`       | in a task review, weigh the hunks against its check (again to cancel) |
 | `:Sepal clean`       | drop landed, no changes, undone, stopped, interrupted, answered and swarmed tasks |
 | `:Sepal status`      | say how many tasks are running, ready and need you (the statusline's counts) |
@@ -588,25 +592,31 @@ the task's anymore. Tasks you undo or drop (`dd`, `C`) are forgotten, and it doe
    should make the smallest complete change that follows the codebase's conventions and cover new
    non-trivial logic with a small test. It shouldn't commit, push, switch branches or run the full
    check itself. It reports anything left undone or unchecked and the decisions it made.
-3. **Check**: sepal runs `Done when:` in the worktree itself. If it fails, the agent gets 40 lines of the output
+3. **Format**: with the `format` option set, sepal runs it in the worktree after each turn of the agent, with the
+   files the task changed added after it (`stylua` runs as `stylua ./a.lua ./b.lua`), and what it does is
+   part of the result. A file that wasn't formatted before the task is left as the agent wrote it, so
+   the diff only has the task's lines. It gets every changed file, whatever its type: for several
+   languages, use a script that picks by extension. Its exit code doesn't fail the task (a command
+   that can't run is a warning): the check decides.
+4. **Check**: sepal runs `Done when:` in the worktree itself. If it fails, the agent gets 40 lines of the output
    (cut, its first failures, then its end; all of it in `.sepal/check.log`) and `retries` more tries (a retry that fails the
    same way ends them early).
-4. **Land**: the change is applied to your work tree as unstaged changes, a three-way merge per file
+5. **Land**: the change is applied to your work tree as unstaged changes, a three-way merge per file
    (`git merge-file` for overlapping text edits), so cleanly merging edits are kept. In auto mode
    this happens on its own, but only when it's clean. If changes conflict or an affected buffer
    has unsaved changes, it waits as "needs you". Landing and undo handle executable bits and
    symlinks without merging through them. Manual landing can leave text conflict markers; where
    markers aren't possible (e.g. binary, symlink or delete/modify conflicts), it keeps your version.
-5. The worktree is removed and the result stays as a commit (`refs/sepal/<id>/*`) until you drop
+6. The worktree is removed and the result stays as a commit (`refs/sepal/<id>/*`) until you drop
    the task. The inbox is saved per repo, so it survives a restart. A task that was running when
-   Neovim quit (including queued or checking tasks) shows as "interrupted", and `c` continues it
-   with what it had done so far (one cut short in its check reruns just the check). If its initial
+   Neovim quit (including queued, formatting or checking tasks) shows as "interrupted", and `c` continues it
+   with what it had done so far (one cut short in its format or check reruns just those). If its initial
    snapshot never finished, send it again. While tasks run, `:qa` is refused as with unsaved changes;
    `:qa!` quits and stops them. Several Neovims can share a repo: each shows the others' tasks, and one
    that runs elsewhere can only be watched and stopped there. A damaged inbox file is kept next to the
    new one, as `….json.bad-…`.
 
-Tasks move through `queued`, `running`, `checking`, then `ready` (manual landing) or `landed`.
+Tasks move through `queued`, `running`, `formatting` (with `format` set), `checking`, then `ready` (manual landing) or `landed`.
 No diff gives `no changes`, without running the check; exhausted checks give `check failed`; agent/setup errors give `failed`;
 unsafe automatic landing gives `needs you`. Stopping gives `stopped`, undo gives `undone`.
 Questions and guides finish as `answered`; a swarm becomes `swarmed` when its tasks start.
@@ -741,8 +751,8 @@ With `timeout` or `budget` set, a turn that runs longer, or spends more (when th
 cost in US dollars in its `usage_update`), is stopped with a warning: what
 it did so far is kept, and `c` continues it.
 
-At most `max_running` implementation tasks (3 by default) run at once, including preparation and
-checking; the rest wait as `queued`. Btw, guide and swarm planning/verification bypass this limit.
+At most `max_running` implementation tasks (3 by default) run at once, including preparation,
+formatting and checking; the rest wait as `queued`. Btw, guide and swarm planning/verification bypass this limit.
 
 ## Panel
 
@@ -785,7 +795,7 @@ new, one that starts a new session adds its own. An agent that reports no cost s
 
 ## Health
 
-`:checkhealth sepal` checks Neovim, git, `cmd`, `check`, `retries`, `land`, `prepare`,
+`:checkhealth sepal` checks Neovim, git, `cmd`, `check`, `format`, `retries`, `land`, `prepare`,
 `max_running`, `models`, `agents` (each one's transport and executable; an ACP agent is started
 and asked its protocol version and whether it can resume sessions), `permissions`, swarm models,
 `task_sharpen`, `panel_width`, `sakura`, `highlights`, `icons`, fidget.nvim and fff.nvim. It

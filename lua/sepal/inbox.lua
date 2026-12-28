@@ -57,7 +57,7 @@ local function file(root) return vim.fs.joinpath(cfg().worktrees, M.key(root) ..
 
 -- several nvims can have this repo open: a task under way names the one running it, by its pid and
 -- when that started (Linux: a pid is used again after a reboot)
-local BUSY = { running = true, checking = true, queued = true }
+local BUSY = { running = true, formatting = true, checking = true, queued = true }
 local function token(pid)
   local f = io.open("/proc/" .. pid .. "/stat")
   local s = f and f:read("a")
@@ -221,7 +221,7 @@ end
 M.save = save
 
 -- what the statusline shows (sepal.status): tasks running, ready to land, needing you
-local COUNTS = { running = 1, checking = 1, queued = 1, ready = 2, planned = 2, needs = 3, failed = 3, error = 3 }
+local COUNTS = { running = 1, formatting = 1, checking = 1, queued = 1, ready = 2, planned = 2, needs = 3, failed = 3, error = 3 }
 function M.counts_raw(root)
   local n1, n2, n3 = 0, 0, 0
   for _, e in ipairs(cache[root] or {}) do
@@ -241,6 +241,8 @@ local counted -- the counts at the last render: User SepalChanged fires only whe
 local function render() -- in a batch only flagged, drawn once at its end
   if batching > 0 then pending.render = true return end
   draw()
+  local swarm = package.loaded["sepal.swarm"]
+  if swarm then swarm.redraw() end
   -- render runs on every tool call of every running task; the counts move a few times a task
   local sig = {}
   for root in pairs(cache) do
@@ -294,6 +296,7 @@ end
 local STATUS = {
   queued = { "…", "queued", "SepalDim" },
   running = { "⋯", "running", "SepalAccent" },
+  formatting = { "⋯", "formatting", "SepalAccent" },
   checking = { "⋯", "checking", "SepalAccent" },
   landed = { "✔", "landed", "SepalOk" },
   ready = { "●", "ready", "SepalReady" },
@@ -309,7 +312,7 @@ local STATUS = {
   swarmed = { "⇉", "swarmed", "SepalDim" }, -- an orchestrate whose tasks were made
 }
 M.STATUS = STATUS
-M.LIVE = { running = true, checking = true } -- these spin in the inbox and the panel
+M.LIVE = { running = true, formatting = true, checking = true } -- these spin in the inbox and the panel
 local OVER = { landed = true, nochange = true, undone = true, swarmed = true } -- nothing left to do: dimmed
 local SPIN, frame, timer, ticks = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }, 1, nil, 0
 function M.spin() return SPIN[frame] end
@@ -887,6 +890,7 @@ function M.open(root)
     vim.keymap.set("n", "r", on(agent.reply), o("Reply: the agent continues this task"))
     vim.keymap.set("n", "c", on(agent.resume), o("Continue a task that was cut short (quit, stopped, crashed)"))
     vim.keymap.set("n", "o", on(agent.open), o("Watch the agent, open the task's chat, or a swarm's graph"))
+    vim.keymap.set("n", "O", on(agent.graph), o("Show the task's stages, or a swarm's plan, as a graph"))
     vim.keymap.set("n", "x", on(agent.stop), o("Stop it"))
     vim.keymap.set("n", "a", on(agent.answer), o("Answer what the agent asks permission for"))
     vim.keymap.set("n", "s", on(agent.swarm), o("Swarm a plan into its tasks"))

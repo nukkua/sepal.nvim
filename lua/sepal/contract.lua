@@ -238,6 +238,8 @@ function M.notes(e, again, no_mcp)
     table.insert(n, 4, "- " .. SOLO)
   end
   n[#n + 1] = M.notes_for()
+  local fmt = sepal().config().format
+  if fmt then n[#n + 1] = ("- sepal runs `%s` on the files you changed when you end: don't format them yourself."):format(fmt) end
   if e.check then n[#n + 1] = ("- Done when `%s` passes. sepal runs it when you end and sends you its failures:"
     .. " don't run it yourself; try your change with the narrowest test of it at most."):format(e.check)
   else n[#n + 1] = "- Run the tests for what you changed, once." end

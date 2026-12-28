@@ -2,7 +2,7 @@ if vim.g.loaded_sepal then return end
 vim.g.loaded_sepal = true
 
 -- :[range]Sepal [task] writes a task for the agent (f feat, n auto, s swarm, b btw: a question about the project, g guide: a guide to write it yourself); :Sepal inbox lists every task (:Sepal panel shows them at the right); land, undo, open,
--- stop act on the newest one they apply to; clean drops the finished ones; qf plans the quickfix list as a swarm, a task per file; why says which landed task wrote the line under the cursor; graph shows the newest swarm's plan as a graph; status says how many are running, ready and need you
+-- stop act on the newest one they apply to; clean drops the finished ones; qf plans the quickfix list as a swarm, a task per file; why says which landed task wrote the line under the cursor; graph shows the newest task's stages (or its swarm's plan) as a graph; status says how many are running, ready and need you
 local SUB = { "task", "inbox", "panel", "land", "undo", "open", "stop", "clean", "diagnostics", "qf", "weigh", "why", "models", "graph", "status" }
 vim.api.nvim_create_user_command("Sepal", function(o)
   local sub = o.fargs[1] or "task"

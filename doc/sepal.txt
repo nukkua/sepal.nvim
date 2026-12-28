@@ -50,6 +50,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
   require("sepal").setup({
     cmd = { "claude-agent-acp" },
     check = nil,
+    format = nil,
     retries = 1,
     tournament = nil,
     escalate = nil,
@@ -79,6 +80,16 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              in its "auto" mode unless `mode` says otherwise).
 `check`      the check for tasks without a "Done when:" line, e.g.
              "make test". nil: those tasks aren't checked.
+                                                             *sepal-format*
+`format`     shell command run in the worktree after each turn of a feat's
+             agent, before the check, with the files the task changed
+             added after it: "stylua" runs as `stylua ./a.lua ./b.lua`.
+             What it does is part of the result. A file that wasn't
+             formatted before the task is left as the agent wrote it: the
+             diff only has the task's lines. It gets every changed file,
+             whatever its type: for several languages use a script that
+             picks by extension. Its exit code doesn't fail the task (a
+             command that can't run is a warning). nil: none.
 `retries`    when the check fails, the agent gets 40 lines of its output
              (cut, its first failures, then its end; all of it in
              .sepal/check.log) and this many more tries; a retry
@@ -121,8 +132,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 `worktrees`  where the worktrees and each repo's inbox (JSON) live.
                                                         *sepal-max_running*
 `max_running` tasks running at once; the rest wait in the inbox as
-             "queued" and start when one is done. Preparation and checking
-             take a slot too. Btw, guide and swarm planning/verification
+             "queued" and start when one is done. Preparation, formatting
+             and checking take a slot too. Btw, guide and swarm planning/verification
              bypass this limit.
              Set a number of at least 1; omitting it keeps the default.
 `timeout`    minutes an agent's turn may run (a feat's agent is told);
@@ -394,7 +405,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              A colorscheme that defines one wins over the links and sakura.
                                                               *sepal-icons*
 `icons`      inbox status -> icon: `{ landed = "✔", running = "~" }`.
-             Statuses: queued, running, checking, landed, ready, nochange,
+             Statuses: queued, running, formatting, checking, landed, ready, nochange,
              failed, error, needs, stopped, interrupted, undone, answered,
              planned, swarmed.
              Also the model logos (panel, :Sepal task's picker and draft):
@@ -544,14 +555,20 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                     c     continue a task cut short (Neovim quit, x, a
                           timeout, a crash): what it did so far is kept and the
                           agent goes on in its chat; one that never started
-                          starts over. One cut short in sepal's check: only
-                          the check runs again (after `prepare`, with a fresh
+                          starts over. One cut short in sepal's `format`
+                          or check: only those run again (after `prepare`, with a fresh
                           `retries` budget), on the result the agent finished
                     o     open its chat, live while it runs (or answer what
                           it asks, like `a`)
                     a     answer what the agent asks permission for
                     x     stop a running or queued task (including prep
                           or checking, with every process they started)
+                    O     the task as a graph in a tab of its own: its box,
+                          then its stages (queued, running, formatting,
+                          checking, landed) with the one it's at marked, or
+                          where it failed or was cut short; q closes. On a
+                          swarm with a plan: the plan, like o. Also in the
+                          panel
                     s     start a planned swarm: one task per item of
                           its plan, each with its model, all from one
                           snapshot of your work tree
@@ -567,7 +584,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                     v     on a swarm once it is swarmed and its tasks
                           are over: the planner checks each task against
                           its instructions, with its status, check outcome
-                          and git diff command when available. It runs
+                          and diff when available (past 30 kB in all, the
+                          git diff command for what doesn't fit). It runs
                           read-only in your repo; <CR> reads the verdict.
                           A task it rejects (in verdict.json; a plain
                           reply is only shown) makes the swarm need you,
@@ -693,9 +711,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
   vim.keymap.set("n", "<leader>aw", "<cmd>Sepal why<cr>")
 <
                                                               *:Sepal-graph*
-:Sepal graph      The newest planned or swarmed swarm's plan as a graph,
-                  in a tab of its own (o in the inbox), redrawn as its
-                  tasks move.
+:Sepal graph      The newest task's stages as a graph, in a tab of its
+                  own (O on any task in the inbox), redrawn as it moves;
+                  the plan of the swarm it's part of, if any.
 :Sepal stop       Stop every running or queued task.
 :Sepal clean      Drop the tasks that are over: landed, no changes, undone,
                   stopped, interrupted, answered, swarmed.
@@ -730,7 +748,7 @@ Lua: `require("sepal").task(range, lines, kind, agent)` (no picker; kind
                                                   *sepal-status* *SepalChanged*
 require("sepal").status()
                   for your statusline: the tasks of the repo you're in that
-                  are running (includes queued and checking; by their
+                  are running (includes queued, formatting and checking; by their
                   model's provider logo, ~ until it's known), ready to
                   land (●: includes planned swarms) and need you (▲:
                   needs you, check failed, failed), e.g. "✻2 ●1 ▲1"; "" when
@@ -758,9 +776,9 @@ the change to your work tree, unstaged, with a three-way merge per file
 and undo handle executable bits and symlinks without merging through them.
 Where conflict markers aren't possible (e.g. binary, symlink or delete/modify
 conflicts), manual landing keeps your version. Results are kept as
-refs/sepal/<id>/* until the task is dropped. Running, checking and queued
+refs/sepal/<id>/* until the task is dropped. Running, formatting, checking and queued
 tasks show as "interrupted" after Neovim quits; `c` continues from what
-was in the worktree (a task cut short in its check reruns only the check).
+was in the worktree (a task cut short in its format or check reruns only those).
 If the initial snapshot never finished, send the task again. While tasks run,
 :qa is refused as with unsaved changes; :qa! quits and stops them. Starting a
 task warns about files with unsaved changes: the agent gets the saved version.
@@ -769,7 +787,8 @@ in another can only be watched and stopped there. A damaged inbox file is kept
 next to the new one, as "….json.bad-…". Dropping
 removes the task's refs, chat and pasted images, not its landed edits.
 
-Lifecycle: queued -> running -> checking -> ready (manual) or landed.
+Lifecycle: queued -> running -> formatting (with `format` set) -> checking ->
+ready (manual) or landed.
 No diff: nochange ("no changes"), without running the check;
 exhausted checks: failed ("check failed");
 agent/setup errors: error ("failed"); unsafe auto-landing: needs ("needs you").
@@ -804,7 +823,7 @@ adds only what's new, a new session adds its own. No reported cost: none.
 ==============================================================================
 6. HEALTH                                                       *sepal-health*
 
-`:checkhealth sepal` checks Neovim, git, `cmd`, `check`, `retries`, `land`,
+`:checkhealth sepal` checks Neovim, git, `cmd`, `check`, `format`, `retries`, `land`,
 `prepare`, `max_running`, `models`, `agents` (each one's transport and
 executable; an ACP agent is started and asked its protocol version and
 whether it can resume sessions), `permissions`, swarm models,

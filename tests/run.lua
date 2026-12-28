@@ -2726,6 +2726,8 @@ test("s (swarm) orchestrates: the agent plans the tasks and their models; edit t
   eq(acp(), "initialize\nsession/load\nsession/set_config_option haiku\nsession/prompt\n") -- in the planner's chat
   local pr = prompts()
   assert(pr:find("1. Shout two · landed · `test -n ok` passes", 1, true) and pr:find("   Changes: git diff " .. l[1].base0 .. " " .. l[1].result, 1, true), pr)
+  -- each change is in the prompt already
+  for i = 1, 2 do assert(pr:find("$ git diff " .. l[i].base0 .. " " .. l[i].result .. "\ndiff --git ", 1, true), pr) end
   assert(e.verdict:find("Did it.", 1, true), e.verdict)
   -- v on a landed task: a btw on the model picked reviews its diff in a chat of its own; it stays landed
   reset()
@@ -2737,6 +2739,7 @@ test("s (swarm) orchestrates: the agent plans the tasks and their models; edit t
   eq({ t.status, t.verify_model, v.kind, v.title, v.status }, { "landed", "opus", "btw", "verify upper case line two", "answered" })
   assert(acp():find("session/set_config_option opus", 1, true), acp())
   assert(prompts():find("git diff " .. t.base0 .. " " .. t.result, 1, true), prompts())
+  assert(prompts():find("$ git diff " .. t.base0 .. " " .. t.result .. "\ndiff --git ", 1, true), prompts())
   eq(msgs(notified(function() agent.verify({ id = "x", status = "failed" }) end)), { "only a swarmed plan or a ready or landed task verifies" })
   sepal.clean()
   eq(#inbox.list(work), 0) -- a swarmed orchestrate is over
@@ -3272,6 +3275,24 @@ test("setup() ignores a broken agents.json", function()
 end)
 
 -- AGENTS.md's rules as checks: an agent copies the code next to it, not the prose
+
+test("a verify's prompt leaves out a diff that is too big or isn't UTF-8", function()
+  local function commit(cmd)
+    sh(cmd .. " && git add -A && git commit -qm x")
+    return vim.trim(sh("git rev-parse HEAD").stdout)
+  end
+  local a = vim.trim(sh("git rev-parse HEAD").stdout)
+  local b = commit("printf 'caf\\351\\n' > latin1.txt")
+  local c = commit("head -c 40000 /dev/zero | tr '\\0' x > big.txt")
+  local d = commit("echo tiny > tiny.txt")
+  reset()
+  agent.start(("Goal: x\ngit diff %s %s\ngit diff %s %s\ngit diff %s %s"):format(a, b, b, c, c, d), work, nil, nil, "btw")
+  idle()
+  local pr = prompts()
+  assert(pr:find("$ git diff " .. c .. " " .. d .. "\ndiff --git a/tiny.txt", 1, true) and pr:find("+tiny", 1, true), pr)
+  eq(select(2, pr:gsub("%$ git diff ", "")), 1)
+  sh("git reset -q --hard " .. a)
+end)
 
 test("no new blocking git or :wait() outside the baseline (use the _bg versions)", function()
   -- the baseline: calls that block on purpose. Lower it when one goes; never raise it for new code
@@ -3940,6 +3961,71 @@ test("o shows a swarm's plan as a graph: a column per step, separable tasks side
   eq(hl.opus, "SepalClaude"); eq(hl.sonnet, "SepalClaude"); eq(hl.planned, "SepalReady")
   vim.cmd("normal q")
   eq(#vim.api.nvim_list_tabpages(), tabs)
+  clean()
+end)
+
+test("format runs on the files a turn changed, not on those that weren't formatted before, and its work lands", function()
+  clean(); reset()
+  -- a "formatter": upper case. OLD.txt was formatted before the task, a.txt wasn't
+  put("OLD.txt", "ONE\n")
+  local head = vim.trim(sh("git rev-parse HEAD").stdout)
+  sh("git add OLD.txt && git commit -qm old")
+  sepal.config().format = [[f() { for x; do echo "$x" >> "$SEPAL_T/formatted"; tr a-z A-Z < "$x" > "$x.tmp" && cat "$x.tmp" > "$x"; rm "$x.tmp"; done; return 1; }; f]]
+  vim.env.SEPAL_EDIT = "echo two >> OLD.txt; echo mine >> a.txt; echo new > ./-n.txt; git rm -q --cached a.txt; ln -s a.txt link"
+  vim.env.SEPAL_FIX = "echo three >> OLD.txt"
+  local before = file("a.txt")
+  local got = msgs(notified(function() send({ "Goal: x", "Done when: grep -q THREE OLD.txt" }); idle() end))
+  local e = newest()
+  eq({ e.status, e.in_check, e.attempts }, { "landed", nil, 1 }, table.concat(got, "\n"))
+  eq({ file("OLD.txt"), file("a.txt"), file("-n.txt") }, { "ONE\nTWO\nTHREE\n", before .. "mine\n", "NEW\n" })
+  assert(not (read(T .. "/formatted") or ""):find("link", 1, true), "a symlink was formatted")
+  local pr = prompts()
+  assert(pr:find("on the files you changed when you end: don't format them yourself", 1, true) and pr:find("read one again before you edit it", 1, true), pr)
+  os.remove(T .. "/formatted")
+  -- no command: a warning, the task goes on
+  clean(); reset()
+  sepal.config().format = "no-such-formatter"
+  vim.env.SEPAL_EDIT = "echo two >> OLD.txt"
+  got = table.concat(msgs(notified(function() send({ "Goal: x" }); idle() end)), "\n")
+  assert(got:find("format: `no-such-formatter` can't run", 1, true), got)
+  eq({ newest().status, file("OLD.txt") }, { "landed", "ONE\ntwo\n" })
+  sepal.config().format = nil
+  clean()
+  sh("git reset -q --hard " .. head)
+end)
+
+test("x while it formats keeps the agent's work; c formats and checks it, no agent; O shows each stage", function()
+  clean(); reset()
+  local gate = T .. "/format-gate"
+  os.remove(gate)
+  sepal.config().format = [[f() { while [ ! -f "$SEPAL_T/format-gate" ]; do sleep 0.01; done; for x; do echo formatted >> "$x"; done; }; f]]
+  vim.env.SEPAL_EDIT = "echo new > c.txt"
+  notified(function() send({ "Goal: slow format", "Done when: grep -q formatted c.txt" }, "<c-c><c-w>") end)
+  local e = newest()
+  local b = agent.graph(e)
+  local function graph() return table.concat(vim.api.nvim_buf_get_lines(b, 0, -1, false), "\n") end
+  assert(vim.wait(5000, function() return e.status == "formatting" end, 10), "never formatted")
+  local text = graph() -- redrawn by itself
+  assert(text:find("├─▶ ✔ running", 1, true) and text:find("├─▶ ⋯ formatting", 1, true) and text:find("├─▶ ○ checking", 1, true)
+    and text:find("╰─▶ ○ ready", 1, true), text)
+  notified(function() agent.stop(e); idle() end)
+  eq({ e.status, e.in_check, e.result ~= nil }, { "stopped", "formatting", true })
+  assert(graph():find("├─▶ ◌ formatting +stopped"), graph())
+  reset()
+  put(gate, "")
+  notified(function() agent.resume(e); idle() end)
+  eq({ e.status, e.in_check, read(T .. "/prompts") }, { "ready", nil, nil })
+  eq(sh("git show " .. e.result .. ":c.txt").stdout, "new\nformatted\n")
+  assert(graph():find("├─▶ ✔ checking", 1, true) and graph():find("╰─▶ ● ready +1 file %+2 −0"), graph())
+  vim.cmd("normal q")
+  sepal.config().format = nil
+  os.remove(gate)
+  -- no format, no check: only the stages it has; a question ends answered
+  e = { id = "g", root = work, title = "g", status = "answered", kind = "btw" }
+  b = agent.graph(e)
+  text = graph()
+  assert(text:find("├─▶ ✔ running", 1, true) and text:find("╰─▶ ◆ answered", 1, true) and not text:find("checking", 1, true), text)
+  vim.cmd("normal q")
   clean()
 end)
 

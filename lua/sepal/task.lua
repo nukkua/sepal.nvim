@@ -98,10 +98,14 @@ function M.why()
   local list, root = entries()
   if list then require("sepal.why").line(root, list) end
 end
--- :Sepal graph: the newest swarm's plan as a graph, in a tab of its own
+-- :Sepal graph: the newest task's stages as a graph, in a tab of its own; the plan of the swarm it's part of, if any
 function M.graph()
-  local e = newest({ "swarmed", "planned" }, "with a plan")
-  if e then require("sepal.agent").graph(e) end
+  local list = entries()
+  if not list then return end
+  local e = list[1]
+  if not e then return M.notify("no task yet") end
+  for _, x in ipairs(list) do if vim.tbl_contains(x.swarm or {}, e.id) then e = x break end end
+  require("sepal.agent").graph(e)
 end
 -- :Sepal panel: a board at the right that shows each task and what its agent is doing (a toggle)
 function M.panel()

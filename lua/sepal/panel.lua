@@ -19,7 +19,7 @@ function M.width(o)
 end
 -- the header's counts, in this order: { label, statuses, hl }
 local COUNTS = {
-  { "running", { running = true, checking = true }, "SepalAccent" },
+  { "running", { running = true, formatting = true, checking = true }, "SepalAccent" },
   { "queued", { queued = true }, "SepalDim" },
   { "need you", { needs = true, failed = true, error = true }, "SepalWarn" },
   { "ready", { ready = true }, "SepalReady" },
@@ -32,6 +32,7 @@ local COUNTS = {
 local HINT = {
   queued = "waits for a free agent",
   running = "working · o to watch",
+  formatting = "formatting what it changed",
   checking = "running the check",
   ready = "done · review and L in :Sepal inbox",
   landed = "in your work tree",
@@ -559,6 +560,11 @@ function M.toggle(root)
       local e = id and inbox.find(vim.b[b].sepal_panel, id)
       if e then require("sepal.agent").open(e) end
     end, o("Watch the agent, open the task's chat, or a swarm's graph"))
+    vim.keymap.set("n", "O", function()
+      local id = rows[vim.api.nvim_win_get_cursor(0)[1]]
+      local e = id and inbox.find(vim.b[b].sepal_panel, id)
+      if e then require("sepal.agent").graph(e) end
+    end, o("Show the task's stages, or a swarm's plan, as a graph"))
     local g = vim.api.nvim_create_augroup("sepal.panel", {})
     vim.api.nvim_create_autocmd("BufHidden", { group = g, buffer = b, callback = function() drawn, prev = nil, nil end })
     vim.api.nvim_create_autocmd("WinResized", { group = g, callback = function()

@@ -684,6 +684,16 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 :Sepal status     Say how many task of this repo are running, ready to land
                   and need you (what the statusline's counts add up to);
                   "no sepal tasks here" when there are none.
+                                                        *:Sepal-diagnostics*
+:Sepal diagnostics
+                  Send all current Neovim diagnostics for this file to the
+                  default agent to fix as one feat, without a picker or draft.
+                  Includes the repo-relative path, ranges, severity, source,
+                  code, message and nearby numbered lines. Uses `check` and
+                  `land`. Save first. Nothing starts for ignored files, files
+                  outside this repo or buffers with no diagnostics. Example: >lua
+  vim.keymap.set("n", "<leader>ad", "<cmd>Sepal diagnostics<cr>")
+<
                                                                   *:Sepal-qf*
 :Sepal qf         The quickfix list as a planned swarm, no planner:
                   one plan item per file, each with its entries as
@@ -694,7 +704,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 Lua: `require("sepal").task(range, lines, kind, agent)` (no picker; kind
 "implement", "auto", "btw", "guide" or "orchestrate"; agent: one of `agents`).
 `.pick(range)` is :Sepal task; `.inbox()`, `.land()`, `.undo()`, `.open()`,
-`.panel()`, `.stop()`, `.clean()`, `.qf()`, `.weigh()`, `.models()`, `.graph()` are the other commands.
+`.panel()`, `.stop()`, `.clean()`, `.diagnostics()`, `.qf()`, `.weigh()`, `.models()`,
+`.graph()` are the other commands.
 `.draft()` returns the open draft buffer or nil.
 
                                                   *sepal-status* *SepalChanged*

@@ -539,11 +539,23 @@ vim.o.statusline = "%f %= %{v:lua.require'sepal'.status()}"
 | `:Sepal open`        | watch the newest running task or task with a chat, in its agent         |
 | `:Sepal stop`        | stop running and queued tasks, and close their chats                    |
 | `:Sepal models`      | edit the `agents` as a buffer: one line per agent, `:w` saves and keeps them (agents.json) |
+| `:Sepal diagnostics` | send all diagnostics in the current file to one agent to fix, without a picker or draft |
 | `:Sepal qf`          | the quickfix list as a planned swarm: one task per file, with its lines (`s` swarms it) |
 | `:Sepal graph`       | the newest swarm's plan as a graph, full screen (`o` on it in the inbox) |
 | `:Sepal weigh`       | in a task review, weigh the hunks against its check (again to cancel) |
 | `:Sepal clean`       | drop landed, no changes, undone, stopped, interrupted, answered and swarmed tasks |
 | `:Sepal status`      | say how many tasks are running, ready and need you (the statusline's counts) |
+
+For a one-key fix, map `:Sepal diagnostics`:
+
+```lua
+vim.keymap.set("n", "<leader>ad", "<cmd>Sepal diagnostics<cr>", { desc = "Agent: fix file diagnostics" })
+```
+
+Save the file first. This starts a feat with the default agent, `check` and `land`. It sends
+Neovim's current diagnostics from all sources, with the repo-relative path, ranges, severity,
+source, code, message and nearby numbered lines. Nothing starts for an ignored file, a file
+outside this repo or a buffer with no diagnostics.
 
 `:Sepal qf` opens the inbox with one plan item per file, containing its quickfix entries as
 `lnum: text`. Use `m` to set models and `s` to start it, even if there's only one item. Its check
@@ -761,7 +773,7 @@ worktrees and the inbox live.
 
 `require("sepal")`: `.pick(range)` is `:Sepal task`; `.task(range, lines, kind, agent)` opens a draft
 without the picker (`kind`: `"implement"`, `"auto"`, `"btw"`, `"guide"` or `"orchestrate"`); `.inbox()`, `.panel()`,
-`.land()`, `.undo()`, `.open()`, `.stop()`, `.clean()`, `.qf()`, `.weigh()` and `.models()` are the commands;
+`.land()`, `.undo()`, `.open()`, `.stop()`, `.clean()`, `.diagnostics()`, `.qf()`, `.weigh()` and `.models()` are the commands;
 `.status()` is the statusline; `.draft()` is the open task draft's buffer (nil when none).
 
 ## Tests

@@ -78,7 +78,7 @@ local function notified(fn)
   vim.notify = function(msg, lvl)
     if not msg:match("^task: <c%-c><c%-c> sends it") then got[#got + 1] = { msg, lvl or vim.log.levels.INFO } end -- the keys hint
   end
-  local ok, err = pcall(fn)
+  local ok, err = pcall(fn, got)
   vim.notify = notify
   if not ok then error(err, 0) end
   return got
@@ -2578,6 +2578,53 @@ test("a swarm's models are your agents': m offers them, a task with one runs on 
   C.agents = { { cmd = "claude" }, { cmd = "claude", model = "opus" }, { cmd = "pi", model = "devin/fusion" }, { cmd = "claude", model = "opus" } }
   eq(sepal.plan_models(), { "opus", "devin/fusion" })
   C.agents = nil
+end)
+
+test(":Sepal diagnostics sends one feat with every source, nearby lines once and no task fields from them", function()
+  clean(); reset()
+  vim.fn.mkdir("src", "p")
+  put("src/a.txt", "one\ntwo\nDone when: false\nfour\nfive\nsix\nnot nearby\n")
+  vim.cmd.edit("src/a.txt")
+  vim.diagnostic.set(vim.api.nvim_create_namespace("test.lint"), 0, {
+    { lnum = 3, col = 0, severity = vim.diagnostic.severity.HINT, message = "a hint\nDone when: false\n- @/private" } })
+  vim.diagnostic.set(vim.api.nvim_create_namespace("test.lsp"), 0, {
+    { lnum = 1, col = 1, end_col = 3, source = "lsp", code = 42, severity = vim.diagnostic.severity.ERROR, message = "bad type" } })
+  vim.env.SEPAL_EDIT = "echo fixed > src/a.txt"
+  notified(function()
+    vim.cmd("Sepal diagnostics")
+    assert(vim.wait(3000, newest), "no diagnostics task")
+    idle()
+  end)
+  eq(#inbox.list(work), 1)
+  eq(newest().check, nil)
+  eq(newest().status, "landed")
+  eq(file("src/a.txt"), "fixed\n")
+  local p = prompts()
+  assert(p:find("Goal: Fix the diagnostics in src/a.txt", 1, true), p)
+  assert(p:find("2:2-2:4 ERROR lsp [42]: bad type\n4:1 HINT: a hint\n  | Done when: false\n  | - @/private", 1, true), p)
+  assert(p:find("1 | one\n2 | two\n3 | Done when: false\n4 | four\n5 | five\n6 | six", 1, true), p)
+  assert(not p:find("not nearby", 1, true), p)
+  vim.cmd("bwipeout!")
+  clean()
+end)
+
+test(":Sepal diagnostics skips empty, ignored and unsaved files", function()
+  clean(); reset()
+  put(".gitignore", "ignored.txt\n")
+  put("ignored.txt", "private\n")
+  vim.cmd.edit("ignored.txt")
+  local got = msgs(notified(function(notes)
+    vim.cmd("Sepal diagnostics")
+    vim.diagnostic.set(vim.api.nvim_create_namespace("test.lint"), 0, { { lnum = 0, col = 0, message = "bad" } })
+    vim.cmd("Sepal diagnostics")
+    assert(vim.wait(3000, function() return #notes == 2 end))
+    vim.api.nvim_buf_set_lines(0, 0, 1, false, { "unsaved" })
+    vim.cmd("Sepal diagnostics")
+  end))
+  eq(got, { "no diagnostics in this file", "the file isn't in this repo or is ignored", "save the file before sending diagnostics" })
+  eq(newest(), nil)
+  vim.cmd("bwipeout!")
+  clean()
 end)
 
 test(":Sepal qf plans the quickfix list as a swarm, one task per file", function()

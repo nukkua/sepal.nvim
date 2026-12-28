@@ -51,6 +51,17 @@ function M.root_bg(cwd, cb)
   end)
 end
 
+-- Only send excerpts from files the snapshot can include, not ignored files or symlink targets.
+function M.file_bg(cwd, name, cb)
+  M.root_bg(cwd, function(root)
+    local path = root and vim.fs.relpath(root, name)
+    local st = path and vim.uv.fs_lstat(name)
+    if not st or st.type ~= "file" then return cb(nil) end
+    bg(root, { "--literal-pathspecs", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", path },
+      { binary = true }, function(r) cb(r.code == 0 and r.stdout == path .. "\0" and path or nil) end)
+  end)
+end
+
 -- each of refs pointing at commit, in one git process off the main loop, to cb(ok)
 function M.update_refs_bg(root, refs, commit, cb)
   if #refs == 0 then return vim.schedule(function() cb(true) end) end

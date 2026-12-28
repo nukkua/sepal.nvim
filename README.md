@@ -378,7 +378,7 @@ require("sepal").setup({
   prepare = nil,       -- shell command run in each new worktree first ($SEPAL_ROOT is your repo)
   worktrees = vim.fs.joinpath(vim.fn.stdpath("state"), "sepal"), -- where worktrees and the inbox live
   task_sharpen = nil,  -- argv: sepal's prompt on stdin -> finished task on stdout (see Tasks)
-  max_running = 3,     -- concurrent feats (at least 1); the rest wait as "queued"
+  max_running = 3,     -- concurrent feats (at least 1, or nil for no limit); the rest wait as "queued"
   timeout = nil,       -- minutes an agent's turn may run before it's stopped (what it did is kept); a feat's agent is told; nil: no limit
   budget = nil,        -- US dollars a turn may spend before it's stopped (when the agent reports its cost); nil: no limit
   models = { btw = "sonnet" }, -- each task kind's model; implement = nil: the agent's default; guide: g's; orchestrate: the swarm planner's; verify: v's, and verifies a landed swarm by itself (nil: only on v, the planner's; on a ready or landed task v asks which)
@@ -828,8 +828,8 @@ new, one that starts a new session adds its own. An agent that reports no cost s
 
 ## Health
 
-`:checkhealth sepal` checks Neovim, git, `cmd`, `check`, `format`, `retries`, `land`, `prepare`,
-`max_running`, `models`, `agents` (each one's transport and executable; an ACP agent is started
+`:checkhealth sepal` checks Neovim, git, `cmd`, `check`, `format`, `retries`, `escalate`, `land`, `prepare`,
+`timeout`, `budget`, `max_running`, `models`, `agents` (each one's transport and executable; an ACP agent is started
 and asked its protocol version and whether it can resume sessions), `permissions`, swarm models,
 `task_sharpen`, `panel_width`, `sakura`, `highlights`, `icons`, fidget.nvim and fff.nvim. It
 checks that Git is executable, not that it supports `cat-file --batch -Z`. It also reports where
@@ -839,7 +839,7 @@ worktrees and the inbox live.
 
 `require("sepal")`: `.pick(range)` is `:Sepal task`; `.task(range, lines, kind, agent)` opens a draft
 without the picker (`kind`: `"implement"`, `"auto"`, `"btw"`, `"guide"` or `"orchestrate"`); `.inbox()`, `.panel()`,
-`.land()`, `.undo()`, `.open()`, `.stop()`, `.clean()`, `.diagnostics()`, `.qf()`, `.weigh()`, `.why()` and `.models()` are the commands;
+`.land()`, `.undo()`, `.open()`, `.stop()`, `.clean()`, `.diagnostics()`, `.qf()`, `.weigh()`, `.why()`, `.models()` and `.graph()` are the commands;
 `.status()` is the statusline; `.draft()` is the open task draft's buffer (nil when none).
 
 ## Tests

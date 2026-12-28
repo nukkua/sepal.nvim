@@ -1438,9 +1438,9 @@ test(":Sepal panel with no tasks shows an empty state that says how to start", f
   clean(); reset()
   vim.cmd("Sepal panel")
   local lines = vim.api.nvim_buf_get_lines(vim.fn.bufnr("sepal://panel"), 0, -1, false)
-  eq(vim.trim(lines[8]), "no tasks yet")
-  eq(vim.trim(lines[9]), "start one with :Sepal task")
-  assert(lines[8]:match("^%s%s%s+no"), lines[8]) -- centered
+  eq(vim.trim(lines[7]), "no tasks yet")
+  eq(vim.trim(lines[8]), "start one with :Sepal task")
+  assert(lines[7]:match("^%s%s%s+no"), lines[7]) -- centered
   vim.cmd("Sepal panel")
 end)
 
@@ -1483,12 +1483,12 @@ test(":Sepal panel shows each task as a card at the right, and redraws with the 
   local lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
   assert(lines[2]:match("1 landed"), lines[2])
   assert(not lines[1]:find("▐", 1, true) and lines[1]:match("^ %S+ sepal"), lines[1]) -- no mascot: the title at the cards' indent
-  assert(lines[6]:match("^ ✔ carded%s+now$"), lines[6])
-  eq(lines[7], "   ✻ opus 5.5") -- the model and its provider's logo, between the name and the status
-  assert(lines[8]:match("^   landed  in your work tree · %d+s$"), lines[8]) -- how long its run took
-  eq(lines[9], "   1 file +1 −3")
-  eq(lines[10], "   Did it.")
-  eq(lines[11], "   · 2 decisions to read")
+  assert(lines[5]:match("^ ✔ carded%s+now$"), lines[5])
+  eq(lines[6], "   ✻ opus 5.5") -- the model and its provider's logo, between the name and the status
+  assert(lines[7]:match("^   landed  in your work tree · %d+s$"), lines[7]) -- how long its run took
+  eq(lines[8], "   1 file +1 −3")
+  eq(lines[9], "   Did it.")
+  eq(lines[10], "   · 2 decisions to read")
   local e = newest()
   local m0, a0 = e.model, e.agent
   for _, case in ipairs({ -- Devin models on Pi: provider logo and the model as it is read
@@ -1506,15 +1506,15 @@ test(":Sepal panel shows each task as a card at the right, and redraws with the 
     e.model = case[1]
     inbox.changed(e)
     lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
-    eq(lines[7], case[2])
+    eq(lines[6], case[2])
   end
   e.model, e.agent = nil, { cmd = "pi" } -- Pi without a model: its agent's logo instead
   inbox.changed(e)
   lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
-  eq(lines[7], "   π pi")
+  eq(lines[6], "   π pi")
   e.agent = { cmd = { "agy", "acp" } } -- Antigravity's ACP server, by its CLI
   inbox.changed(e)
-  eq(vim.api.nvim_buf_get_lines(b, 6, 7, false)[1], "   ⋀ agy")
+  eq(vim.api.nvim_buf_get_lines(b, 5, 6, false)[1], "   ⋀ agy")
   e.model, e.agent = m0, a0
   inbox.changed(e)
   e.status, e.activity, e.summary = "running", "Edit a.txt", nil
@@ -1522,10 +1522,10 @@ test(":Sepal panel shows each task as a card at the right, and redraws with the 
   lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
   assert(lines[2]:match("1 running"), lines[2])
   assert(vim.tbl_contains(lines, "   → Edit a.txt"), vim.inspect(lines))
-  assert(lines[6]:match("^ ⠋ carded"), lines[6]) -- it spins, and so does the inbox
-  vim.wait(350, function() return not vim.api.nvim_buf_get_lines(b, 5, 6, false)[1]:match("⠋") end)
-  assert(not vim.api.nvim_buf_get_lines(b, 5, 6, false)[1]:match("⠋"), "the panel's spinner moves on its own")
-  assert(vim.api.nvim_buf_get_lines(b, 5, 6, false)[1]:match("^ %S+ carded%s+now$"), "a tick rewrites only the spinner")
+  assert(lines[5]:match("^ ⠋ carded"), lines[5]) -- it spins, and so does the inbox
+  vim.wait(350, function() return not vim.api.nvim_buf_get_lines(b, 4, 5, false)[1]:match("⠋") end)
+  assert(not vim.api.nvim_buf_get_lines(b, 4, 5, false)[1]:match("⠋"), "the panel's spinner moves on its own")
+  assert(vim.api.nvim_buf_get_lines(b, 4, 5, false)[1]:match("^ %S+ carded%s+now$"), "a tick rewrites only the spinner")
   local anim = vim.api.nvim_create_namespace("sepal.panel.anim")
   local function lit() return vim.inspect(vim.tbl_map(function(m) return { m[2], m[3] } end, vim.api.nvim_buf_get_extmarks(b, anim, 0, -1, {}))) end
   vim.wait(1500, function() return lit() ~= "{}" end)

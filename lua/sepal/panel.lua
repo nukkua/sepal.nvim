@@ -350,8 +350,12 @@ function M.render()
     for _, k in ipairs(names) do parts[#parts + 1] = k .. "=" .. C.icons[k] end
     icons_sig = table.concat(parts, "\1")
   end
-  local header = { { { " ", "Normal" }, { require("sepal").icon("landed", "◆") .. " sepal", "SepalTitle" },
-    { "  " .. vim.fs.basename(root), "SepalDim" } } }
+  local title = require("sepal").icon("landed", "◆") .. " sepal"
+  local repo = vim.fs.basename(root)
+  local gap = width - 2 - dw(title) - dw(repo)
+  local header = { gap >= 1
+    and { { " ", "Normal" }, { title, "SepalTitle" }, { string.rep(" ", gap), "Normal" }, { repo, "SepalDim" } }
+    or { { " ", "Normal" }, { title, "SepalTitle" }, { " · " .. repo, "SepalDim" } } }
   local counts = { { " ", "Normal" } }
   local by = {}
   for _, e in ipairs(list) do by[e.status] = (by[e.status] or 0) + 1 end
@@ -392,7 +396,6 @@ function M.render()
     table.insert(quota, 2, { "claude ", "SepalDim" })
     header[#header + 1] = quota
   end
-  header[#header + 1] = { { " ", "Normal" }, { "o watch · q close", "SepalDim" } }
   header[#header + 1] = { { " " .. string.rep("─", width - 2), "SepalDim" } }
   local all_rows = {}
   for i, r in ipairs(header) do all_rows[i] = bake(r) end

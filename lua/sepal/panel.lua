@@ -142,20 +142,20 @@ local function fmt(n)
   return ("%.1f"):format(n / 1e6):gsub("%.0$", "") .. "M"
 end
 local function pct(u) return math.floor(u.used * 100 / u.limit + 0.5) end
--- p percent as 10 cells (filled, empty) and the highlight for the text after them
-local function cells(p)
-  local hl = p >= 90 and "SepalError" or p >= 70 and "SepalWarn" or "SepalAccent"
+-- p percent as 10 cells (filled, in base below 70%, and empty) and the highlight for the text after them
+local function cells(p, base)
+  local hl = p >= 90 and "SepalError" or p >= 70 and "SepalWarn" or base or "SepalAccent"
   local n = math.max(0, math.min(10, math.floor(p / 10 + 0.5)))
   return { ("█"):rep(n), hl }, { ("░"):rep(10 - n), "SepalDim" }, p < 70 and "SepalDim" or hl
 end
--- a card's bar row chunks, 10 cells: 70% amber, 90% red (the user's thresholds). No limit is no
+-- a card's bar row chunks, 10 cells in its status's color (base): 70% amber, 90% red (the user's thresholds). No limit is no
 -- denominator, and it says why
-local function bar(u)
+local function bar(u, base)
   if not u.limit then
     return { (u.out and fmt(u.used) .. " in · " .. fmt(u.out) .. " out" or fmt(u.used)) .. " · no limit: the agent reported none", "SepalDim" }
   end
   local p = pct(u)
-  local full, empty, hl = cells(p)
+  local full, empty, hl = cells(p, base)
   return full, empty, { " " .. fmt(u.used) .. "/" .. fmt(u.limit) .. " · " .. p .. "%" .. (u.used > u.limit and " · over the limit" or ""), hl }
 end
 
@@ -250,7 +250,7 @@ local function card(e, w, now, C)
   if e.duration then add(e.duration < 60 and e.duration .. "s" or e.duration < 3600 and ("%dm %02ds"):format(e.duration / 60, e.duration % 60)
     or ("%dh %02dm"):format(e.duration / 3600, e.duration % 3600 / 60)) end
   row(unpack(meta))
-  if e.usage then row(bar(e.usage)) end -- its context window, kept after the run
+  if e.usage then row(bar(e.usage, st[3])) end -- its context window, kept after the run
   local s = e.stat
   if s and s.files > 0 then
     row({ ("%d file%s "):format(s.files, s.files == 1 and "" or "s"), "SepalDim" }, { "+" .. s.add, "SepalAdded" },

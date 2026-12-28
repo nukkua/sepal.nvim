@@ -121,11 +121,10 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              |:Sepal-weigh|, one after the other), then the fewest changed
              lines, files and retries (test files, like tests/ or
              *_test.*, count in neither); it lands like it was sent, the
-             others are dropped. A failed check runs one in place of the
-             retry: each model starts from the task's try with the
-             failure, the winner's result becomes the task's. If none
-             passes, they all stay in the inbox. nil: <c-c><c-n> runs on
-             every model of your |sepal-agents|, a failed check retries.
+             others are dropped. If none passes, they all stay in the
+             inbox. Only that key runs one: a failed check gets its
+             `retries`. nil: <c-c><c-n> runs on every model of your
+             |sepal-agents|.
                                                          *sepal-escalate*
 `escalate`   a stronger model (or an |sepal-agents| key or name): a feat
              whose check still fails after its retries (or fails the same
@@ -134,9 +133,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              the first try's chat or changes). Not when you stopped it,
              when it already runs on that model, or once it escalated; if
              it fails again the task is "failed" with that try's result.
-             Both tries' metrics and their total are kept. With it set, a
-             failed check never runs a best of n (<c-c><c-n> is
-             unchanged). nil: a task fails after its retries.
+             Both tries' metrics and their total are kept. nil: a task
+             fails after its retries.
 `land`       "auto": a task that passes lands by itself, when it lands
              cleanly. "manual": it waits in the inbox for `L`. This is the
              fallback when no mode was chosen, e.g. |:Sepal-qf|.
@@ -831,8 +829,8 @@ a swarm becomes swarmed when its tasks start.
 
                                                         *sepal-context*
 A task's card in the panel shows its context window: 10 cells, used
-/ window and the percent ("████░░░░░░ 80k/200k · 40%"), amber at 70%, red at
-90%, "over the limit" past it. The panel header shows the running task
+/ window and the percent ("████░░░░░░ 80k/200k · 40%"), in the color of
+its status, amber at 70%, red at 90%, "over the limit" past it. The panel header shows the running task
 closest to its limit, among running tasks with a reported limit:
 "████████░░ 80% · fullest of 3: <title>" (one such task:
 "80% context · <title>"). Queued tasks aren't paused at a

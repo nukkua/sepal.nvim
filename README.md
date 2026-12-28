@@ -344,17 +344,15 @@ model, key or name runs it, else the task's agent with that model); unset, `<c-c
 model of your `agents`. `<c-c><c-n>` in a feat runs it once per model, in parallel. When all are over,
 of those that pass the check the one with the fewest hunks the check passes without wins (each is
 weighed like `gW`, one after the other), then the fewest changed lines, files and retries (test files, like `tests/` or `*_test.*`,
-count in neither: adding tests doesn't lose): it lands by itself, the others are dropped. With `tournament` set, a task whose check fails gets a best
-of n instead of its retry: each model starts from its try with the failure, and the winner's result
-becomes the task's (it shows `best of n: …` meanwhile). If none passes, they all stay in the inbox.
+count in neither: adding tests doesn't lose): it lands by itself, the others are dropped. If none passes, they all stay in the inbox. It only runs
+when you ask for it with that key: a task whose check fails gets its `retries`, `tournament` set or not.
 
-Set `escalate` to a stronger model (or an `agents` key or name) instead: a feat whose check still
+Set `escalate` to a stronger model (or an `agents` key or name): a feat whose check still
 fails after its retries (or fails the same way twice) runs once more on it, in a fresh worktree of
 where it started, with the task and the check's last output but not the first try's chat or changes.
 It doesn't when you stopped it, when it already runs on that model, or once it has escalated; if it
 fails again, the task is `failed` with the stronger try's result. The inbox entry keeps both tries'
-metrics and their total (`escalated`). With `escalate` set a failed check never starts a best of n;
-`<c-c><c-n>` is unchanged.
+metrics and their total (`escalated`).
 
 If the plan has only one task, it doesn't wait in the inbox for `s`: the task starts at once,
 still landing the way you sent the swarm (`<c-c><c-c>` by itself, `<c-c><c-w>` on `L`).
@@ -372,7 +370,7 @@ require("sepal").setup({
   check = nil,         -- the check for tasks without a `Done when:` line, e.g. "make test"
   format = nil,        -- nil: this repo's Format files (:SepalConfig); a shell command: with it, in every repo; false: never
   retries = 1,         -- when the check fails, the agent gets its output and this many more tries (a retry that fails the same way ends them early)
-  tournament = nil,    -- models for a best of n, { "opus", "sonnet" }: <c-c><c-n> runs a feat on each; a failed check runs one instead of the retry (see Best of n)
+  tournament = nil,    -- models for a best of n, { "opus", "sonnet" }: <c-c><c-n> runs a feat on each (see Best of n)
   escalate = nil,      -- a model (or an agents key or name) a feat whose check still fails after its retries reruns on once, from scratch (see Best of n)
   land = "auto",       -- fallback when no mode was chosen (e.g. :Sepal qf); "manual" waits for L
   prepare = nil,       -- shell command run in each new worktree first ($SEPAL_ROOT is your repo)
@@ -800,8 +798,8 @@ light runs over its state. `o` opens the chat of the task under the cursor, `q` 
 ### Context bar
 
 A task's card in the panel shows its context window: a 10-cell bar, the tokens used
-against the window, and the percent, e.g. `██████░░░░ 120k/200k · 60%`. It turns amber at 70% and
-red at 90%; past the window it says `over the limit`. The panel header shows the bar of the running
+against the window, and the percent, e.g. `██████░░░░ 120k/200k · 60%`. It has the color of the
+task's status, and turns amber at 70% and red at 90%; past the window it says `over the limit`. The panel header shows the bar of the running
 task closest to its limit, among running tasks with a reported limit, e.g.
 `████████░░ 80% · fullest of 3: <title>` (with one such task,
 just `80% context · <title>`). Queued tasks aren't paused at a limit: the bar only shows it.

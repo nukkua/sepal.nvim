@@ -236,7 +236,7 @@ local function finish(e, wt, status, extra)
   vim.schedule(M._next)
 end
 
-local run, show, rematch, escalate -- below
+local run, show, escalate -- below
 
 -- e's prepare, format (args: its files) or check through sh, in its own process group: kill takes what it started too (a test server)
 local function shell(cmd, opts, cb, args)
@@ -311,13 +311,6 @@ local function check(e, wt)
       return finish(e, wt, "failed")
     end
     e.attempts = (e.attempts or 0) + 1
-    local t = C().tournament
-    if type(t) == "table" and #t > 1 and not e.bout and not C().escalate then -- escalate set: no best of n -- instead of the retry: a best of n from its try
-      local fail = ("Another agent's try at this task is in your worktree already, but `%s` fails (exit %d):\n```\n%s\n```\nJudge it yourself: keep what's right, redo the rest. Fix it so it passes.")
-        :format(e.check, out.code, e.check_out)
-      finish(e, wt, "running", { activity = "best of " .. #t .. ": " .. table.concat(t, ", ") })
-      return rematch(e, fail)
-    end
     e.status, e.activity = "running", nil -- saved now (a running one with activity isn't): a quit reads in_check = nil
     inbox.changed(e)
     if cut then
@@ -1048,23 +1041,6 @@ function M.best_of(text, cwd, land, on_fail, agent)
   return es, why
 end
 
--- instead of p's retry (see check): a best of n from p's try, fail in their prompt; the winner's
--- result becomes p's and lands like p would
-rematch = function(p, fail)
-  local specs = assert(bout(p.task, p.agent))
-  local es = {}
-  inbox.batch(function()
-    for i = #specs, 1, -1 do
-      local e = entry(specs[i].text, p.root, p.land, nil, specs[i].agent)
-      e.bout, e.base, e.base0, es[i] = p.id, p.base, p.base0, e
-    end
-  end)
-  for _, e in ipairs(es) do
-    e.status = "running" -- launch queues it again when it must
-    launch(e, e.task .. "\n" .. contract.notes(e) .. "\n\n---\n" .. fail, p.result or p.base)
-  end
-end
-
 -- a run's metrics, kept per try of an escalated task
 function M._metrics(e)
   local u = e.usage or {}
@@ -1116,18 +1092,16 @@ local function better(x, w)
 end
 
 -- a task of a bout is over: once all of them are, the ready ones are weighed (two or more) and the
--- winner (see better) takes its place
+-- winner (see better) lands like it was sent
 local deciding = {}
 function M._bout_over(e)
   local all = vim.tbl_filter(function(x) return x.bout == e.bout end, inbox.list(e.root))
   for _, x in ipairs(all) do if M.running(x) then return end end
   if deciding[e.bout] then return end
   local ready = vim.tbl_filter(function(x) return x.status == "ready" end, all)
-  local p = inbox.find(e.root, e.bout)
   if not ready[1] then
     for _, x in ipairs(all) do x.bout = nil end -- left as they are: each one's own failure to read
-    if p then p.status, p.activity = "failed", nil; inbox.changed(p) end
-    return notify(("✘ %s: none of the best of %d is ready to land · :Sepal inbox"):format((p or e).title, #all), WARN)
+    return notify(("✘ %s: none of the best of %d is ready to land · :Sepal inbox"):format(e.title, #all), WARN)
   end
   deciding[e.bout] = true
   local function decide()
@@ -1139,24 +1113,13 @@ function M._bout_over(e)
     local won = ("best of %d: %s wins with +%d −%d%s"):format(#all, require("sepal.panel").model(w.model or "default"), w.stat.add, w.stat.del,
       n and (", %d hunk%s the check doesn't need"):format(n, n == 1 and "" or "s") or "")
     local losers = vim.tbl_filter(function(x) return x ~= w end, all)
-    if not p then
-      w.bout = nil
-      M.drop_many(losers)
-      notify("◆ " .. w.title .. ": " .. won)
-      if (w.land or C().land) == "auto" then return M.land(w, true) end
-      return notify(with_assumptions("● ready to land: " .. w.title .. facts(w) .. " · :Sepal inbox", w))
-    end
-    -- p's result ref first: dropping the bout deletes the winner's
-    git.update_refs_bg(p.root, { ref(p, "result") }, w.result, function()
-      for _, k in ipairs({ "result", "stat", "checked", "summary", "assumptions", "model", "session", "agent" }) do p[k] = w[k] end
-      p.check_out, p.activity = nil, nil
-      M.drop_many(all)
-      notify("◆ " .. p.title .. ": " .. won)
-      done(p, nil)
-    end)
+    w.bout = nil
+    M.drop_many(losers)
+    notify("◆ " .. w.title .. ": " .. won)
+    if (w.land or C().land) == "auto" then return M.land(w, true) end
+    notify(with_assumptions("● ready to land: " .. w.title .. facts(w) .. " · :Sepal inbox", w))
   end
   if #ready < 2 or not ready[1].check then return decide() end
-  if p then p.activity = "weighing the best of " .. #all; inbox.changed(p) end
   local function weigh(i) -- one at a time: checks run side by side could trip over each other
     if i > #ready then return decide() end
     require("sepal.weigh").unneeded(ready[i], function(n) ready[i].unneeded = n; weigh(i + 1) end)

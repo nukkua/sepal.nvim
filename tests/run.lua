@@ -3241,6 +3241,22 @@ test("the card's context bar is the agent's usage_update: its numbers, over the 
   vim.cmd("Sepal panel")
 end)
 
+test("the card's context bar has its status's color until 70%", function()
+  clean(); reset()
+  vim.cmd("Sepal panel")
+  local l = inbox.list(work)
+  local e = { id = "h1", root = work, title = "asked", status = "answered", time = os.time(), usage = { used = 40000, limit = 200000 } }
+  table.insert(l, 1, e)
+  require("sepal.panel").render()
+  local low = hl_on(has_bar())
+  e.usage = { used = 150000, limit = 200000 }
+  require("sepal.panel").render()
+  local warm = hl_on(has_bar())
+  table.remove(l, 1)
+  vim.cmd("Sepal panel")
+  eq({ low[1], warm[1] }, { "SepalReady", "SepalWarn" })
+end)
+
 test("with several running tasks the header names the fullest and says it's the fullest", function()
   clean(); reset()
   vim.cmd("Sepal panel")
@@ -4257,35 +4273,30 @@ test("x while it formats keeps the agent's work; c formats and checks it, no age
   clean()
 end)
 
-test("tournament: a failed check runs a best of n instead of the retry; the fewest changed lines win", function()
+test("tournament: only <c-c><c-n> runs a best of n, a failed check retries; the fewest changed lines win", function()
   clean(); reset()
   sepal.config().tournament = { "opus", "sonnet" }
   vim.fn.delete(T .. "/won")
-  -- the first to fix it changes one line, the other four
-  -- (set -C, not mkdir: uutils 0.10's, Ubuntu 26.04's, lets two at once both make it)
-  vim.env.SEPAL_EDIT = [[if grep -q broken a.txt; then if (set -C; : > "$SEPAL_T/won") 2>/dev/null; then echo fixed > a.txt; ]]
-    .. [[else printf 'fixed\nand\nmore\nlines\n' > a.txt; fi; else echo broken > a.txt; fi]]
+  -- a failed check retries, it never starts one by itself
+  vim.env.SEPAL_EDIT = [[if grep -q broken a.txt; then echo fixed > a.txt; else echo broken > a.txt; fi]]
   local got = msgs(notified(function()
     send({ "Goal: fix it", "Done when: grep -q fixed a.txt" })
     assert(vim.wait(10000, function() return newest().status == "landed" end, 10), "it never landed")
     idle()
   end))
   local all = table.concat(got, "\n")
-  assert(all:find("best of 2: .- wins with %+1 −3"), all)
-  assert(all:find("landed: fix it · 1 file +1 −3 · grep -q fixed a.txt ✔", 1, true), all)
-  eq(file("a.txt"), "fixed\n")
-  eq(#inbox.list(work), 1) -- the bout is dropped, the task has the winner's result
-  assert(prompts():find("Another agent's try at this task is in your worktree already", 1, true), prompts())
-  assert(acp():find("set_config_option opus", 1, true) and acp():find("set_config_option sonnet", 1, true), acp())
-  -- <c-c><c-n>: a best of n from the start; the winner lands like it was sent
+  assert(not all:find("best of", 1, true), all)
+  eq({ #inbox.list(work), newest().attempts }, { 1, 1 })
+  -- <c-c><c-n>: a best of n; the winner lands like it was sent
+  -- (set -C, not mkdir: uutils 0.10's, Ubuntu 26.04's, lets two at once both make it)
   clean(); reset()
-  vim.fn.delete(T .. "/won")
   vim.env.SEPAL_EDIT = [[if (set -C; : > "$SEPAL_T/won") 2>/dev/null; then echo x > b.txt; else printf 'x\ny\n' > b.txt; fi]]
   got = run({ "Goal: add b" }, "<c-c><c-n>")
   eq(got[1], "best of 2: add b · the fewest changed lines win")
   eq(got[#got], "landed: add b · 1 file +1 −0\n· kept the old API\n· no new deps")
   eq(file("b.txt"), "x\n")
   eq({ #inbox.list(work), newest().bout }, { 1, nil })
+  assert(acp():find("set_config_option opus", 1, true) and acp():find("set_config_option sonnet", 1, true), acp())
   -- weighed first: fewer changed lines with a hunk the check passes without lose
   clean(); reset()
   vim.fn.delete(T .. "/won")
@@ -4303,9 +4314,9 @@ test("tournament: a failed check runs a best of n instead of the retry; the fewe
   clean()
 end)
 
-test("escalate: a check that still fails reruns once on the stronger model, from scratch, no best of n", function()
+test("escalate: a check that still fails reruns once on the stronger model, from scratch", function()
   clean(); reset()
-  sepal.config().escalate, sepal.config().tournament = "sonnet", { "opus", "sonnet" }
+  sepal.config().escalate = "sonnet"
   vim.fn.delete(T .. "/n"); vim.fn.delete(T .. "/dirty")
   -- tries 1 and 2 break it, the third (escalated) fixes it and must start without their changes
   vim.env.SEPAL_EDIT = [[n=$(cat "$SEPAL_T/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$SEPAL_T/n"; ]]
@@ -4316,7 +4327,7 @@ test("escalate: a check that still fails reruns once on the stronger model, from
     idle()
   end))
   local all = table.concat(got, "\n")
-  assert(all:find("escalated to sonnet", 1, true) and not all:find("best of", 1, true), all)
+  assert(all:find("escalated to sonnet", 1, true), all)
   eq(file("a.txt"), "fixed\n")
   eq(vim.uv.fs_stat(T .. "/dirty"), nil)
   local x = newest().escalated
@@ -4332,7 +4343,7 @@ test("escalate: a check that still fails reruns once on the stronger model, from
     idle()
   end)), "\n")
   assert(not all:find("escalated", 1, true) and newest().escalated == nil, all)
-  sepal.config().escalate, sepal.config().tournament = nil, nil
+  sepal.config().escalate = nil
   clean()
 end)
 

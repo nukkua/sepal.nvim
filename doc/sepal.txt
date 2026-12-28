@@ -584,7 +584,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                     O     the task as a graph in a tab of its own: its box,
                           then its stages (queued, running, formatting,
                           checking, landed) with the one it's at marked, or
-                          where it failed or was cut short; q closes. On a
+                          where it failed or was cut short; those done
+                          read "✔ ran", those to come "○ check". q closes. On a
                           swarm with a plan: the plan, like o. Also in the
                           panel
                     s     start a planned swarm: one task per item of

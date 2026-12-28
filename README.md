@@ -156,7 +156,7 @@ running task shows what its agent is on (`Edit src/pool.cpp`).
 - `o` shows the agent's chat, live while it works (when it asks a permission, `o` answers it like `a`, also in the panel). See Watching.
 - `O` (also in the panel) shows the task as a graph in a tab of its own: its box, then its stages (queued, running,
   formatting, checking, landed) with the one it's at marked, or where it failed or was cut short, redrawn as it
-  moves. A stage it doesn't have (no formatter, no check) isn't shown. On a swarm with a plan: the plan (see Swarm).
+  moves. Those done read in the past (`✔ ran`), those to come as what's left to do (`○ check`). A stage it doesn't have (no formatter, no check) isn't shown. On a swarm with a plan: the plan (see Swarm).
 - `a` answers a task that asks for a permission (`▲ … · a in :Sepal inbox answers`): pick one of
   the agent's options. See Permissions.
 - `x` stops a running or queued task (including preparation, formatting or checking, with every process they started; work so far is kept).

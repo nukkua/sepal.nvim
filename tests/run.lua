@@ -4157,7 +4157,7 @@ test("x while it formats keeps the agent's work; c formats and checks it, no age
   assert(vim.wait(5000, function() return e.status == "formatting" end, 10), "never formatted")
   vim.fn.win_gotoid(vim.fn.win_findbuf(b)[1]) -- the draft, closing, went back to its own tab
   local text = graph() -- redrawn by itself
-  assert(text:find("├─▶ ✔ running", 1, true) and text:find("├─▶ ⋯ formatting", 1, true) and text:find("├─▶ ○ checking", 1, true)
+  assert(text:find("├─▶ ✔ ran ", 1, true) and text:find("├─▶ ⋯ formatting", 1, true) and text:find("├─▶ ○ check ", 1, true)
     and text:find("╰─▶ ○ ready", 1, true), text)
   notified(function() agent.stop(e); idle() end)
   eq({ e.status, e.in_check, e.result ~= nil }, { "stopped", "formatting", true })
@@ -4167,7 +4167,7 @@ test("x while it formats keeps the agent's work; c formats and checks it, no age
   notified(function() agent.resume(e); idle() end)
   eq({ e.status, e.in_check, read(T .. "/prompts") }, { "ready", nil, nil })
   eq(sh("git show " .. e.result .. ":c.txt").stdout, "new\nformatted\n")
-  assert(graph():find("├─▶ ✔ checking", 1, true) and graph():find("╰─▶ ● ready +1 file %+2 −0"), graph())
+  assert(graph():find("├─▶ ✔ formatted ", 1, true) and graph():find("├─▶ ✔ checked ", 1, true) and graph():find("╰─▶ ● ready +1 file %+2 −0"), graph())
   vim.cmd("normal q")
   sepal.config().format = nil
   os.remove(gate)
@@ -4175,13 +4175,13 @@ test("x while it formats keeps the agent's work; c formats and checks it, no age
   e = { id = "g", root = work, title = "g", status = "answered", kind = "btw" }
   b = agent.graph(e)
   text = graph()
-  assert(text:find("├─▶ ✔ running", 1, true) and text:find("╰─▶ ◆ answered", 1, true) and not text:find("checking", 1, true), text)
+  assert(text:find("├─▶ ✔ ran ", 1, true) and text:find("╰─▶ ◆ answered", 1, true) and not text:find("check", 1, true), text)
   -- what the agent is running, however long, doesn't move it
   local function left() return graph():match("\n( *)╰─▶") end
   local before = left()
   e.status, e.activity = "running", ("a long command "):rep(20)
   require("sepal.swarm").redraw()
-  assert(graph():find("a long command", 1, true), graph())
+  assert(graph():find("a long command", 1, true) and graph():find("╰─▶ ○ answer ", 1, true), graph())
   eq(left(), before)
   vim.cmd("normal q")
   clean()

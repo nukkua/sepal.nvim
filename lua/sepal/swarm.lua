@@ -194,6 +194,9 @@ local function model_row(logo, lhl, mhl, m, st)
       { row, col + a + #m + #" · ", col + a + #m + #" · " + #st, SHL[st] or GHL[st] or "SepalDim", 200 } }
   end
 end
+-- a stage's label once it's done and while it's to come, where the status it's at reads wrong
+local DONE = { running = "ran", formatting = "formatted", checking = "checked" }
+local TODO = { running = "run", formatting = "format", checking = "check", landed = "land", answered = "answer", planned = "plan" }
 -- a task's stages, one a row on the rail: done, the one it's at (or where it was cut short), those to come
 local function stage_body(e)
   local conf, st, at = C(), e.status, nil
@@ -226,7 +229,7 @@ local function stage_body(e)
     if i == at and s ~= st then table.insert(d, 1, S[st][2]) end
     if i == at and (e.error or e.why) then d[#d + 1] = e.error or e.why end
     local rail = i == #list and "╰─▶ " or "├─▶ "
-    local head = rail .. icon .. " " .. S[s][2]
+    local head = rail .. icon .. " " .. (i < at and DONE[s] or i > at and TODO[s] or S[s][2])
     body[i] = head .. (" "):rep(SW - vim.fn.strdisplaywidth(head)) .. cut(table.concat(d, " · "):gsub("%s+", " "), DW)
     hls[#hls + 1] = { i, 0, #body[i], "SepalDim" }
     hls[#hls + 1] = { i, #rail, i == at and #head or #rail + #icon, hl, 200 }

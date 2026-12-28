@@ -119,18 +119,20 @@ buffers for affected files before landing or undoing.
 **6. When something needs you,** you get a warning instead. Open `<leader>ai`:
 
 ```
-<CR> diff  L land  U undo  r reply  c continue  o watch/chat/graph  a answer  x stop  s swarm  v verify  m model  M models  C clean  · a buffer: dd, yyp, :w
+<CR> diff  U undo  r reply  o chat  g? all keys
 
-✔ landed       2m   Finish queued tasks…   2 files +31 −4  make test ✔
+✔ Finish queued tasks on shutdown           landed        +31 −4  ✔  2m
+    ✔ make test
     · shutdown() blocks until the queue is empty
-✘ check failed 5m   flaky test             make test ✘
+✘ flaky test                                check failed  +3  −1  ✘  5m
+    ✘ make test
     │ FAIL test_timeout (expected 100ms, got 140ms)
-▲ needs you    9m   rename Config          4 files +40 −40
+▲ rename Config                             needs you     +40 −40    9m
     it overlaps your edits in src/config.rs: L lands it with conflict markers
 ```
 
-The top line lists the inbox's keys; on a task it shows only those that do something on it. The rest
-is a buffer's: `u`, `za`, `q` work as anywhere in vim.
+The top line shows the main keys for the task under the cursor, and `g?` lists them all. Tasks with
+nothing left to do are dimmed. The rest is a buffer's: `u`, `za`, `q` work as anywhere in vim.
 
 The inbox is edited like a buffer, as in oil.nvim: `dd` a task's line (it takes the lines under it too) and `:w` drops it (running tasks stay),
 `u` before `:w` takes it back. Copy a line (`yyp`) and `:w` opens a new task with that task's text,
@@ -139,13 +141,14 @@ sent or discarded. For a ready, landed, check-failed, needs-you or stopped task 
 `·` decision and `:w` sends the change back to that chat. `u` before `:w` takes it back; changing
 the number of `·` lines doesn't send anything.
 
-Under each task are the lines worth reading: why it needs you, the error, the first lines of a
+Under each task are the lines worth reading: why it needs you, the error, its check, the first lines of a
 failing check, the `·` decisions, conflict markers it left, its files with their `+`/`−` counts. A
 running task shows what its agent is on (`Edit src/pool.cpp`).
 
 - `r` opens a reply to a task with a chat ("the timeout is 200ms on CI"). `<c-c><c-c>` sends it;
   `<c-c><c-k>` discards it. The agent continues in the same chat. For a feat or auto task, sepal checks the
-  result again and lands only what's new, following the task's landing mode.
+  result again and lands only what's new, following the task's landing mode. While the agent works, the
+  reply waits and is sent when its turn ends, before the check; until then it shows under the task.
 - `c` continues a task that was cut short (Neovim quit, `x`, a timeout, the agent crashed): what it had done
   is kept and the agent picks up in the same chat; one whose agent never started starts over. One cut
   short while sepal ran its check only has the check run again, on what the agent had finished (with
@@ -153,7 +156,7 @@ running task shows what its agent is on (`Edit src/pool.cpp`).
 - `o` shows the agent's chat, live while it works (when it asks a permission, `o` answers it like `a`, also in the panel). See Watching.
 - `a` answers a task that asks for a permission (`▲ … · a in :Sepal inbox answers`): pick one of
   the agent's options. See Permissions.
-- `x` stops a running or queued task (including preparation or checking; work so far is kept).
+- `x` stops a running or queued task (including preparation or checking, with every process they started; work so far is kept).
 - `m` picks the model of the task's next run: a queued task starts on it; `r` and `c` use it
   for tasks that have already started. Picking a model from `agents` also selects that agent.
   Switching to an agent with another `cmd` clears the task's saved session, since the new agent
@@ -579,7 +582,8 @@ the task's anymore. Tasks you undo or drop (`dd`, `C`) are forgotten, and it doe
 
 1. **Start**: your work tree (uncommitted and untracked files too) is saved as a commit, through a
    temporary index. Your own index and branches aren't touched. The agent gets a worktree of that
-   commit, so it starts from the saved files on disk, not unsaved Neovim buffers.
+   commit, so it starts from the saved files on disk, not unsaved Neovim buffers: a warning names
+   the files with unsaved changes.
 2. **Work**: the agent runs in the worktree with the task, plus a few rules from sepal: it's alone, it
    should make the smallest complete change that follows the codebase's conventions and cover new
    non-trivial logic with a small test. It shouldn't commit, push, switch branches or run the full
@@ -597,7 +601,10 @@ the task's anymore. Tasks you undo or drop (`dd`, `C`) are forgotten, and it doe
    the task. The inbox is saved per repo, so it survives a restart. A task that was running when
    Neovim quit (including queued or checking tasks) shows as "interrupted", and `c` continues it
    with what it had done so far (one cut short in its check reruns just the check). If its initial
-   snapshot never finished, send it again.
+   snapshot never finished, send it again. While tasks run, `:qa` is refused as with unsaved changes;
+   `:qa!` quits and stops them. Several Neovims can share a repo: each shows the others' tasks, and one
+   that runs elsewhere can only be watched and stopped there. A damaged inbox file is kept next to the
+   new one, as `….json.bad-…`.
 
 Tasks move through `queued`, `running`, `checking`, then `ready` (manual landing) or `landed`.
 No diff gives `no changes`; exhausted checks give `check failed`; agent/setup errors give `failed`;

@@ -515,8 +515,10 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                                                                *:Sepal-inbox*
 :Sepal inbox      Every task of this repo, newest first, with what to read
                   under each (assumptions, why it needs you, the failing
-                  check's output). Its top line lists the keys; on a
-                  task, only those that do something on it. In it:
+                  check's output). Its top line shows the main keys for the
+                  task under the cursor; tasks with nothing left to do are
+                  dimmed. In it:
+                    g?    list every key
                     <CR>  everything the task changed, in a new tab: each
                           file's base and result in diff mode, all of them in
                           a location list (]q [q or ]l [l next file, ]c next
@@ -536,7 +538,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                           sends it, <c-c><c-k> discards it. The agent
                           continues in the same chat; a feat or auto task is checked
                           again and lands only what's new, following its
-                          landing mode
+                          landing mode. While the agent works the reply
+                          waits, shown under the task, and is sent when its
+                          turn ends, before the check
                     c     continue a task cut short (Neovim quit, x, a
                           timeout, a crash): what it did so far is kept and the
                           agent goes on in its chat; one that never started
@@ -547,7 +551,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                           it asks, like `a`)
                     a     answer what the agent asks permission for
                     x     stop a running or queued task (including prep
-                          or checking), or close its chat
+                          or checking, with every process they started)
                     s     start a planned swarm: one task per item of
                           its plan, each with its model, all from one
                           snapshot of your work tree
@@ -757,7 +761,12 @@ conflicts), manual landing keeps your version. Results are kept as
 refs/sepal/<id>/* until the task is dropped. Running, checking and queued
 tasks show as "interrupted" after Neovim quits; `c` continues from what
 was in the worktree (a task cut short in its check reruns only the check).
-If the initial snapshot never finished, send the task again. Dropping
+If the initial snapshot never finished, send the task again. While tasks run,
+:qa is refused as with unsaved changes; :qa! quits and stops them. Starting a
+task warns about files with unsaved changes: the agent gets the saved version.
+Several Neovims can share a repo: each shows the others' tasks; one that runs
+in another can only be watched and stopped there. A damaged inbox file is kept
+next to the new one, as "….json.bad-…". Dropping
 removes the task's refs, chat and pasted images, not its landed edits.
 
 Lifecycle: queued -> running -> checking -> ready (manual) or landed.

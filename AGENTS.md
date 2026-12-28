@@ -27,6 +27,7 @@ Every module opens with a comment saying what it's for: read that first. What it
 - Nothing new blocks the main loop: use git.lua's `_bg` functions, not `git.run` or `:wait()`, and one git process for many files or refs instead of one each. A test counts the blocking calls that are there on purpose: lower its baseline when one goes, never raise it.
 - Land and undo go through `git.plan_bg`, which checks the files again in the tick its callback runs: apply the plan in that callback, never after another async step.
 - Bulk inbox changes go in `inbox.batch(fn)` (one save per repo, one render).
+- Several nvims write one inbox file: `save` merges what the others wrote, and `inbox.foreign(e)` is a task another one runs (never act on it, only show it).
 - Inboxes and agents.json outlive the version that wrote them: `inbox.list` and `_migrate` must keep loading old ones. Paths under `worktrees` use `inbox.key(root)`; the path-named ones are read-only fallbacks, and the inbox one stays filtered by exact root (repos could share it).
 - Optional plugins load through `optional(name)` in init.lua (`_optional` from other modules), never a bare `require`. The open draft is `require("sepal").draft()`: don't scan buffers for it.
 

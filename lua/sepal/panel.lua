@@ -240,7 +240,7 @@ local function card(e, w, now, C)
   row({ l, hl }, { (inbox.fit(" " .. name, inner - dw(l)):gsub("%s+$", "")), "SepalDim" })
   -- status · try · check
   local meta = { { e.status == "swarmed" and "swarmer" or st[2], st[3], shimmer = live } }
-  local hint = require("sepal.agent").asking(e) and "waiting on you · o to answer" or HINT[e.status]
+  local hint = require("sepal.agent").asking(e) and "waiting on you · o to answer" or inbox.foreign(e) and "in another Neovim" or HINT[e.status]
   if hint then meta[#meta + 1] = { "  " .. hint, "SepalDim" } end
   local function add(t, hl) meta[#meta + 1] = { " · ", "SepalDim" }; meta[#meta + 1] = { t, hl or "SepalDim" } end
   if (e.attempts or 0) > 0 then add(("try %d/%d"):format(e.attempts + 1, (C.retries or 0) + 1)) end

@@ -163,6 +163,16 @@ local function bufs_by_name()
   end
   return by
 end
+-- a task gets what's on disk: say which of root's files have edits it won't see
+local function warn_unsaved(root)
+  local names = {}
+  for name, b in pairs(bufs_by_name()) do
+    local rel = vim.bo[b].modified and vim.bo[b].buftype == "" and vim.fs.relpath(root, name)
+    if rel then names[#names + 1] = rel end
+  end
+  table.sort(names)
+  if #names > 0 then notify("▲ unsaved changes in " .. table.concat(names, ", ") .. ": the agent gets the saved version", WARN) end
+end
 -- reload the buffers of files that changed on disk (:checktime alone skips hidden buffers)
 local function reload(changes, bufs)
   for _, c in ipairs(changes) do
@@ -227,6 +237,28 @@ end
 
 local run, show, rematch, escalate -- below
 
+-- e's prepare or check through sh, in its own process group: kill takes what it started too (a test server)
+local function shell(cmd, opts, cb)
+  opts.text, opts.detach = true, true
+  local ok, p = pcall(vim.system, { "sh", "-c", cmd }, opts, vim.schedule_wrap(cb))
+  if not ok then return false, p end
+  return true, { kill = function()
+    if vim.v.exiting ~= vim.NIL then return vim.uv.kill(-p.pid, "sigkill") end -- no later to come
+    vim.uv.kill(-p.pid, "sigterm")
+    vim.defer_fn(function() vim.uv.kill(-p.pid, "sigkill") end, 3000) -- what ignored it
+  end }
+end
+
+-- a reply written while e ran (r) is its agent's next turn, in the same worktree. False: none waits
+local function resend(e, wt)
+  local text = e.next_reply
+  if not text then return false end
+  e.next_reply, e.attempts, e.checked, e.check_out, e.status, e.activity = nil, 0, nil, nil, "running", nil
+  inbox.changed(e)
+  run(e, text .. "\n" .. contract.notes(e, e.session), wt)
+  return true
+end
+
 local function done(e, wt)
   if not e.stat or e.stat.files == 0 then return finish(e, wt, "nochange") end
   if e.bout then return finish(e, wt, "ready") end -- the bout lands its winner
@@ -246,9 +278,10 @@ end
 local function check(e, wt)
   e.status, e.in_check = "checking", true
   inbox.changed(e)
-  local ok, job = pcall(vim.system, { "sh", "-c", e.check }, { cwd = wt, text = true }, vim.schedule_wrap(function(out)
+  local ok, job = shell(e.check, { cwd = wt }, function(out)
     if not jobs[e.id] or jobs[e.id].stopped then return finish(e, wt, "stopped") end
     e.in_check = nil
+    if e.kind ~= "orchestrate" and resend(e, wt) then return end -- checked again after it
     e.checked = out.code == 0
     if e.kind == "orchestrate" then -- its tasks together (see check_swarm): no agent to retry, nothing undone
       e.check_out = not e.checked and tail((out.stdout or "") .. "\n" .. (out.stderr or ""), 40) or nil
@@ -289,7 +322,7 @@ local function check(e, wt)
     local note = cut and "That is its first failures and its end: all of it is in .sepal/check.log, search that instead of running the check again.\n" or ""
     run(e, ("`%s` failed (exit %d):\n```\n%s\n```\n%sFix it so it passes (fix %d of %d, then it fails); same rules as before, and end the same way.")
       :format(e.check, out.code, e.check_out, note, e.attempts, C().retries), wt)
-  end))
+  end)
   if not ok then return finish(e, wt, "error", { error = "could not run the check: " .. tostring(job):match("[^\n]*") }) end
   jobs[e.id].job = job
 end
@@ -311,6 +344,7 @@ local function turn_over(e, wt, j, reply, c)
   end
   if readonly(e.kind) then -- its answer is what it did: kept whole, nothing to land
     e.answer, e.summary = reply or e.answer, first(reply, 100) or e.summary
+    if reply and not j.stopped and resend(e, wt) then return end
     local status = j.stopped and "stopped" or reply and "answered" or "error"
     local extra = not reply and not j.stopped and { error = "the agent ended its turn without an answer" } or nil
     if e.kind == "orchestrate" and status == "answered" then -- a swarm: its tasks, to swarm it into
@@ -333,6 +367,7 @@ local function turn_over(e, wt, j, reply, c)
         if not seen[a] then e.assumptions = e.assumptions or {}; e.assumptions[#e.assumptions + 1] = a end
       end
       if j.stopped then return finish(e, wt, "stopped") end -- x while its result was saved
+      if resend(e, wt) then return end
       if e.check then return check(e, wt) end
       done(e, wt)
     end
@@ -714,14 +749,14 @@ function M._prepare(e, prompt, wt)
     if linked then return exclude() end
     return go()
   end
-  local pok, job = pcall(vim.system, { "sh", "-c", prepare }, { cwd = wt, text = true, env = { SEPAL_ROOT = e.root } }, vim.schedule_wrap(function(out)
+  local pok, job = shell(prepare, { cwd = wt, env = { SEPAL_ROOT = e.root } }, function(out)
     local j = jobs[e.id]
     if not j or j.stopped then return finish(e, wt, "stopped") end
     if out.code ~= 0 then
       return finish(e, wt, "error", { error = "prepare failed: " .. (first((out.stderr or "") .. "\n" .. (out.stdout or ""), 200) or ("exit " .. out.code)) })
     end
     exclude()
-  end))
+  end)
   if not pok then return finish(e, wt, "error", { error = "could not run prepare: " .. tostring(job):match("[^\n]*") }) end
   jobs[e.id].job = job
 end
@@ -828,6 +863,7 @@ end
 function M.start(text, cwd, land, on_fail, kind, agent)
   local root = git.root(cwd)
   if not root then return nil, "not in a git repository: a task runs in a git worktree" end
+  warn_unsaved(root)
   local e = entry(text, root, land, kind, agent)
   if readonly(kind) then launch(e, text .. "\n" .. contract.notes(e)); return e end -- its own snapshot, see launch
   jobs[e.id] = {} -- from here it counts as running: x stops it, :Sepal open says it's starting
@@ -842,6 +878,7 @@ function M.start_many(specs, cwd, land, on_fail)
   local root = git.root(cwd)
   if not root then return nil, "not in a git repository: a task runs in a git worktree" end
   if #specs == 0 then return nil, "no tasks to start" end
+  warn_unsaved(root)
   local es = {}
   inbox.batch(function()
     for i = #specs, 1, -1 do -- the inbox is newest first: the first task on top
@@ -1143,12 +1180,12 @@ function M.stop(e)
     return notify("stopped: " .. e.title)
   end
   local j = jobs[e.id]
-  if not j then return notify("it isn't running") end
+  if not j then return notify(inbox.foreign(e) and "it runs in another Neovim: stop it there" or "it isn't running") end
   j.stopped = true
   if j.job then pcall(j.job.kill, j.job, 15) end
 end
 
-function M.running(e) return jobs[e.id] ~= nil or queued(e) ~= nil end
+function M.running(e) return jobs[e.id] ~= nil or queued(e) ~= nil or inbox.foreign(e) end
 function M.asking(e) return jobs[e.id] ~= nil and jobs[e.id].asking ~= nil end
 
 -- images pasted into tasks (<c-c><c-p>): each stays while its task is in the inbox (r may reread it)
@@ -1262,6 +1299,7 @@ function M.open(e)
   if e.kind == "orchestrate" and #(e.plan or {}) > 0 then return require("sepal.swarm").graph(e) end -- a swarm's plan says more than its planner's chat
   if j and j.buf and vim.api.nvim_buf_is_valid(j.buf) then return show(j.buf, e) end
   if queued(e) then return notify("it's queued, it starts when a running task is done") end
+  if inbox.foreign(e) then return notify("it runs in another Neovim: watch it there") end
   local chat = require("sepal.chat")
   if not chat.get(e.id) and not j and e.answer then chat.add(e.id, "› " .. (first(e.task, 200) or "") .. "\n\n" .. e.answer) end -- nvim restarted: its answer is kept
   local c = chat.get(e.id)
@@ -1271,10 +1309,12 @@ function M.open(e)
     or "this task has no chat yet")
 end
 
--- a small buffer to write the reply in: <c-c><c-c> sends it, <c-c><c-k> discards it
+-- a small buffer to write the reply in: <c-c><c-c> sends it (once its turn ends, while it runs), <c-c><c-k> discards it
 function M.reply(e)
-  if M.running(e) then return notify("it's still running") end
-  if not (e.session or e.result or e.answer) then return notify("this task has no chat to continue") end
+  -- a verify and a swarm's check end in a verdict, not in a turn to go on from
+  local function busy() return inbox.foreign(e) or M.running(e) and (e.verifying or e.kind == "orchestrate" and e.status == "checking") end
+  if busy() then return notify("it's still running") end
+  if not (M.running(e) or e.session or e.result or e.answer) then return notify("this task has no chat to continue") end
   local b = vim.api.nvim_create_buf(false, true)
   vim.bo[b].filetype, vim.bo[b].bufhidden = "markdown", "wipe"
   vim.b[b].sepal_reply = e.id
@@ -1292,9 +1332,14 @@ function M.reply(e)
   vim.keymap.set({ "n", "i" }, "<c-c><c-c>", function()
     local text = vim.trim(table.concat(vim.api.nvim_buf_get_lines(b, 0, -1, false), "\n"))
     if text == "" then return notify("the reply is empty", WARN) end
+    if busy() then return notify("it's still running") end
     vim.cmd.stopinsert()
     vim.api.nvim_buf_delete(b, { force = true })
-    M.continue(e, text)
+    if not M.running(e) then return M.continue(e, text) end
+    e.next_reply = e.next_reply and e.next_reply .. "\n\n" .. text or text
+    inbox.save(e.root)
+    inbox.render()
+    notify("reply waiting: " .. e.title .. " · sent when its turn ends")
   end, { buffer = b, desc = "Send the reply" })
   vim.keymap.set({ "n", "i" }, "<c-c><c-k>", function()
     vim.cmd.stopinsert()
@@ -1303,7 +1348,24 @@ function M.reply(e)
   vim.schedule(function() vim.cmd.startinsert() end)
 end
 
-vim.api.nvim_create_autocmd("VimLeavePre", { group = vim.api.nvim_create_augroup("sepal.agent", {}), callback = function()
+local group = vim.api.nvim_create_augroup("sepal.agent", {})
+-- :qa with agents at work is refused like with unsaved changes, by a buffer that has some; :qa! quits.
+-- In a float: a hidden one would refuse :q! too and take over your window
+vim.api.nvim_create_autocmd("ExitPre", { group = group, callback = function()
+  local n = vim.tbl_count(jobs) + #queue
+  if n == 0 then return end
+  local b = vim.api.nvim_create_buf(false, false)
+  vim.api.nvim_buf_set_name(b, "sepal://" .. plural(n, "task") .. " running")
+  vim.bo[b].buftype, vim.bo[b].bufhidden, vim.bo[b].readonly, vim.bo[b].modified = "acwrite", "wipe", true, true
+  local w = vim.api.nvim_open_win(b, false, { relative = "editor", row = 0, col = 0, width = 1, height = 1, style = "minimal", noautocmd = true })
+  vim.schedule(function() -- still here: it didn't quit
+    pcall(vim.api.nvim_win_close, w, true)
+    pcall(vim.api.nvim_buf_delete, b, { force = true })
+    notify("▲ " .. plural(n, "task") .. " still running: :qa! quits and stops " .. (n == 1 and "it" or "them") .. ", c in :Sepal inbox continues later", WARN)
+  end)
+end })
+vim.api.nvim_create_autocmd("VimLeavePre", { group = group, callback = function()
+  inbox.leave()
   for _, j in pairs(jobs) do
     if j.job then pcall(j.job.kill, j.job, 15) end -- the agent's turn, a prepare or a check
     if j.handle then pcall(j.handle.close) end -- an agent's process goes with the editor

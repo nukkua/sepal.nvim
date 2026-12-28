@@ -18,6 +18,7 @@ end
 local function entries()
   local root = require("sepal.git").root(vim.fn.getcwd())
   if not root then M.notify("not in a git repository", vim.log.levels.WARN) end
+  if root then require("sepal.inbox").sync(root) end
   return root and require("sepal.inbox").list(root), root
 end
 -- the newest task whose status is one of `statuses`
@@ -120,7 +121,7 @@ function M.open()
   if vim.b.sepal_agent then return M.close() end -- a toggle: from the agent (or a chat) it leaves, like q
   local agent, list = require("sepal.agent"), entries()
   local chat = require("sepal.chat")
-  for _, e in ipairs(list or {}) do if agent.running(e) or chat.get(e.id) then return agent.open(e) end end
+  for _, e in ipairs(list or {}) do if agent.running(e) and not require("sepal.inbox").foreign(e) or chat.get(e.id) then return agent.open(e) end end
   if list then M.notify("no task has a chat yet") end
 end
 function M.stop()

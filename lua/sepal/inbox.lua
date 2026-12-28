@@ -55,53 +55,167 @@ function M.key(root)
 end
 local function file(root) return vim.fs.joinpath(cfg().worktrees, M.key(root) .. ".json") end
 
-function M.list(root)
-  if cache[root] then return cache[root] end
-  local list = {}
-  local f = io.open(file(root))
-  local legacy = not f
-  -- legacy fallback (path-named inbox shared by every repo), don't copy: new data goes through M.key
-  if legacy then f = io.open(vim.fs.joinpath(cfg().worktrees, (root:gsub("[^%w]", "-")) .. ".json")) end
-  if f then
-    local ok, data = pcall(vim.json.decode, f:read("a"), { luanil = { object = true, array = true } })
-    f:close()
-    if ok and type(data) == "table" then
-      list = legacy and vim.tbl_filter(function(e) return type(e) == "table" and e.root == root end, data) or data
+-- several nvims can have this repo open: a task under way names the one running it, by its pid and
+-- when that started (Linux: a pid is used again after a reboot)
+local BUSY = { running = true, checking = true, queued = true }
+local function token(pid)
+  local f = io.open("/proc/" .. pid .. "/stat")
+  local s = f and f:read("a")
+  if f then f:close() end
+  return pid .. ":" .. (s and vim.split(s:match(".*%) (.*)") or "", " ")[20] or "")
+end
+local ME = token(vim.uv.os_getpid())
+local function alive(owner)
+  local pid = tonumber(tostring(owner):match("^%d+"))
+  return pid ~= nil and vim.uv.kill(pid, 0) == 0 and token(pid) == owner
+end
+-- another nvim is running e: here it's only shown
+function M.foreign(e) return e.owner ~= nil and e.owner ~= ME and alive(e.owner) end
+
+local bases, stamps = {}, {} -- root -> id -> each entry as the file last had it; root -> that file's stamp
+local function stamp(path)
+  local st = vim.uv.fs_stat(path)
+  return st and table.concat({ st.ino, st.size, st.mtime.sec, st.mtime.nsec }, ":")
+end
+-- what's saved of e
+local function plain(e)
+  if e.activity == nil and e.subagents == nil then return e end
+  local c = {}
+  for k, v in pairs(e) do if k ~= "activity" and k ~= "subagents" then c[k] = v end end
+  return c
+end
+
+-- path's entries, nil when there are none to read; one that doesn't parse is moved aside, or the next save would replace it
+local function read(path, legacy)
+  local f = io.open(path)
+  if not f then return nil end
+  local ok, list = pcall(vim.json.decode, f:read("a"), { luanil = { object = true, array = true } })
+  f:close()
+  if not (ok and type(list) == "table") then
+    if not legacy then
+      local bad = path .. ".bad-" .. vim.uv.hrtime()
+      vim.uv.fs_rename(path, bad)
+      require("sepal").notify("the inbox file was damaged, kept as " .. bad, vim.log.levels.ERROR)
     end
+    return nil
   end
   for _, e in ipairs(list) do
-    -- nvim quit while it ran: the agent was stopped with it
-    if e.status == "running" or e.status == "checking" or e.status == "queued" then e.status = "interrupted" end
-    e.task, e.spec = e.task or e.spec or "", nil -- older inboxes saved the task as spec
+    -- its nvim quit while it ran: the agent was stopped with it
+    if BUSY[e.status] and not (e.owner and alive(e.owner)) then e.status, e.owner = "interrupted", nil end
+    e.task, e.spec, e.reply = e.task or e.spec or "", nil, nil -- older inboxes saved the task as spec, and its reply
     if e.status == "split" then e.status, e.swarm, e.split = "swarmed", e.split, nil end -- older inboxes: split was renamed swarmed
     if type(e.agent) == "table" then e.agent = require("sepal")._migrate(e.agent) end -- saved before transports: claude/pi run as their ACP adapters
   end
+  return list
+end
+
+function M.list(root)
+  if cache[root] then return cache[root] end
+  local path = file(root)
+  stamps[root] = stamp(path)
+  local list = read(path)
+  if not list and not stamps[root] then
+    -- legacy fallback (path-named inbox shared by every repo), don't copy: new data goes through M.key
+    list = vim.tbl_filter(function(e) return type(e) == "table" and e.root == root end,
+      read(vim.fs.joinpath(cfg().worktrees, (root:gsub("[^%w]", "-")) .. ".json"), true) or {})
+  end
+  list = list or {}
+  bases[root] = {}
+  for _, e in ipairs(list) do
+    if e.owner == ME then e.status, e.owner = "interrupted", nil end -- nothing runs here before its inbox is loaded
+    bases[root][e.id] = vim.deepcopy(e)
+  end
   cache[root] = list
   roots_version = roots_version + 1
+  M._watch(root, path)
   return list
+end
+
+-- take in what another nvim saved since: its new entries, those it dropped, those it changed and
+-- this one didn't (in place: a run holds on to its entry). True when something changed
+local function merge(root)
+  local path, list, base = file(root), cache[root], bases[root]
+  local st = stamp(path)
+  -- the same file still has news when the nvim running a task in it died
+  if st == stamps[root] and not vim.iter(list):any(function(e) return e.owner ~= nil and e.owner ~= ME end) then return false end
+  local disk = read(path)
+  if not disk then return false end
+  stamps[root] = st
+  local theirs, mine, moved = {}, {}, false
+  for _, d in ipairs(disk) do theirs[d.id] = d end
+  for i = #list, 1, -1 do
+    local e = list[i]
+    local d, b = theirs[e.id], base[e.id]
+    mine[e.id] = true
+    if b and e.owner ~= ME and not vim.deep_equal(d, b) and vim.deep_equal(plain(e), b) then
+      moved = true
+      if d then
+        for k in pairs(e) do e[k] = nil end
+        for k, v in pairs(vim.deepcopy(d)) do e[k] = v end
+      else table.remove(list, i) end
+    end
+    base[e.id] = d
+  end
+  for _, d in ipairs(disk) do
+    if not mine[d.id] and not base[d.id] then -- in base: dropped here, not saved yet
+      local at = 1
+      while list[at] and list[at].id > d.id do at = at + 1 end -- ids start with their time: newest first
+      table.insert(list, at, vim.deepcopy(d))
+      base[d.id], moved = d, true
+    end
+  end
+  return moved
+end
+
+-- fn while no other nvim saves path. It's held for a read and a write, a few ms
+-- shortcut: after 100 ms it goes on without the lock, a crash's leftover is taken over after 2 s
+local function locked(path, fn)
+  local lock, got = path .. ".lock", nil
+  for _ = 1, 100 do
+    local _, err
+    got, _, err = vim.uv.fs_mkdir(lock, 448)
+    if got then break end
+    if err == "ENOENT" then vim.fn.mkdir(cfg().worktrees, "p")
+    elseif err ~= "EEXIST" then break
+    else
+      local st = vim.uv.fs_stat(lock)
+      if st and os.time() - st.mtime.sec > 2 then vim.uv.fs_rmdir(lock) else vim.uv.sleep(1) end
+    end
+  end
+  local ok, err = pcall(fn)
+  if got then vim.uv.fs_rmdir(lock) end
+  if not ok then error(err, 0) end
 end
 
 local batching, pending = 0, { roots = {}, render = false } -- >0: saves and renders wait (see M.batch)
 
 local function save(root)
   if batching > 0 then pending.roots[root] = true return end
-  local list = M.list(root)
-  local keep = {}
-  for i = 1, #list do
-    local e = list[i]
-    if e.activity == nil and e.subagents == nil and e.reply == nil then keep[i] = e
-    else
-      local c = {}
-      for k, v in pairs(e) do if k ~= "activity" and k ~= "subagents" and k ~= "reply" then c[k] = v end end -- reply: older inboxes had it
-      keep[i] = c
+  local list, path = M.list(root), file(root)
+  locked(path, function()
+    merge(root)
+    local keep, base = {}, {}
+    for i, e in ipairs(list) do
+      e.owner = BUSY[e.status] and (e.owner or ME) or nil
+      keep[i] = plain(e)
+      local b = bases[root][e.id]
+      base[e.id] = b and vim.deep_equal(b, keep[i]) and b or vim.deepcopy(keep[i])
     end
-  end
-  local f = io.open(file(root), "w")
-  if not f then
-    vim.fn.mkdir(cfg().worktrees, "p")
-    f = io.open(file(root), "w")
-  end
-  if f then f:write(vim.json.encode(keep)); f:close() end
+    local tmp = path .. ".tmp-" .. vim.uv.os_getpid() -- renamed over it: a crash or a full disk never leaves half a file
+    local f, err = io.open(tmp, "w")
+    local ok = f
+    if f then
+      ok, err = f:write(vim.json.encode(keep))
+      local closed, why = f:close()
+      if ok and not closed then ok, err = nil, why end
+    end
+    if ok then ok, err = vim.uv.fs_rename(tmp, path) end
+    if not ok then
+      os.remove(tmp)
+      return require("sepal").notify("could not save the inbox: " .. tostring(err), vim.log.levels.ERROR)
+    end
+    bases[root], stamps[root] = base, stamp(path)
+  end)
 end
 
 M.save = save
@@ -196,34 +310,32 @@ local STATUS = {
 }
 M.STATUS = STATUS
 M.LIVE = { running = true, checking = true } -- these spin in the inbox and the panel
+local OVER = { landed = true, nochange = true, undone = true, swarmed = true } -- nothing left to do: dimmed
 local SPIN, frame, timer, ticks = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }, 1, nil, 0
 function M.spin() return SPIN[frame] end
 function M.tick() return ticks end
 local function cfg_icon(...) return require("sepal").icon(...) end
 local NS = vim.api.nvim_create_namespace("sepal.inbox")
-local HELP = "<CR> diff  L land  U undo  B branch  r reply  c continue  o watch/chat/graph  a answer  x stop  s swarm  v verify  m model  M models  C clean  · a buffer: dd, yyp, :w"
+local HELP = "<CR> diff  L land  r reply  o chat  dd drop  g? all keys"
 local KEYS_NS = vim.api.nvim_create_namespace("sepal.inbox.keys")
--- the keys that do something on e (the same guards as agent.lua's), then those for the whole inbox;
--- vim's own (u, za, q) go unsaid: the inbox is a buffer
+-- the keys you'd press next on e (the same guards as agent.lua's); g? lists every key
 function M.keys(e)
+  if M.foreign(e) then return "runs in another Neovim  g? all keys" end
   local agent, k = require("sepal.agent"), {}
   local function add(on, key) if on then k[#k + 1] = key end end
   local live, ro = agent.running(e) or e.status == "queued", e.kind == "btw" or e.kind == "guide" or e.kind == "orchestrate"
-  add(not live and (ro and e.answer or not ro and e.result), "<CR> diff")
+  add(agent.asking(e), "a answer")
+  add(not live and (ro and e.answer or not ro and e.result), ro and "<CR> read" or "<CR> diff")
+  add(e.kind == "orchestrate" and e.status == "planned", "s swarm")
   add(not live and not ro and e.result and e.status ~= "landed", "L land")
   add(not live and e.status == "landed", "U undo")
-  add(not live and not ro and e.result, "B branch")
-  add(not live and (e.session or e.result or e.answer), "r reply")
   add(not live and vim.tbl_contains({ "interrupted", "stopped", "error" }, e.status), "c continue")
+  add(live or e.session or e.result or e.answer, "r reply")
   local chat = package.loaded["sepal.chat"]
   local graph = e.kind == "orchestrate" and #(e.plan or {}) > 0
   add(live or graph or chat and chat.get(e.id), live and "o watch" or graph and "o graph" or "o chat")
-  add(agent.asking(e), "a answer")
   add(live, "x stop")
-  add(e.kind == "orchestrate" and e.status == "planned", "s swarm")
-  add(not live and ((e.status == "ready" or e.status == "landed") and e.result or e.kind == "orchestrate" and e.status == "swarmed"), "v verify")
-  add(true, "m model")
-  return table.concat(k, "  ") .. "  M models  C clean  · a buffer: dd, yyp, :w"
+  return table.concat(k, "  ") .. "  g? all keys"
 end
 local row_ids = {} -- keep the inbox's row map in Lua: reading vim.b copies it on every cursor move
 local heads = {} -- row -> true for each task's first line, where its fold starts
@@ -308,23 +420,22 @@ local function spans(s, checks)
   return v
 end
 
--- the facts after the title as columns: { "3 files", "+42", "−8", "make test ✔" }
-local function facts(e)
-  local s, f = e.stat and e.stat.files > 0 and e.stat, {}
-  if e.check then
-    local mark = e.checked == true and " ✔" or e.checked == false and " ✘" or ""
-    f[#f + 1] = e.check .. mark
-  end
-  if e.status == "running" and e.activity then f[#f + 1] = e.activity end
-  return { s and ("%d file%s"):format(s.files, s.files == 1 and "" or "s") or "", s and "+" .. s.add or "",
-    s and "−" .. s.del or "", table.concat(f, "  ") }
+-- the facts after a task's status as columns: { "+42", "−8", "✔", "2m", "Edit a.lua" }; its files and check are under it
+local GAP = { "", " ", " ", "  ", "  " }
+local function facts(e, now)
+  local s = e.stat and e.stat.files > 0 and e.stat
+  local doing = M.foreign(e) and "in another Neovim" or e.status == "running" and e.activity or ""
+  return { s and "+" .. s.add or "", s and "−" .. s.del or "", e.checked == true and "✔" or e.checked == false and "✘" or "",
+    ago(e.time, now), strwidth(doing) > 40 and fit(doing, 40) or doing }
 end
 
 -- the lines under an entry: what you should read
 local function details(e)
   local d = {}
+  if e.next_reply then d[#d + 1] = "↳ reply waiting for its turn to end: " .. e.next_reply:gsub("\n.*", "…") end
   if e.why then d[#d + 1] = e.why end
   if e.error then d[#d + 1] = e.error end
+  if e.check and e.checked ~= nil then d[#d + 1] = (e.checked and "✔ " or "✘ ") .. e.check end
   if (e.status == "failed" or e.status == "needs") and e.check_out then
     for _, l in ipairs(vim.list_slice(vim.split(vim.trim(e.check_out), "\n"), 1, 3)) do d[#d + 1] = "│ " .. l end
   end
@@ -440,26 +551,29 @@ draw = function()
   mark(1, 0, #HELP, "SepalDim")
   if #list == 0 then lines[#lines + 1] = "no tasks yet: :Sepal task" end
   -- every column padded to its widest value in the list, so every line is the same width
-  local cols, wid = {}, { 0, 0, 0, 0 }
+  local cols, wid = {}, { 0, 0, 0, 0, 0 }
   for i, e in ipairs(list) do
-    cols[i] = facts(e)
-    for c = 1, 4 do wid[c] = math.max(wid[c], strwidth(cols[i][c])) end
+    cols[i] = facts(e, now)
+    for c = 1, 5 do wid[c] = math.max(wid[c], strwidth(cols[i][c])) end
   end
   local new_heads = {}
   for i, e in ipairs(list) do
     local st = STATUS[e.status] or { "?", e.status, "Normal" }
-    local head = ("%s %s "):format(M.LIVE[e.status] and SPIN[frame] or cfg_icon(e.status, st[1]), fit(st[2], 12))
-    local pre = ("%s%s  %s  "):format(head, fit(ago(e.time, now), 3), fit(e.title or "", 34))
-    local c = cols[i]
-    local f = wid[1] > 0 and ("%s %s %s"):format(fit(c[1], wid[1]), fit(c[2], wid[2]), fit(c[3], wid[3])) or ""
-    f = f .. (wid[1] > 0 and wid[4] > 0 and "  " or "") .. fit(c[4], wid[4])
+    local icon = M.LIVE[e.status] and SPIN[frame] or cfg_icon(e.status, st[1])
+    local title = ("%s %s  "):format(icon, fit(e.title or "", 40))
+    local pre, f, at = title .. fit(st[2], 12) .. "  ", "", nil
+    for c = 1, 5 do
+      if c == 4 then at = #pre + #f end
+      if wid[c] > 0 then f = f .. (f == "" and "" or GAP[c]) .. fit(cols[i][c], wid[c]) end
+    end
     lines[#lines + 1] = pre .. f
     local hrow = #lines
     if M.LIVE[e.status] then spins[#spins + 1] = hrow; spin_rows[hrow] = true end
-    rows[hrow], marks[hrow], new_heads[hrow] = e.id, { st[3], #head - 1 }, true
-    mark(hrow, 0, #head - 1, st[3])
-    -- the age dimmed, the diff counts colored like a diff
-    mark(hrow, #head, #head + 3, "SepalDim")
+    rows[hrow], marks[hrow], new_heads[hrow] = e.id, true, true
+    mark(hrow, 0, #icon, st[3])
+    if OVER[e.status] then mark(hrow, #icon + 1, #title, "SepalDim") end
+    mark(hrow, #title, #pre, st[3])
+    mark(hrow, at, #pre + #f, "SepalDim") -- the age and what it's doing
     for _, m in ipairs(spans(f, true)) do mark(hrow, #pre + m[1] - 1, #pre + m[2] - 1, m[3]) end
     for _, d in ipairs(details(e)) do
       lines[#lines + 1] = "    " .. d; rows[#lines] = e.id
@@ -555,6 +669,26 @@ draw = function()
   end)
 end
 M.render = function() render() end
+-- show what another nvim saved in root's inbox since it was read
+function M.sync(root)
+  if cache[root] and merge(root) then render() end
+end
+local polls = {} -- path -> its watcher: a stat a second, off the main loop
+function M._watch(root, path)
+  if polls[path] then return end
+  polls[path] = assert(vim.uv.new_fs_poll())
+  polls[path]:start(path, 1000, vim.schedule_wrap(function() M.sync(root) end))
+end
+-- nvim quits: what it was running is cut short, and the other nvims see it
+function M.leave()
+  for root, list in pairs(cache) do
+    local cut = false
+    for _, e in ipairs(list) do
+      if BUSY[e.status] and not M.foreign(e) then e.status, e.owner, cut = "interrupted", nil, true end
+    end
+    if cut then save(root) end
+  end
+end
 -- one render after this loop iteration, however many ask: an agent's events come in bursts (a
 -- read of its output is many lines), each a tool call that would redraw both views
 local soon = false
@@ -599,6 +733,7 @@ end
 -- edited · decision (as many as before, some text changed) goes to the task's chat to redo
 function M.write(b)
   local root, seen, copies = vim.b[b].sepal_inbox, {}, {}
+  M.sync(root)
   local cur, plans, decs = nil, {}, {} -- the task the lines are under; id -> { { item, model } } read under it; id -> its · texts
   for _, l in ipairs(vim.api.nvim_buf_get_lines(b, 0, -1, false)) do
     local k = tkey(l)
@@ -680,6 +815,7 @@ function M.pick_model()
   local notify = require("sepal").notify
   if not e then return end
   if vim.bo[b].modified then return notify("your edits come first: :w (or u)") end
+  if M.foreign(e) then return notify("it runs in another Neovim") end
   local sepal = require("sepal")
   if e.status == "planned" then
     local i = tonumber(vim.api.nvim_get_current_line():match(PLAN) or nil)
@@ -736,7 +872,13 @@ function M.open(root)
     vim.api.nvim_create_autocmd("BufWriteCmd", { buffer = b, callback = function() M.write(b) end })
     vim.api.nvim_create_autocmd({ "CursorMoved", "TextChanged" }, { buffer = b, callback = function() keys_hint(b, vim.api.nvim_get_current_win()) end })
     local agent = require("sepal.agent")
-    local function on(f) return function() local e = M.current(); if e then f(e) end end end
+    local function on(f)
+      return function()
+        local e = M.current()
+        if e then M.sync(e.root); e = M.find(e.root, e.id) end -- another nvim may have it by now
+        if e then f(e) end
+      end
+    end
     local o = function(desc) return { buffer = b, desc = desc, nowait = true } end
     vim.keymap.set("n", "<CR>", on(require("sepal.review").show), o("Show what the task changed"))
     vim.keymap.set("n", "L", on(agent.land), o("Land it in your work tree"))
@@ -753,6 +895,13 @@ function M.open(root)
     vim.keymap.set("n", "M", function() require("sepal").models() end, o("Edit the agents"))
     vim.keymap.set("n", "C", function() require("sepal").clean() end, o("Drop the tasks that are over"))
     vim.keymap.set("n", "q", function() require("sepal").close() end, o("Close the inbox"))
+    vim.keymap.set("n", "g?", function()
+      local l = {}
+      for _, m in ipairs(vim.api.nvim_buf_get_keymap(b, "n")) do l[#l + 1] = ("%-5s %s"):format(m.lhs, m.desc) end
+      table.sort(l)
+      l[#l + 1] = "It's a buffer: yyp copies a task, :w applies your edits, u undoes them, za folds"
+      vim.api.nvim_echo({ { table.concat(l, "\n") } }, false, {})
+    end, o("Show every key"))
     -- on a task's line, also the lines under it (open fold or not): left alone, :w reads them as the task's above
     vim.keymap.set("n", "dd", function()
       local row = vim.api.nvim_win_get_cursor(0)[1]

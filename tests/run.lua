@@ -1168,13 +1168,13 @@ test("the inbox lists the tasks and survives a restart", function()
   run({ "Goal: listed" })
   vim.cmd("Sepal inbox")
   local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
-  assert(lines[3]:match("^✔ landed%s+now%s+listed%s+1 file %+1 −3$"), lines[3])
+  assert(lines[3]:match("^✔ listed%s+landed%s+%+1 −3  now$"), lines[3])
   eq(vim.list_slice(lines, 4), { "    · kept the old API", "    · no new deps", "      a.txt +1 −3" })
   vim.api.nvim_win_set_cursor(0, { 4, 0 })
   eq(inbox.current().title, "listed")
   vim.api.nvim_exec_autocmds("CursorMoved", { buffer = 0 })
   local hint = vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_create_namespace("sepal.inbox.keys"), 0, 0, { details = true })[1]
-  assert(hint[4].virt_text[1][1]:match("^<CR> diff  U undo  B branch  r reply  o chat  v verify  m model  M models  C clean  · a buffer"), hint[4].virt_text[1][1]) -- a landed task's keys only
+  assert(hint[4].virt_text[1][1]:match("^<CR> diff  U undo  r reply  o chat  g%? all keys%s*$"), hint[4].virt_text[1][1]) -- a landed task's keys only
   vim.cmd("close")
   newest().status = "running" -- as if nvim quit while it ran
   inbox.changed(newest())
@@ -1213,7 +1213,99 @@ test("inbox keys isolate roots and read only their own legacy entries", function
   eq(inbox.list(fresh), {})
   put("../state/" .. inbox.key(fresh) .. ".json", "invalid JSON")
   inbox._t.reset()
-  eq(inbox.list(fresh), {})
+  local got = notified(function() eq(inbox.list(fresh), {}) end)
+  assert(got[1] and got[1][1]:find("damaged, kept as", 1, true), vim.inspect(got))
+  inbox.add({ id = "after", root = fresh, status = "ready", task = "Goal: after" })
+  local bad = vim.fn.glob(vim.fs.joinpath(state, inbox.key(fresh) .. ".json.bad-*"), false, true)
+  eq({ #bad, read(bad[1]) }, { 1, "invalid JSON" }) -- the save after it didn't replace it
+end)
+
+test("two Neovims on one repo keep each other's tasks; one that runs there is shown, not interrupted or dropped", function()
+  local root = T .. "/shared"
+  local path = vim.fs.joinpath(sepal.config().worktrees, inbox.key(root) .. ".json")
+  local function other(code) -- another nvim, with this inbox: what it prints
+    local r = vim.system({ vim.v.progpath, "--clean", "--headless", "--cmd", "set rtp^=" .. REPO, "-c", ("lua local root = %q; require('sepal').setup({ worktrees = %q }); local inbox = require('sepal.inbox'); %s")
+      :format(root, sepal.config().worktrees, code), "-c", "qa!" }, { text = true }):wait(10000)
+    eq(r.code, 0, r.stderr)
+    return r.stderr .. r.stdout
+  end
+  local function shown() return vim.tbl_map(function(e) return e.id .. " " .. e.status end, inbox.list(root)) end
+  inbox.add({ id = "1", root = root, status = "running", task = "a" })
+  local out = other([[local e = inbox.list(root)[1]
+    io.write(e.status, ' ', tostring(require('sepal.agent').running(e)))
+    require('sepal.agent').drop(e)
+    inbox.add({ id = '2', root = root, status = 'ready', task = 'b' })
+    inbox.add({ id = '3', root = root, status = 'running', task = 'c' })]])
+  assert(out:find("running true", 1, true), out)
+  eq(shown(), { "1 running" })
+  inbox.changed(inbox.list(root)[1]) -- a save takes the other's in; it quit, so what it ran is cut short
+  eq(shown(), { "3 interrupted", "2 ready", "1 running" })
+  local mine = inbox.list(root)[2]
+  other("inbox.remove(inbox.find(root, '3')); local e = inbox.find(root, '2'); e.status = 'landed'; inbox.changed(e)")
+  assert(vim.wait(5000, function() return mine.status == "landed" end, 20), "never took in the other's change")
+  eq(shown(), { "2 landed", "1 running" })
+  inbox.remove(mine)
+  eq(#vim.json.decode(read(path)), 1)
+  -- one killed with a task under way: its owner is gone
+  local l = vim.json.decode(read(path))
+  l[1].owner = "999999999:1"
+  put(path, vim.json.encode(l))
+  inbox._t.reset()
+  eq(shown(), { "1 interrupted" })
+  eq(vim.uv.fs_stat(path .. ".lock"), nil)
+end)
+
+test(":qa with a task running is refused and says so; :qa! quits", function()
+  local r = vim.system({ vim.v.progpath, "--clean", "--headless", "--cmd", "set rtp^=" .. REPO, "-c", "lua require('sepal.agent')._t.jobs.x = {}",
+    "-c", "qa", "-c", "lua vim.wait(100); io.write('STILL ' .. #vim.api.nvim_list_wins())", "-c", "qa!" }, { text = true }):wait(10000)
+  local out = r.stdout .. r.stderr
+  eq(r.code, 0, out)
+  assert(out:find("sepal://1 task running", 1, true) and out:find("STILL 1", 1, true), out)
+end)
+
+test("a task started with unsaved changes says the agent won't see them", function()
+  clean(); reset()
+  vim.cmd("edit a.txt")
+  vim.api.nvim_buf_set_lines(0, 0, 1, false, { "unsaved" })
+  local got = run({ "Goal: look" }, "<c-c><c-w>")
+  vim.cmd("bwipe!")
+  eq(got[1], "▲ unsaved changes in a.txt: the agent gets the saved version")
+end)
+
+test("r while the agent works: the reply is its next turn, before the check; it stays through a save", function()
+  clean(); reset()
+  vim.env.SEPAL_HOLD, vim.env.SEPAL_EDIT, vim.env.SEPAL_FIX = "1", "echo one > a.txt", "echo two > a.txt"
+  notified(function()
+    send({ "Goal: steer", "Done when: grep -q two a.txt" }, "<c-c><c-w>")
+    local e = newest()
+    assert(vim.wait(5000, function() return e.activity ~= nil end, 5), "the agent never started")
+    for _, text in ipairs({ "say two", "and be quick" }) do
+      agent.reply(e)
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, { text })
+      vim.api.nvim_feedkeys(vim.keycode("<c-c><c-c>"), "tx", false)
+    end
+    eq(vim.json.decode(read(vim.fs.joinpath(T, "state", inbox.key(work) .. ".json")))[1].next_reply, "say two\n\nand be quick")
+    go(e) -- the first turn ends
+    assert(vim.wait(5000, function() return select(2, acp():gsub("session/prompt", "")) == 2 end, 10), "the reply was never sent")
+    go(e)
+    idle()
+    eq({ e.status, e.checked, e.attempts, e.next_reply }, { "ready", true, 0, nil })
+  end)
+  assert(prompts():find("\nsay two\n\nand be quick\n", 1, true), prompts())
+end)
+
+test("x in a check stops what the check started too", function()
+  clean(); reset()
+  notified(function()
+    vim.env.SEPAL_EDIT = "echo x > a.txt"
+    send({ "Goal: server", "Done when: sleep 300 & echo $! > $SEPAL_T/server; wait" }, "<c-c><c-w>")
+    local pid
+    assert(vim.wait(5000, function() pid = tonumber(read(T .. "/server") or ""); return pid end, 10), "never checked")
+    eq(vim.uv.kill(pid, 0), 0)
+    vim.cmd("Sepal stop")
+    idle()
+    assert(vim.wait(2000, function() return vim.uv.kill(pid, 0) ~= 0 end, 10), "the check's process is still running")
+  end)
 end)
 
 test("a task saved by an older inbox (as spec) can still be dropped", function()
@@ -1358,10 +1450,10 @@ test(":Sepal panel shows each task as a card at the right, and redraws with the 
   vim.cmd("Sepal inbox")
   local ib = vim.api.nvim_get_current_buf()
   local f0 = inbox.spin()
-  assert(vim.api.nvim_buf_get_lines(ib, 2, 3, false)[1]:match("^" .. f0 .. " running"))
+  assert(vim.api.nvim_buf_get_lines(ib, 2, 3, false)[1]:match("^" .. f0 .. " carded"))
   vim.wait(350, function() return not vim.startswith(vim.api.nvim_buf_get_lines(ib, 2, 3, false)[1], f0) end)
   assert(not vim.startswith(vim.api.nvim_buf_get_lines(ib, 2, 3, false)[1], f0), "the inbox's spinner moves")
-  assert(vim.api.nvim_buf_get_lines(ib, 2, 3, false)[1]:match("^%S+ running%s+now  carded"), "a tick rewrites only the spinner")
+  assert(vim.api.nvim_buf_get_lines(ib, 2, 3, false)[1]:match("^%S+ carded%s+running%s.-now"), "a tick rewrites only the spinner")
   vim.cmd("close")
   e.status = "landed"; inbox.changed(e)
   eq(lit(), "{}") -- done: the light is off
@@ -2510,7 +2602,7 @@ test("s (swarm) orchestrates: the agent plans the tasks and their models; edit t
   vim.cmd("Sepal inbox")
   local b = vim.api.nvim_get_current_buf()
   local lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
-  assert(lines[3]:match("^◇ planned%s+now%s+shout and add"), lines[3])
+  assert(lines[3]:match("^◇ shout and add%s+planned%s+now"), lines[3])
   eq(vim.list_slice(lines, 4, 5), { "    1. [opus] Shout two", "    2. [haiku] Add b" })
   eq(vim.fn.foldclosed(3), -1)
   vim.api.nvim_buf_set_lines(b, 4, 5, false, { "    2. [sonnet] Add b" })

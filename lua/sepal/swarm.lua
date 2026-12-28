@@ -341,7 +341,7 @@ function M.redraw() -- on every inbox render: a stage changes without the counts
   end
 end
 function M.graph(e)
-  vim.cmd.tabnew()
+  sepal().tabnew()
   local b = vim.api.nvim_get_current_buf()
   vim.bo[b].buftype, vim.bo[b].bufhidden, vim.bo[b].swapfile, vim.bo[b].filetype = "nofile", "wipe", false, "sepal-graph"
   vim.wo.wrap, vim.wo.number, vim.wo.relativenumber, vim.wo.list = false, false, false, false

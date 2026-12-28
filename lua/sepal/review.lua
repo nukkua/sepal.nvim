@@ -38,7 +38,7 @@ function M.show(e)
   if btw and not (e.answer or e.verdict) then return notify("no answer yet") end
   if not btw and not e.result then return notify("no changes yet") end
   if btw then
-    vim.cmd.tabnew()
+    sepal().tabnew()
     local text = e.verdict and (e.answer and e.answer .. "\n\n---\n\n" or "") .. "# Verified\n\n" .. e.verdict or e.answer -- v's verdict under its plan (:Sepal qf's has no answer)
     vim.api.nvim_win_set_buf(0, scratch(vim.split(text, "\n"), nil, "markdown"))
     vim.wo.wrap, vim.wo.linebreak = true, true -- not the inbox's nowrap (a tab copies it)
@@ -62,7 +62,7 @@ function M.show(e)
     return git.files_start(e.root, specs)
   end)
   if st.files == 0 then return notify("no changes") end
-  vim.cmd.tabnew()
+  sepal().tabnew()
   local tab, new = vim.api.nvim_get_current_tabpage(), vim.api.nvim_get_current_win()
   vim.cmd("leftabove vsplit")
   local old = vim.api.nvim_get_current_win()

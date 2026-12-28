@@ -292,6 +292,50 @@ vim.api.nvim_create_autocmd({ "BufEnter", "WinClosed" }, { group = vim.api.nvim_
     vim.schedule(function() fidget_pending = false; M.fidget() end)
   end })
 
+-- nvim's own tabline ends in an X no option hides: this draws the same one without it
+function M.tabline()
+  local tabs, cur, out = vim.api.nvim_list_tabpages(), vim.api.nvim_get_current_tabpage(), {}
+  local width = math.max(math.floor((vim.o.columns + #tabs - 2) / #tabs), 6)
+  for i, tab in ipairs(tabs) do
+    local wins, modified = 0, false
+    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
+      local c = vim.api.nvim_win_get_config(w)
+      if c.focusable and not c.hide then
+        wins, modified = wins + 1, modified or vim.bo[vim.api.nvim_win_get_buf(w)].modified
+      end
+    end
+    local b = vim.api.nvim_win_get_buf(vim.api.nvim_tabpage_get_win(tab))
+    local name, bt = vim.fn.bufname(b), vim.bo[b].buftype
+    if bt == "quickfix" then name = vim.fn.win_gettype(vim.api.nvim_tabpage_get_win(tab)) == "loclist" and "[Location List]" or "[Quickfix List]"
+    elseif name == "" then name = bt == "nofile" and "[Scratch]" or "[No Name]"
+    else name = vim.fn.pathshorten(vim.fn.fnamemodify(name, ":~:.")) end
+    local count, mod = wins > 1 and tostring(wins) or "", modified and "+" or ""
+    local pre = #count + #mod
+    local over = vim.fn.strchars(name) - (width - 2 - (pre > 0 and pre + 1 or 0))
+    if over > 0 then name = vim.fn.strcharpart(name, over) end -- its end says more
+    out[#out + 1] = ("%%#%s#%%%dT %s%s%s "):format(tab == cur and "TabLineSel" or "TabLine", i,
+      count ~= "" and "%$Title$" .. count .. (tab == cur and "%#TabLineSel#" or "%#TabLine#") or "",
+      pre > 0 and mod .. " " or "", (vim.fn.strtrans(name):gsub("%%", "%%%%")))
+  end
+  return table.concat(out) .. "%#TabLineFill#%T"
+end
+
+-- a new tab of sepal's: while one is open, nvim's default tabline is M.tabline (your own is left alone)
+local TABLINE = "%!v:lua.require'sepal'.tabline()"
+function M.tabnew()
+  vim.cmd.tabnew()
+  vim.t.sepal_tab = true
+  if vim.o.tabline ~= "" then return end
+  vim.o.tabline = TABLINE
+  vim.api.nvim_create_autocmd("TabClosed", { group = vim.api.nvim_create_augroup("sepal.tabline", {}), callback = function()
+    for _, tab in ipairs(vim.api.nvim_list_tabpages()) do
+      if vim.t[tab].sepal_tab then return end
+    end
+    if vim.o.tabline == TABLINE then vim.o.tabline = "" end
+    return true
+  end })
+end
+
 -- q in sepal's buffers: close the window; in the last one (E444: can't close it) show another buffer there
 function M.close()
   local cur = vim.api.nvim_get_current_buf()

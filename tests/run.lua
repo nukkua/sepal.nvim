@@ -4101,6 +4101,22 @@ test("each repo's own formatters run on their language's files, with nothing set
   clean()
 end)
 
+test("a sepal tab: nvim's tabline without its X, given back once the tab is closed", function()
+  local old = vim.o.tabline
+  vim.o.tabline = ""
+  sepal.tabnew()
+  vim.api.nvim_buf_set_name(0, "sepal://1/a/100%x.lua")
+  local line = vim.api.nvim_eval_statusline(sepal.tabline(), { use_tabline = true }).str
+  assert(line:find("s//1/a/100%x.lua", 1, true) and not line:find("X", 1, true), line)
+  assert(vim.o.tabline:find("sepal", 1, true), "nvim's tabline is still there")
+  vim.cmd.tabclose()
+  eq(vim.o.tabline, "")
+  vim.o.tabline = "mine"
+  sepal.tabnew()
+  eq(vim.o.tabline, "mine", "the user's own tabline was replaced")
+  vim.cmd.tabclose()
+  vim.o.tabline = old
+end)
 test("x while it formats keeps the agent's work; c formats and checks it, no agent; O shows each stage", function()
   clean(); reset()
   local gate = T .. "/format-gate"

@@ -3276,6 +3276,27 @@ test(":Sepal models edits the agents: render, save, persist; an invalid line sav
   clean()
 end)
 
+test(":Sepal models keeps each unnamed agent's own fields when a line goes or its model changes", function()
+  local C = sepal.config()
+  local aj = vim.fs.joinpath(C.worktrees, "agents.json")
+  local one = { cmd = { "one", "--a" }, model = "x", env = { K = "1" } }
+  local two = { cmd = { "two", "--b" }, model = "y", env = { K = "2" } }
+  local function write(...)
+    C.agents = vim.deepcopy({ one, two })
+    vim.cmd("Sepal models")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { ... })
+    vim.cmd("write")
+    vim.cmd("close")
+    return C.agents
+  end
+  eq(write("- - two - y -"), { two })
+  eq(write("- - two - y -", "- - one - x -"), { two, one })
+  eq(write("- - one - z -", "- - two - y -"), { vim.tbl_extend("force", one, { model = "z" }), two })
+  eq(write("- - new - z -", "- - one - x -"), { { cmd = "new", model = "z" }, one })
+  os.remove(aj)
+  C.agents = nil
+end)
+
 test("setup() migrates old claude/pi agents to their ACP adapters, and leaves a transport's alone", function()
   eq(sepal._migrate({ cmd = "claude", model = "opus", args = { "--x" }, effort = "high" }), { cmd = { "claude-agent-acp" }, model = "opus", options = { effort = "high" } })
   eq(sepal._migrate({ cmd = "claude", args = { "--permission-mode", "acceptEdits", "--effort", "low" } }),

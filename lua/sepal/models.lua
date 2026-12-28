@@ -83,14 +83,14 @@ function M.write(b)
     local a = { key = r.key, name = r.name, cmd = r.cmd, transport = r.transport,
       model = r.provider and r.provider .. "/" .. r.model or r.model }
     -- keep the old agent's other fields (env, term patterns…) and the rest of a table cmd, matched
-    -- by name (first unused), else by cmd[1]+model; shortcut: one you rename and re-model at once
-    -- matches neither and starts fresh (its other fields don't carry over)
+    -- by name (first unused), else by cmd[1]+model, else (neither has a name) by cmd[1]; shortcut: one
+    -- you rename and re-model at once matches none and starts fresh (its other fields don't carry over)
     local j
-    for k, o in ipairs(old) do if not used[k] and o.name == a.name then j = k break end end
-    if not j then
-      for k, o in ipairs(old) do
+    for k, o in ipairs(old) do if not used[k] and a.name and o.name == a.name then j = k break end end
+    for _, any_model in ipairs({ false, true }) do
+      for k, o in ipairs(j and {} or old) do
         local c1 = type(o.cmd) == "table" and o.cmd[1] or tostring(o.cmd or ""):match("^%S+")
-        if not used[k] and c1 == a.cmd and o.model == a.model then j = k break end
+        if not used[k] and c1 == a.cmd and (o.model == a.model or any_model and not a.name and not o.name) then j = k break end
       end
     end
     if j then

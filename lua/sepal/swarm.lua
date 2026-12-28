@@ -161,6 +161,7 @@ local GHL = { landed = "SepalOk", ready = "SepalOk", swarmed = "SepalOk", runnin
   failed = "SepalError", error = "SepalError", needs = "SepalWarn", waiting = "SepalDim", planned = "SepalDim" }
 local SHL = { planned = "SepalReady", waiting = "SepalWarn", gone = "SepalWarn" } -- a status word where its box is dim
 local W, H, R = 36, 7, 3 -- a box's width and height, the rail's width
+local SW, DW = 20, 56 -- a stage's width, its detail's
 local function cut(s, w) -- s cut to w columns, with … when it was longer
   if vim.fn.strdisplaywidth(s) <= w then return s end
   while vim.fn.strdisplaywidth(s) > w - 1 do s = vim.fn.strcharpart(s, 0, vim.fn.strchars(s) - 1) end
@@ -226,7 +227,7 @@ local function stage_body(e)
     if i == at and (e.error or e.why) then d[#d + 1] = e.error or e.why end
     local rail = i == #list and "╰─▶ " or "├─▶ "
     local head = rail .. icon .. " " .. S[s][2]
-    body[i] = head .. (" "):rep(20 - vim.fn.strdisplaywidth(head)) .. cut(table.concat(d, " · "):gsub("%s+", " "), 56)
+    body[i] = head .. (" "):rep(SW - vim.fn.strdisplaywidth(head)) .. cut(table.concat(d, " · "):gsub("%s+", " "), DW)
     hls[#hls + 1] = { i, 0, #body[i], "SepalDim" }
     hls[#hls + 1] = { i, #rail, i == at and #head or #rail + #icon, hl, 200 }
   end
@@ -297,7 +298,7 @@ local function draw(b, e)
   -- centered in its window: each header line, the boxes as one block, all of it top to bottom
   local w = vim.fn.bufwinid(b)
   local ww, wh = w ~= -1 and vim.api.nvim_win_get_width(w) or 0, w ~= -1 and vim.api.nvim_win_get_height(w) or 0
-  local bw = 0
+  local bw = planned(e) and 0 or SW + DW -- stages: always the widest they get, or the graph moves with each command the agent runs
   for _, l in ipairs(body) do bw = math.max(bw, vim.fn.strdisplaywidth(l)) end
   local function pad(width) return (" "):rep(math.max(0, math.floor((ww - width) / 2))) end
   local top = math.max(0, math.floor((wh - #head - 1 - #pbox - 1 - #body) / 2))

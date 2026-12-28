@@ -4149,6 +4149,13 @@ test("x while it formats keeps the agent's work; c formats and checks it, no age
   b = agent.graph(e)
   text = graph()
   assert(text:find("├─▶ ✔ running", 1, true) and text:find("╰─▶ ◆ answered", 1, true) and not text:find("checking", 1, true), text)
+  -- what the agent is running, however long, doesn't move it
+  local function left() return graph():match("\n( *)╰─▶") end
+  local before = left()
+  e.status, e.activity = "running", ("a long command "):rep(20)
+  require("sepal.swarm").redraw()
+  assert(graph():find("a long command", 1, true), graph())
+  eq(left(), before)
   vim.cmd("normal q")
   clean()
 end)

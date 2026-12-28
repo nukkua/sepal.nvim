@@ -201,7 +201,7 @@ local function stage_body(e)
   if not contract.readonly(e.kind) then
     table.insert(list, 1, "queued")
     if st ~= "nochange" or e.checked ~= nil then -- no changes: neither ran
-      if conf.format or st == "formatting" or e.in_check == "formatting" then list[#list + 1] = "formatting" end
+      if e.format or st == "formatting" or e.in_check == "formatting" then list[#list + 1] = "formatting" end
       if e.check then list[#list + 1] = "checking" end
     end
   end
@@ -213,7 +213,7 @@ local function stage_body(e)
   local over = at == #list
   local detail = {
     running = { (e.attempts or 0) > 0 and ("try %d/%d"):format(e.attempts + 1, (conf.retries or 0) + 1) or nil, st == "running" and e.activity or nil },
-    formatting = { conf.format },
+    formatting = { e.format },
     checking = { e.check },
     [list[#list]] = { over and e.stat and e.stat.files > 0 and ("%s +%d −%d"):format(plural(e.stat.files, "file"), e.stat.add, e.stat.del) or nil },
   }
@@ -285,6 +285,7 @@ local function plan_body(e)
   return body, hls, head
 end
 local function planned(e) return e.kind == "orchestrate" and #(e.plan or {}) > 0 end
+local shown = {} -- buffer -> the lines and marks it has
 local function draw(b, e)
   local body, hls, head = (planned(e) and plan_body or stage_body)(e)
   -- the planner (or the task): its title, logo, model and status, the rail leaving from the middle of its bottom
@@ -323,6 +324,9 @@ local function draw(b, e)
   local at = #lines
   for _, l in ipairs(body) do lines[#lines + 1] = l == "" and l or bp .. l end
   for _, h in ipairs(hls) do marks[#marks + 1] = { at + h[1] - 1, #bp + h[2], #bp + h[3], h[4], h[5] } end
+  local now = { lines, marks }
+  if vim.deep_equal(shown[b], now) then return end
+  shown[b] = now
   vim.bo[b].modifiable = true
   vim.api.nvim_buf_set_lines(b, 0, -1, false, lines)
   vim.bo[b].modifiable = false
@@ -332,7 +336,9 @@ local function draw(b, e)
 end
 local graphs = {} -- buffer -> its task: open graphs
 function M.redraw() -- on every inbox render: a stage changes without the counts (User SepalChanged) moving
-  for b, e in pairs(graphs) do draw(b, inbox.find(e.root, e.id) or e) end
+  for b, e in pairs(graphs) do
+    if vim.fn.bufwinid(b) ~= -1 then draw(b, inbox.find(e.root, e.id) or e) end -- in another tab: drawn on TabEnter
+  end
 end
 function M.graph(e)
   vim.cmd.tabnew()
@@ -341,8 +347,8 @@ function M.graph(e)
   vim.wo.wrap, vim.wo.number, vim.wo.relativenumber, vim.wo.list = false, false, false, false
   draw(b, e)
   graphs[b] = e
-  local au = vim.api.nvim_create_autocmd({ "VimResized", "WinResized" }, { callback = M.redraw })
-  vim.api.nvim_create_autocmd("BufWipeout", { buffer = b, once = true, callback = function() graphs[b] = nil; pcall(vim.api.nvim_del_autocmd, au) end })
+  local au = vim.api.nvim_create_autocmd({ "VimResized", "WinResized", "TabEnter" }, { callback = function() M.redraw() end })
+  vim.api.nvim_create_autocmd("BufWipeout", { buffer = b, once = true, callback = function() graphs[b], shown[b] = nil, nil; pcall(vim.api.nvim_del_autocmd, au) end })
   vim.keymap.set("n", "q", "<cmd>tabclose<cr>", { buffer = b, nowait = true, desc = "Close the graph" })
   return b
 end

@@ -378,6 +378,8 @@ local function keys(buf, text_only)
       kind == "implement" and #require("sepal.agent").tournament() > 1 and "<c-c><c-n> best of " .. #require("sepal.agent").tournament() or false, C.task_sharpen and "<c-c><c-s> sharpen" or false })
   vim.list_extend(help, { "<c-c><c-a> model", "<c-c><c-f> file", "<c-c><c-p> image", "<c-c><c-k> discard", M._last.draft and "<c-c><c-r> last draft" or nil })
   local items = vim.tbl_map(function(s) return { { s, "SepalDim" } } end, help)
+  local fmt = vim.b[buf].sepal_format
+  if fmt then items[#items + 1] = { { "formats with " .. fmt, "SepalDim" } } end
   local w = vim.b[buf].sepal_who
   local b = BUSY[buf]
   if b then table.insert(items, 1, { { SPIN[b[2]] .. " ", "SepalAccent" }, { b[1], "SepalTitle" } }) end
@@ -481,6 +483,9 @@ function M.task(range, lines, kind, agent)
   vim.b[buf].sepal_task, vim.b[buf].sepal_kind = true, kind
   local l, m, name = who(kind, agent)
   vim.b[buf].sepal_who = { l[1], l[2], m or name }
+  local root = not btw and kind ~= "orchestrate" and vim.fs.root(vim.fn.getcwd(), ".git")
+  local formatters = require("sepal.formatters")
+  vim.b[buf].sepal_format = root and formatters.names(formatters.list(root)) or nil
   vim.bo[buf].filetype = "markdown"
   vim.bo[buf].omnifunc = "v:lua.require'sepal'.complete_skills"
   if not package.loaded["blink.cmp"] then -- blink shows sepal.blink's items itself

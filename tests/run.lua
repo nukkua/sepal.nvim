@@ -1316,6 +1316,21 @@ test("two Neovims on one repo keep each other's tasks; one that runs there is sh
   put(path, vim.json.encode(l))
   inbox._t.reset()
   eq(shown(), { "1 interrupted" })
+  -- one that runs in a live nvim: the unchanged file is read again only once that one is gone
+  local p = vim.system({ "sleep", "60" })
+  local s = read("/proc/" .. p.pid .. "/stat")
+  l[1].owner = p.pid .. ":" .. (s and vim.split(s:match(".*%) (.*)"), " ")[20] or "")
+  put(path, vim.json.encode(l))
+  inbox._t.reset()
+  eq(shown(), { "1 running" })
+  local decode, reads = vim.json.decode, 0
+  vim.json.decode = function(...) reads = reads + 1; return decode(...) end
+  inbox.sync(root)
+  local quiet = reads
+  p:kill(9); p:wait()
+  inbox.sync(root)
+  vim.json.decode = decode
+  eq({ quiet, reads, shown()[1] }, { 0, 1, "1 interrupted" })
   eq(vim.uv.fs_stat(path .. ".lock"), nil)
 end)
 
@@ -3959,6 +3974,15 @@ test("o shows a swarm's plan as a graph: a column per step, separable tasks side
     hl[l:sub(m[3] + 1, m[4].end_col)] = m[4].hl_group
   end
   eq(hl.opus, "SepalClaude"); eq(hl.sonnet, "SepalClaude"); eq(hl.planned, "SepalReady")
+  -- not drawn while its tab is hidden, nor when nothing it shows changed; up to date once you're back
+  local tick = vim.api.nvim_buf_get_changedtick(b)
+  inbox.render()
+  vim.cmd.tabnew()
+  e.status = "swarmed"
+  inbox.render()
+  eq(vim.api.nvim_buf_get_changedtick(b), tick)
+  vim.cmd.tabclose()
+  assert(table.concat(vim.api.nvim_buf_get_lines(b, 0, -1, false), "\n"):find("sonnet · swarmed", 1, true), "stale graph")
   vim.cmd("normal q")
   eq(#vim.api.nvim_list_tabpages(), tabs)
   clean()
@@ -3986,12 +4010,47 @@ test("format runs on the files a turn changed, not on those that weren't formatt
   clean(); reset()
   sepal.config().format = "no-such-formatter"
   vim.env.SEPAL_EDIT = "echo two >> OLD.txt"
+  local git = require("sepal.git")
+  local save, saves = git.result, 0
+  git.result = function(...) saves = saves + 1; return save(...) end
   got = table.concat(msgs(notified(function() send({ "Goal: x" }); idle() end)), "\n")
+  git.result = save
+  eq(saves, 1, "saved again though format changed nothing")
   assert(got:find("format: `no-such-formatter` can't run", 1, true), got)
   eq({ newest().status, file("OLD.txt") }, { "landed", "ONE\ntwo\n" })
   sepal.config().format = nil
   clean()
   sh("git reset -q --hard " .. head)
+end)
+
+test("each repo's own formatters run on their language's files, with nothing set; the draft names them; format = false: none", function()
+  clean(); reset()
+  local bin, path = T .. "/fmtbin", vim.env.PATH
+  vim.fn.mkdir(bin, "p")
+  for name, word in pairs({ stylua = "LUA", gofmt = "GO" }) do
+    vim.fn.writefile({ "#!/bin/sh", 'for f; do case "$f" in -w) ;; *) echo ' .. word .. ' >> "$f" ;; esac; done' }, bin .. "/" .. name)
+    vim.uv.fs_chmod(bin .. "/" .. name, 493)
+  end
+  vim.env.PATH = bin .. ":" .. path
+  put("stylua.toml", ""); put("go.mod", "module x\n")
+  sepal.task()
+  local top = vim.inspect(vim.api.nvim_buf_get_extmarks(task_buf(), vim.api.nvim_create_namespace("sepal.keys"), 0, -1, { details = true }))
+  assert(top:find("formats with stylua, gofmt", 1, true), top)
+  vim.api.nvim_feedkeys(vim.keycode("<c-c><c-k>"), "tx", false)
+  vim.env.SEPAL_EDIT = "echo l > x.lua; echo g > y.go; echo t > z.txt"
+  notified(function() send({ "Goal: x" }); idle() end)
+  eq({ newest().status, file("x.lua"), file("y.go"), file("z.txt") }, { "landed", "l\nLUA\n", "g\nGO\n", "t\n" })
+  assert(prompts():find("sepal runs `stylua, gofmt` on the files you changed", 1, true), prompts())
+  local list = require("sepal.formatters").list
+  local function names() return require("sepal.formatters").names(list(work)) end
+  put("AGENTS.md", "- Format: `make format`\n") -- for the whole repo: not that one
+  eq(names(), "stylua, gofmt")
+  put("AGENTS.md", "- Format files: `mine --write`\n")
+  eq(list(work), { { name = "mine --write", cmd = "mine --write" } })
+  sepal.config().format = false
+  eq(names(), nil)
+  vim.env.PATH = path
+  clean()
 end)
 
 test("x while it formats keeps the agent's work; c formats and checks it, no agent; O shows each stage", function()
@@ -4005,6 +4064,7 @@ test("x while it formats keeps the agent's work; c formats and checks it, no age
   local b = agent.graph(e)
   local function graph() return table.concat(vim.api.nvim_buf_get_lines(b, 0, -1, false), "\n") end
   assert(vim.wait(5000, function() return e.status == "formatting" end, 10), "never formatted")
+  vim.fn.win_gotoid(vim.fn.win_findbuf(b)[1]) -- the draft, closing, went back to its own tab
   local text = graph() -- redrawn by itself
   assert(text:find("├─▶ ✔ running", 1, true) and text:find("├─▶ ⋯ formatting", 1, true) and text:find("├─▶ ○ checking", 1, true)
     and text:find("╰─▶ ○ ready", 1, true), text)

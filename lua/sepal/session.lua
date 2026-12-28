@@ -8,6 +8,7 @@ local M = {}
 local git = require("sepal.git")
 local inbox = require("sepal.inbox")
 local contract = require("sepal.contract")
+local formatters = require("sepal.formatters")
 local function swarm() return require("sepal.swarm") end
 
 local function sepal() return require("sepal") end
@@ -252,7 +253,7 @@ end
 -- for the next turn's prompt: its agent's chat has the files as it left them, not as format did
 local function reread(e)
   local j = jobs[e.id]
-  return j and j.formatted and ("sepal ran `%s` on the files you changed: read one again before you edit it.\n"):format(C().format) or ""
+  return j and j.formatted and ("sepal ran `%s` on the files you changed: read one again before you edit it.\n"):format(e.format) or ""
 end
 
 -- a reply written while e ran (r) is its agent's next turn, in the same worktree. False: none waits
@@ -344,13 +345,16 @@ local function settle(e, wt)
   done(e, wt)
 end
 
--- the format option on the files e's saved result changed, saved again with what it did, then settle.
+-- the repo's formatters (or the format option) on the files e's saved result changed, saved again with what they did, then settle.
 -- First on those files as they were before the task: one it changes there wasn't formatted, and formatting it
 -- now would land lines the task never touched. Its exit code doesn't count (eslint --fix fails on what it
 -- can't fix): that's the check's to say. e.in_check: cut short here, c runs it again on e.result, no agent
 local function format(e, wt)
-  local cmd = C().format
-  if not cmd or not jobs[e.id] or jobs[e.id].stopped or e.next_reply or not e.stat or e.stat.files == 0 then return settle(e, wt) end
+  if not jobs[e.id] or jobs[e.id].stopped or e.next_reply or not e.stat or e.stat.files == 0 then return settle(e, wt) end
+  local all = formatters.list(e.root)
+  e.format = formatters.names(all)
+  local tools = vim.tbl_filter(function(f) return #formatters.of(f, e.stat.paths) > 0 end, all)
+  if #tools == 0 then return settle(e, wt) end
   e.status, e.activity, e.in_check = "formatting", nil, "formatting"
   inbox.changed(e)
   local function step(f) -- f, unless x stopped it meanwhile
@@ -360,27 +364,39 @@ local function format(e, wt)
     end
   end
   local function over() e.in_check = nil; settle(e, wt) end
-  local function tool(paths, cb)
-    local args = vim.tbl_map(function(p) return "./" .. p end, paths) -- a name with a leading dash isn't a flag
-    local ok, job = shell(cmd .. ' "$@"', { cwd = wt }, step(function(out) jobs[e.id].job = nil; cb(out) end), args)
+  local function tool(paths, cb, i, bad) -- each formatter on its files of paths, one after the other, to cb(those that can't run)
+    i, bad = i or 1, bad or {}
+    local f = tools[i]
+    if not f then return cb(bad) end
+    local args = vim.tbl_map(function(p) return "./" .. p end, formatters.of(f, paths)) -- a name with a leading dash isn't a flag
+    if #args == 0 then return tool(paths, cb, i + 1, bad) end
+    local ok, job = shell(f.cmd .. ' "$@"', { cwd = wt }, step(function(out)
+      jobs[e.id].job = nil
+      if out.code == 126 or out.code == 127 then bad[#bad + 1] = ("format: `%s` can't run: %s"):format(f.name, first(out.stderr, 200) or "exit " .. out.code) end
+      tool(paths, cb, i + 1, bad)
+    end), args)
     if not ok then return finish(e, wt, "error", { error = "could not run format: " .. tostring(job):match("[^\n]*") }) end
     jobs[e.id].job = job
   end
   local function write(paths)
     if #paths == 0 then return over() end
-    tool(paths, function(out)
-      if out.code == 126 or out.code == 127 then notify(("format: `%s` can't run: %s"):format(cmd, first(out.stderr, 200) or "exit " .. out.code), WARN) end
+    tool(paths, function(bad)
+      for _, m in ipairs(bad) do notify(m, WARN) end
       jobs[e.id].formatted = true
-      git.result(e.root, wt, e.base, ref(e, "result"), e.exclude, function(result)
-        if not result then return over() end
-        e.result = result
-        git.stat_bg(e.root, e.base, result, function(st) e.stat = st; over() end)
-      end)
+      git.differs_bg(wt, e.result, step(function(set)
+        if set and not next(set) then return over() end -- formatted already: its result stands
+        git.result(e.root, wt, e.base, ref(e, "result"), e.exclude, function(result)
+          if not result then return over() end
+          e.result = result
+          git.stat_bg(e.root, e.base, result, function(st) e.stat = st; over() end)
+        end)
+      end))
     end)
   end
   git.changed_bg(wt, e.base, e.result, step(function(old, new)
-    local function files(paths) -- no symlinks, no submodules
-      return vim.tbl_filter(function(p) return (vim.uv.fs_lstat(vim.fs.joinpath(wt, p)) or {}).type == "file" end, paths)
+    local function files(paths) -- those with a formatter; no symlinks, no submodules
+      return vim.tbl_filter(function(p) return (vim.uv.fs_lstat(vim.fs.joinpath(wt, p)) or {}).type == "file"
+        and vim.iter(tools):any(function(f) return #formatters.of(f, { p }) > 0 end) end, paths)
     end
     old, new = files(old), files(new)
     if #old == 0 then return write(new) end
@@ -881,6 +897,7 @@ local function entry(text, root, land, kind, agent)
   -- a question has nothing to check (nor the check option); a swarm's is its tasks'
   local e = { id = os.date("%Y%m%d-%H%M%S") .. ("-%04x"):format(vim.uv.hrtime() % 0x10000), root = root, title = title,
     task = text, check = not btw and (check or C().check) or nil, time = os.time(),
+    format = not readonly(kind) and formatters.names(formatters.list(root)) or nil,
     status = not readonly(kind) and full() and "queued" or "running",
     attempts = 0, land = land, kind = (readonly(kind) or kind == "auto") and kind or nil }
   while inbox.find(root, e.id) do e.id = e.id:sub(1, -5) .. ("%04x"):format((tonumber(e.id:sub(-4), 16) + 1) % 0x10000) end -- several at once

@@ -46,8 +46,13 @@ function M.check()
   if C.check == nil then h.info("check not set: tasks without a `Done when:` line aren't checked")
   elseif type(C.check) ~= "string" then h.error("check must be a shell command, e.g. \"make test\"")
   else h.ok("check: " .. C.check) end
-  if C.format ~= nil and (type(C.format) ~= "string" or vim.trim(C.format) == "") then h.error("format must be a shell command, e.g. \"stylua\"")
-  elseif C.format then h.ok("format: " .. C.format) end
+  local root = vim.fs.root(vim.fn.getcwd(), ".git")
+  if C.format == nil then
+    local f = require("sepal.formatters")
+    h.info("format not set: " .. (root and f.names(f.list(root)) or "no formatter") .. " found for this repo")
+  elseif C.format == false then h.ok("format: off")
+  elseif type(C.format) ~= "string" or vim.trim(C.format) == "" then h.error("format must be a shell command, e.g. \"stylua\", or false")
+  else h.ok("format: " .. C.format) end
   if type(C.retries) ~= "number" or C.retries < 0 then h.error("retries must be a number, 0 or more") end
   if C.escalate == nil then h.info("escalate not set: a task whose check still fails after its retries is failed")
   elseif type(C.escalate) ~= "string" or C.escalate == "" then h.error("escalate must be a model, or an agents entry's key or name")

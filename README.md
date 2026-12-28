@@ -156,7 +156,7 @@ running task shows what its agent is on (`Edit src/pool.cpp`).
 - `o` shows the agent's chat, live while it works (when it asks a permission, `o` answers it like `a`, also in the panel). See Watching.
 - `O` (also in the panel) shows the task as a graph in a tab of its own: its box, then its stages (queued, running,
   formatting, checking, landed) with the one it's at marked, or where it failed or was cut short, redrawn as it
-  moves. A stage it doesn't have (no `format`, no check) isn't shown. On a swarm with a plan: the plan (see Swarm).
+  moves. A stage it doesn't have (no formatter, no check) isn't shown. On a swarm with a plan: the plan (see Swarm).
 - `a` answers a task that asks for a permission (`▲ … · a in :Sepal inbox answers`): pick one of
   the agent's options. See Permissions.
 - `x` stops a running or queued task (including preparation, formatting or checking, with every process they started; work so far is kept).
@@ -353,7 +353,7 @@ tasks. `SEPAL_DEMO_REAL=1 nvim -u tests/demo.lua` uses Claude's ACP adapter inst
 require("sepal").setup({
   cmd = { "claude-agent-acp" }, -- the agent: an ACP adapter's argv (see Agents)
   check = nil,         -- the check for tasks without a `Done when:` line, e.g. "make test"
-  format = nil,        -- shell command run on the files each agent's turn changed, before the check: "stylua" (see How it works); nil: none
+  format = nil,        -- formats the files each agent's turn changed, before the check; nil: with the formatters each repo declares (see How it works); a shell command: with it, in every repo; false: never
   retries = 1,         -- when the check fails, the agent gets its output and this many more tries (a retry that fails the same way ends them early)
   tournament = nil,    -- models for a best of n, { "opus", "sonnet" }: <c-c><c-n> runs a feat on each; a failed check runs one instead of the retry (see Best of n)
   escalate = nil,      -- a model (or an agents key or name) a feat whose check still fails after its retries reruns on once, from scratch (see Best of n)
@@ -592,12 +592,27 @@ the task's anymore. Tasks you undo or drop (`dd`, `C`) are forgotten, and it doe
    should make the smallest complete change that follows the codebase's conventions and cover new
    non-trivial logic with a small test. It shouldn't commit, push, switch branches or run the full
    check itself. It reports anything left undone or unchecked and the decisions it made.
-3. **Format**: with the `format` option set, sepal runs it in the worktree after each turn of the agent, with the
-   files the task changed added after it (`stylua` runs as `stylua ./a.lua ./b.lua`), and what it does is
-   part of the result. A file that wasn't formatted before the task is left as the agent wrote it, so
-   the diff only has the task's lines. It gets every changed file, whatever its type: for several
-   languages, use a script that picks by extension. Its exit code doesn't fail the task (a command
-   that can't run is a warning): the check decides.
+3. **Format**: after each turn of the agent sepal runs the repo's formatters in the worktree, each on the files of its
+   language the task changed, and what they do is part of the result. There's nothing to set up: a formatter runs
+   when the root of the repo declares it and it's installed (the one in `node_modules` or `.venv` first), and the
+   draft's top line names those found.
+
+   | Formatter | Declared by |
+   | --- | --- |
+   | `stylua` | `stylua.toml` |
+   | `biome`, else `prettier` | `biome.json`; `.prettierrc*`, `prettier.config.*`, `prettier` in `package.json` |
+   | `black`, else `ruff` | `[tool.black]`; `[tool.ruff.format]` in `pyproject.toml`, `[format]` in `ruff.toml` |
+   | `gofmt` | `go.mod` |
+   | `rustfmt` | `Cargo.toml` |
+   | `clang-format` | `.clang-format` |
+
+   For any other, add a line to the repo's `AGENTS.md` or `CLAUDE.md`; it replaces those found:
+   ``- Format files: `my-formatter --write` ``. It gets every changed file after it, whatever its type
+   (`my-formatter --write ./a.x ./b.y`), so it must be a command that takes files, not one for the whole repo.
+   The `format` option is the same for every repo; `format = false` turns formatting off.
+
+   A file that wasn't formatted before the task is left as the agent wrote it, so the diff only has the task's
+   lines. A formatter's exit code doesn't fail the task (one that can't run is a warning): the check decides.
 4. **Check**: sepal runs `Done when:` in the worktree itself. If it fails, the agent gets 40 lines of the output
    (cut, its first failures, then its end; all of it in `.sepal/check.log`) and `retries` more tries (a retry that fails the
    same way ends them early).
@@ -616,7 +631,7 @@ the task's anymore. Tasks you undo or drop (`dd`, `C`) are forgotten, and it doe
    that runs elsewhere can only be watched and stopped there. A damaged inbox file is kept next to the
    new one, as `….json.bad-…`.
 
-Tasks move through `queued`, `running`, `formatting` (with `format` set), `checking`, then `ready` (manual landing) or `landed`.
+Tasks move through `queued`, `running`, `formatting` (when the repo has a formatter), `checking`, then `ready` (manual landing) or `landed`.
 No diff gives `no changes`, without running the check; exhausted checks give `check failed`; agent/setup errors give `failed`;
 unsafe automatic landing gives `needs you`. Stopping gives `stopped`, undo gives `undone`.
 Questions and guides finish as `answered`; a swarm becomes `swarmed` when its tasks start.

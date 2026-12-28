@@ -81,15 +81,32 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 `check`      the check for tasks without a "Done when:" line, e.g.
              "make test". nil: those tasks aren't checked.
                                                              *sepal-format*
-`format`     shell command run in the worktree after each turn of a feat's
-             agent, before the check, with the files the task changed
-             added after it: "stylua" runs as `stylua ./a.lua ./b.lua`.
-             What it does is part of the result. A file that wasn't
-             formatted before the task is left as the agent wrote it: the
-             diff only has the task's lines. It gets every changed file,
-             whatever its type: for several languages use a script that
-             picks by extension. Its exit code doesn't fail the task (a
-             command that can't run is a warning). nil: none.
+`format`     what formats the files a feat's agent changed, in the worktree
+             after each of its turns, before the check. What it does is
+             part of the result.
+             nil: the formatters the root of the repo declares, if
+             installed (node_modules and .venv first), each on the files
+             of its language. The draft's top line names them:
+               stylua         stylua.toml
+               biome          biome.json
+               prettier       .prettierrc*, prettier.config.*, "prettier"
+                              in package.json (without biome)
+               black          [tool.black] in pyproject.toml
+               ruff           [tool.ruff.format] in pyproject.toml,
+                              [format] in ruff.toml (without black)
+               gofmt          go.mod
+               rustfmt        Cargo.toml
+               clang-format   .clang-format
+             For any other, a line in the repo's AGENTS.md or CLAUDE.md
+             replaces those: "- Format files: `my-formatter --write`". It
+             gets every changed file after it, whatever its type, so it
+             must be a command that takes files.
+             A shell command: like that line, but in every repo.
+             false: nothing is formatted.
+             A file that wasn't formatted before the task is left as the
+             agent wrote it: the diff only has the task's lines. A
+             formatter's exit code doesn't fail the task (one that can't
+             run is a warning).
 `retries`    when the check fails, the agent gets 40 lines of its output
              (cut, its first failures, then its end; all of it in
              .sepal/check.log) and this many more tries; a retry
@@ -787,7 +804,7 @@ in another can only be watched and stopped there. A damaged inbox file is kept
 next to the new one, as "….json.bad-…". Dropping
 removes the task's refs, chat and pasted images, not its landed edits.
 
-Lifecycle: queued -> running -> formatting (with `format` set) -> checking ->
+Lifecycle: queued -> running -> formatting (with a formatter) -> checking ->
 ready (manual) or landed.
 No diff: nochange ("no changes"), without running the check;
 exhausted checks: failed ("check failed");

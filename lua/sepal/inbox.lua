@@ -137,7 +137,7 @@ local function merge(root)
   local path, list, base = file(root), cache[root], bases[root]
   local st = stamp(path)
   -- the same file still has news when the nvim running a task in it died
-  if st == stamps[root] and not vim.iter(list):any(function(e) return e.owner ~= nil and e.owner ~= ME end) then return false end
+  if st == stamps[root] and not vim.iter(list):any(function(e) return e.owner ~= nil and e.owner ~= ME and not alive(e.owner) end) then return false end
   local disk = read(path)
   if not disk then return false end
   stamps[root] = st

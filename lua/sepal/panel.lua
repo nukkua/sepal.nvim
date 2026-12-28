@@ -177,7 +177,7 @@ local function card_sig(e, w, now, C, icons_sig)
   end
   return table.concat({ tostring(e.status), inbox.ago(e.time, now), tostring(e.title), w, tostring(e.attempts),
     tostring(e.check), tostring(e.checked), tostring(s and s.files), tostring(s and s.add), tostring(s and s.del),
-    tostring(e.activity), table.concat(subs, "\1"), tostring(e.why), tostring(e.error), tostring(e.summary),
+    tostring(e.activity), table.concat(subs, "\1"), tostring(e.why), tostring(e.error), tostring(e.format_left), tostring(e.summary),
     tostring(not e.summary and e.task), #(e.assumptions or {}), tostring(e.model),
     tostring(u and u.used), tostring(u and u.limit), tostring(u and u.out),
     tostring(cmd1(e.agent and e.agent.cmd or C.cmd)), tostring(require("sepal").icon(e.status, "?")),
@@ -273,6 +273,7 @@ local function card(e, w, now, C)
       row({ i .. ". ", "SepalDim" }, { m, "SepalAccent" }, { (inbox.fit(p.title, math.max(inner - dw(i .. ". " .. m), 1)):gsub("%s+$", "")), "Normal" })
     end
   end
+  if e.format_left then para(e.format_left, "SepalDim", "· ", 3) end
   if e.why then para(e.why, "SepalWarn", "", 3) end
   if e.error then para(e.error, "SepalError", "", 3) end
   -- a plan is shown as its tasks: its reply's summary would repeat it (<CR> in the inbox reads it whole)

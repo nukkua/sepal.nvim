@@ -214,7 +214,7 @@ local function stage_body(e)
   local over = at == #list
   local detail = {
     running = { (e.attempts or 0) > 0 and ("try %d/%d"):format(e.attempts + 1, (conf.retries or 0) + 1) or nil, st == "running" and e.activity or nil },
-    formatting = { e.format },
+    formatting = { e.format_left or e.format },
     checking = { e.check },
     [list[#list]] = { over and e.stat and e.stat.files > 0 and ("%s +%d −%d"):format(plural(e.stat.files, "file"), e.stat.add, e.stat.del) or nil },
   }

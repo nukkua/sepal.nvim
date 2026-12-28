@@ -613,7 +613,7 @@ the task's anymore. Tasks you undo or drop (`dd`, `C`) are forgotten, and it doe
    The `format` option is the same for every repo; `format = false` turns formatting off.
 
    A file that wasn't formatted before the task is left as the agent wrote it, so the diff only has the task's
-   lines. A formatter's exit code doesn't fail the task (one that can't run is a warning): the check decides.
+   lines; the panel, the inbox and the task's graph (`O`) say how many were. A formatter's exit code doesn't fail the task (one that can't run is a warning): the check decides.
 4. **Check**: sepal runs `Done when:` in the worktree itself. If it fails, the agent gets 40 lines of the output
    (cut, its first failures, then its end; all of it in `.sepal/check.log`) and `retries` more tries (a retry that fails the
    same way ends them early).

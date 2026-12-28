@@ -352,7 +352,7 @@ end
 local function format(e, wt)
   if not jobs[e.id] or jobs[e.id].stopped or e.next_reply or not e.stat or e.stat.files == 0 then return settle(e, wt) end
   local all = formatters.list(e.root)
-  e.format = formatters.names(all)
+  e.format, e.format_left = formatters.names(all), nil
   local tools = vim.tbl_filter(function(f) return #formatters.of(f, e.stat.paths) > 0 end, all)
   if #tools == 0 then return settle(e, wt) end
   e.status, e.activity, e.in_check = "formatting", nil, "formatting"
@@ -410,7 +410,10 @@ local function format(e, wt)
       if not ok then return back({}) end
       tool(old, function()
         git.differs_bg(wt, e.base, step(function(set)
-          back(vim.tbl_filter(function(p) return set and not set[p] end, old))
+          local clean = vim.tbl_filter(function(p) return set and not set[p] end, old)
+          local left = #old - #clean -- said, or it looks like format never ran
+          if left > 0 then e.format_left = ("format left %s alone: not formatted before the task"):format(plural(left, "file")) end
+          back(clean)
         end))
       end)
     end))

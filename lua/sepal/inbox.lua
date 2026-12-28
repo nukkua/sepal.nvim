@@ -438,6 +438,7 @@ local function details(e)
   if e.next_reply then d[#d + 1] = "↳ reply waiting for its turn to end: " .. e.next_reply:gsub("\n.*", "…") end
   if e.why then d[#d + 1] = e.why end
   if e.error then d[#d + 1] = e.error end
+  if e.format_left then d[#d + 1] = "· " .. e.format_left end
   if e.check and e.checked ~= nil then d[#d + 1] = (e.checked and "✔ " or "✘ ") .. e.check end
   if (e.status == "failed" or e.status == "needs") and e.check_out then
     for _, l in ipairs(vim.list_slice(vim.split(vim.trim(e.check_out), "\n"), 1, 3)) do d[#d + 1] = "│ " .. l end

@@ -104,7 +104,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              A shell command: like that line, but in every repo.
              false: nothing is formatted.
              A file that wasn't formatted before the task is left as the
-             agent wrote it: the diff only has the task's lines. A
+             agent wrote it: the diff only has the task's lines. The
+             panel, the inbox and the task's graph say how many were. A
              formatter's exit code doesn't fail the task (one that can't
              run is a warning).
 `retries`    when the check fails, the agent gets 40 lines of its output

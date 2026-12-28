@@ -4072,6 +4072,12 @@ test("format runs on the files a turn changed, not on those that weren't formatt
   eq({ e.status, e.in_check, e.attempts }, { "landed", nil, 1 }, table.concat(got, "\n"))
   eq({ file("OLD.txt"), file("a.txt"), file("-n.txt") }, { "ONE\nTWO\nTHREE\n", before .. "mine\n", "NEW\n" })
   assert(not (read(T .. "/formatted") or ""):find("link", 1, true), "a symlink was formatted")
+  eq(e.format_left, "format left 1 file alone: not formatted before the task") -- a.txt
+  local b = agent.graph(e)
+  assert(table.concat(vim.api.nvim_buf_get_lines(b, 0, -1, false), "\n"):find("format left 1 file alone", 1, true), "the graph doesn't say it")
+  vim.cmd("normal q")
+  inbox.open(work)
+  assert(table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n"):find("format left 1 file alone", 1, true), "the inbox doesn't say it")
   local pr = prompts()
   assert(pr:find("on the files you changed when you end: don't format them yourself", 1, true) and pr:find("read one again before you edit it", 1, true), pr)
   os.remove(T .. "/formatted")

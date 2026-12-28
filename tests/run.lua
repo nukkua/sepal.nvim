@@ -3293,7 +3293,7 @@ end)
 
 test("a verify's prompt leaves out a diff that is too big or isn't UTF-8", function()
   local function commit(cmd)
-    sh(cmd .. " && git add -A && git commit -qm x")
+    sh(cmd .. " && git add -A && git -c user.name=t -c user.email=t@t commit -qm x")
     return vim.trim(sh("git rev-parse HEAD").stdout)
   end
   local a = vim.trim(sh("git rev-parse HEAD").stdout)
@@ -3993,7 +3993,7 @@ test("format runs on the files a turn changed, not on those that weren't formatt
   -- a "formatter": upper case. OLD.txt was formatted before the task, a.txt wasn't
   put("OLD.txt", "ONE\n")
   local head = vim.trim(sh("git rev-parse HEAD").stdout)
-  sh("git add OLD.txt && git commit -qm old")
+  sh("git add OLD.txt && git -c user.name=t -c user.email=t@t commit -qm old")
   sepal.config().format = [[f() { for x; do echo "$x" >> "$SEPAL_T/formatted"; tr a-z A-Z < "$x" > "$x.tmp" && cat "$x.tmp" > "$x"; rm "$x.tmp"; done; return 1; }; f]]
   vim.env.SEPAL_EDIT = "echo two >> OLD.txt; echo mine >> a.txt; echo new > ./-n.txt; git rm -q --cached a.txt; ln -s a.txt link"
   vim.env.SEPAL_FIX = "echo three >> OLD.txt"

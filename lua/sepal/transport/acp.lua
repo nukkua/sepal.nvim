@@ -143,17 +143,25 @@ function M.start(o)
   local turns, cancelled = 0, false -- text outside a turn (an adapter's banner) is no reply
   local settle -- after a new session: called on each update until the adapter's startup ones stop
   local rpc, why
-  local file, usage, quota = counted(agent) and vim.fn.tempname() or nil, nil, nil
+  local is_claude = claude(agent)
+  local file, usage, quota, last_left = counted(agent) and vim.fn.tempname() or nil, nil, nil, nil
   -- Only sepal can account for the workers it starts. Task is the old name of Claude's Agent tool. The others do nothing
   -- in a session that ends with its turn, works alone and shows no findings list: their schemas were 3200 tokens a turn (2026-12)
-  local meta = claude(agent) and { claudeCode = { options = {
+  local meta = is_claude and { claudeCode = { options = {
     disallowedTools = { "Agent", "Task", "ScheduleWakeup", "ReportFindings", "ListAgents", "SendMessage" }, settings = file and hooks(file),
   } } } or nil
-  local function tell() if file then pcall(vim.fn.writefile, { left(usage, quota) }, file) end end
-  local cwd, opened, opener = o.cwd -- the session's cwd: open() gives it on a warm start (o.spawn, o.cwd nil)
+  local function tell()
+    if not file then return end
+    local s = left(usage, quota)
+    if s == last_left then return end
+    last_left = s
+    pcall(vim.fn.writefile, { s }, file)
+  end
+  local cwd, no_mcp, opened, opener = o.cwd, o.no_mcp -- the session's cwd: open() gives it on a warm start (o.spawn, o.cwd nil)
   -- session/new or session/load on a cwd, once there is one and initialize is answered
-  local function open(at)
+  local function open(at, skip_mcp)
     cwd = at or cwd
+    if skip_mcp ~= nil then no_mcp = skip_mcp end
     if opened or not cwd or not opener then return end
     opened = true
     opener()
@@ -203,7 +211,7 @@ function M.start(o)
       elseif method == "quota/status_update" and type(params) == "table" then
         quota = params
         tell()
-        if claude(agent) then emit(limits(params)) end
+        if is_claude then emit(limits(params)) end
       end
     end,
     on_request = function(method, params, reply)
@@ -402,7 +410,7 @@ function M.start(o)
     end
     local caps = type(init.agentCapabilities) == "table" and init.agentCapabilities or {}
     local function fresh()
-      rpc.request("session/new", { cwd = cwd, mcpServers = M.servers(cwd, o.delegate, o.no_mcp or bare), _meta = meta }, function(r, e)
+      rpc.request("session/new", { cwd = cwd, mcpServers = M.servers(cwd, o.delegate, no_mcp or bare), _meta = meta }, function(r, e)
         if e or type(r) ~= "table" or not r.sessionId then return fail("no session: " .. tostring(e and e.message)) end
         session(r)
       end)
@@ -410,7 +418,7 @@ function M.start(o)
     opener = function()
       if o.resume and caps.loadSession then
         sid, loading = o.resume, true
-        return rpc.request("session/load", { sessionId = o.resume, cwd = cwd, mcpServers = M.servers(cwd, o.delegate, bare), _meta = meta }, function(r, e)
+        return rpc.request("session/load", { sessionId = o.resume, cwd = cwd, mcpServers = M.servers(cwd, o.delegate, no_mcp or bare), _meta = meta }, function(r, e)
           loading = false
           -- a session it can't load is gone on its side: start over (the task is sent again)
           if e then sid = nil; return fresh() end

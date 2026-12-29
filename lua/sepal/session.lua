@@ -90,7 +90,7 @@ local function plural(n, word) return ("%d %s%s"):format(n, word, n == 1 and "" 
 -- first error) with the two after each: the agent fixes from them instead of searching the log
 local FAILS = { "fail", "error", "panic", "exception", "traceback", "assert", "not ok", "✘", "✗" }
 local function tail(s, n)
-  s = vim.trim((s or ""):gsub("\27%[[%d;?]*%a", ""))
+  s = vim.trim((s or ""):gsub("\27%[[%d;?]*%a", ""):gsub("\r\n", "\n"):gsub("[^\n]*\r", ""))
   local folded, prev, run_count = {}, nil, 0 -- a run of the same line (noise, a progress bar) is one line: "line (×N)"
   for l in (s .. "\n"):gmatch("([^\n]*)\n") do
     if l == prev then run_count = run_count + 1
@@ -105,8 +105,11 @@ local function tail(s, n)
     local out, kept, last = {}, 0, 0
     for i = 1, #folded - n do
       if kept >= n / 2 then break end
-      local l = folded[i]:lower()
-      if vim.iter(FAILS):any(function(w) return l:find(w, 1, true) end) then
+      local l, failed = folded[i]:lower(), false
+      for _, w in ipairs(FAILS) do
+        if l:find(w, 1, true) then failed = true; break end
+      end
+      if failed then
         for k = math.max(i, last + 1), math.min(i + 2, #folded - n) do
           if k > last + 1 and last > 0 then out[#out + 1] = "…" end
           out[#out + 1], kept, last = folded[k], kept + 1, k
@@ -571,6 +574,8 @@ run = function(e, prompt, wt, context)
       M.stop(e)
     end
   end
+  local wt_slash, wt_pat, home_pat = vim.pesc(wt .. "/"), vim.pesc(wt), vim.pesc(vim.env.HOME or "\0")
+  local dir_pats = {}
   local function event(ev)
     if over then return end
     local t = ev.type
@@ -598,7 +603,7 @@ run = function(e, prompt, wt, context)
       chat.add(e.id, (thinking and "" or "> ") .. ev.text:gsub("\n", "\n> "))
       thinking = true
     elseif t == "tool" then
-      local was, title = e.activity, tostring(ev.title):gsub(vim.pesc(wt .. "/"), ""):gsub(vim.pesc(wt), "."):gsub(vim.pesc(vim.env.HOME or "\0"), "~")
+      local was, title = e.activity, tostring(ev.title):gsub(wt_slash, ""):gsub(wt_pat, "."):gsub(home_pat, "~")
       -- a bare tool name ("Terminal", "bash") says less than what it does
       e.activity = not title:find("%s") and ((ev.kind == "execute" or title == "devin_sidekick") and whim(was) or VERB[ev.kind]) or title
       -- in the chat once it's over: its first title is often only the tool's name ("bash")
@@ -679,7 +684,9 @@ run = function(e, prompt, wt, context)
         elseif ev.type == "quota" then event(ev)
         elseif ev.type == "tool" and not j.asking then
           local was = e.activity
-          e.activity = "subagent: " .. ev.title:gsub(vim.pesc(dir .. "/"), "")
+          local dp = dir_pats[dir]
+          if not dp then dp = vim.pesc(dir .. "/"); dir_pats[dir] = dp end
+          e.activity = "subagent: " .. ev.title:gsub(dp, "")
           if e.activity ~= was then inbox.render_soon() end
         end
       end })
@@ -690,7 +697,7 @@ run = function(e, prompt, wt, context)
     for _, ev in ipairs(j.events or {}) do event(ev) end
     j.events = nil
     if over then return end -- it failed while its worktree was made: finish said why
-    h.open(wt) -- its session, now that the worktree is there and prepared
+    h.open(wt, context ~= nil) -- its session, now that the worktree is there and prepared
   else
     h, err = require("sepal.transport").start(transport(e), { cwd = wt, agent = agent_of(e), model = model_name(e), readonly = ro,
       resume = e.session, delegate = j.socket, no_mcp = context ~= nil, on_event = event })
@@ -779,10 +786,11 @@ local function launch(e, prompt, from, warmed)
     jobs[e.id] = { btw = true, t0 = vim.uv.now() }
     e.status = "running"
     inbox.changed(e)
-    -- Only a fresh question. Wait to start its adapter if the lookup could replace the MCP server (pi gets it at spawn).
+    -- Only a fresh question. pi-acp reads SEPAL_MCP at spawn so it waits for the lookup; other ACP adapters warm-start now.
     local name = e.kind == "btw" and not e.session and transport(e) == "acp" and not vim.env.SEPAL_MCP_TOOLS
       and not (agent_of(e).env or {}).SEPAL_MCP_TOOLS and require("sepal.context").name(e.task)
-    if not name then warm(e) end
+    local pi = name and vim.fs.basename(require("sepal.transport").argv(agent_of(e).cmd)[1] or "") == "pi-acp"
+    if not pi then warm(e) end
     -- in a throwaway worktree of your work tree: whatever the agent does, your repo stays as it is
     local wt = wtdir(e)
     if vim.uv.fs_stat(wt) then git.remove_worktree(e.root, wt) end
@@ -887,13 +895,13 @@ local function queued(e)
 end
 
 -- a new entry for text in root's inbox (see M.start for the rest)
-local function entry(text, root, land, kind, agent)
+local function entry(text, root, land, kind, agent, fmt)
   local check, title = M.parse(text)
   local btw = kind == "btw" or kind == "guide"
   -- a question has nothing to check (nor the check option); a swarm's is its tasks'
   local e = { id = os.date("%Y%m%d-%H%M%S") .. ("-%04x"):format(vim.uv.hrtime() % 0x10000), root = root, title = title,
     task = text, check = not btw and (check or C().check) or nil, time = os.time(),
-    format = not readonly(kind) and formatters.names(formatters.list(root)) or nil,
+    format = not readonly(kind) and (fmt ~= nil and fmt or formatters.names(formatters.list(root))) or nil,
     status = not readonly(kind) and full() and "queued" or "running",
     attempts = 0, land = land, kind = (readonly(kind) or kind == "auto") and kind or nil }
   while inbox.find(root, e.id) do e.id = e.id:sub(1, -5) .. ("%04x"):format((tonumber(e.id:sub(-4), 16) + 1) % 0x10000) end -- several at once
@@ -995,10 +1003,10 @@ function M.start_many(specs, cwd, land, on_fail)
   if not root then return nil, "not in a git repository: a task runs in a git worktree" end
   if #specs == 0 then return nil, "no tasks to start" end
   warn_unsaved(root)
-  local es = {}
+  local es, fmt = {}, formatters.names(formatters.list(root)) or false
   inbox.batch(function()
     for i = #specs, 1, -1 do -- the inbox is newest first: the first task on top
-      es[i] = entry(specs[i].text, root, land, nil, specs[i].agent)
+      es[i] = entry(specs[i].text, root, land, nil, specs[i].agent, fmt or nil)
       jobs[es[i].id] = {}
       if es[i].status ~= "queued" then warm(es[i]) end
     end

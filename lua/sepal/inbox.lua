@@ -137,7 +137,13 @@ local function merge(root)
   local path, list, base = file(root), cache[root], bases[root]
   local st = stamp(path)
   -- the same file still has news when the nvim running a task in it died
-  if st == stamps[root] and not vim.iter(list):any(function(e) return e.owner ~= nil and e.owner ~= ME and not alive(e.owner) end) then return false end
+  if st == stamps[root] then
+    local dead = false
+    for _, e in ipairs(list) do
+      if e.owner ~= nil and e.owner ~= ME and not alive(e.owner) then dead = true; break end
+    end
+    if not dead then return false end
+  end
   local disk = read(path)
   if not disk then return false end
   stamps[root] = st
@@ -452,7 +458,12 @@ local function details(e)
   for _, c in ipairs(e.conflicts or {}) do d[#d + 1] = "conflict markers in " .. c end
   for _, f in ipairs(e.stat and e.stat.list or {}) do d[#d + 1] = "  " .. f end
   -- an error or a note can span lines, a buffer line can't
-  return vim.iter(d):map(function(l) return vim.split(l, "\n", { plain = true }) end):flatten():totable()
+  local out = {}
+  for _, l in ipairs(d) do
+    if l:find("\n", 1, true) then vim.list_extend(out, vim.split(l, "\n", { plain = true }))
+    else out[#out + 1] = l end
+  end
+  return out
 end
 
 local opened = {} -- task id -> whether its fold was open at the last redraw: tasks start folded, swarms open

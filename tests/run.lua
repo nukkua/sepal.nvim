@@ -951,6 +951,13 @@ test("a retry that fails the same way ends the retries early", function()
   eq(vim.trim(e.check_out), "noise (×3)") -- the run of the same line folded
   eq(got[#got], { "✘ same noise: `printf 'noise\\nnoise\\nnoise\\n'; exit 1` fails the same way after 2 tries · :Sepal inbox", vim.log.levels.WARN })
   eq(select(2, acp():gsub("session/prompt", "")), 2)
+  -- carriage-return progress frames keep only what overwrote them before folding
+  reset()
+  sepal.config().retries = 0
+  vim.env.SEPAL_EDIT = [[echo broken2 > a.txt]]
+  notified(function() send({ "Goal: cr noise", "Done when: printf '10%%\\r50%%\\rdone\\n'; exit 1" }); idle() end)
+  sepal.config().retries = 1
+  eq(vim.trim(newest().check_out), "done")
 end)
 
 test("a long check output goes to .sepal/check.log", function()
@@ -3726,7 +3733,7 @@ test("a fresh ACP btw gets a short symbol lookup instead of the server, otherwis
   put("src.lua", "local function load_item() end\nlocal function caller() load_item() end\n")
   put("large.txt", ("filler\n"):rep(24000))
   local e = start(question, "btw")
-  eq({ e.status, e.task, read(T .. "/mcp") }, { "answered", question, nil }, prompts())
+  eq({ e.status, e.task, read(T .. "/mcp"), vim.trim(read(T .. "/startup") or "") }, { "answered", question, nil, work }, prompts()) -- warm-started while lookup ran, still no MCP
   assert(prompts():find("Context: find_symbol load_item", 1, true) and prompts():find("src.lua:2", 1, true), prompts())
   eq(prompts():find("Prefer the sepal tools", 1, true), nil)
   reset()
@@ -5064,6 +5071,18 @@ test("mcp: source lines an answer showed come back as a line from any tool, in f
   eq(text("get_definition", { name = "tiny other" }):match("[^\n]+$"), "… the answer is full: ask again for: other")
   mcp.TOTAL = total
   eq(text("outline_file", { path = "g.lua:2-32" }), "g.lua:2-32\n" .. lines(1, 31))
+  -- short-file outline records its lines too, so a follow-up get_definition folds them; a truncated call keeps earlier memory
+  l[1] = "local function shortfn()"
+  vim.fn.writefile(l, dir .. "/short.lua")
+  assert(text("outline_file", { path = "short.lua" }):find("short: all of it", 1, true))
+  l[1] = "local function bigfn()"
+  vim.fn.writefile(l, dir .. "/big.lua")
+  local bytes = mcp.BYTES
+  mcp.BYTES = 100
+  local cut_res = text("get_definition", { name = "bigfn" })
+  mcp.BYTES = bytes
+  assert(cut_res:find("cut at 100 bytes", 1, true), cut_res)
+  eq(text("get_definition", { name = "shortfn" }), "short.lua:1-31\n… 1-31" .. note)
   mcp.cwd = was
 end)
 

@@ -169,7 +169,7 @@ local function who(e, C)
 end
 M.who = who -- the graph's planner box shows it too
 -- everything card reads of e, as a string: the cache key for its rows
-local function card_sig(e, w, now, C, icons_sig)
+local function card_sig(e, w, now, C, icons_sig, sepal)
   local s, subs, u = e.stat, {}, e.usage
   if e.status == "planned" then
     for _, p in ipairs(e.plan or {}) do subs[#subs + 1] = tostring(p.model) .. "\2" .. tostring(p.title) end
@@ -179,7 +179,7 @@ local function card_sig(e, w, now, C, icons_sig)
     tostring(e.activity), table.concat(subs, "\1"), tostring(e.why), tostring(e.error), tostring(e.format_left), tostring(e.summary),
     tostring(not e.summary and e.task), #(e.assumptions or {}), tostring(e.model),
     tostring(u and u.used), tostring(u and u.limit), tostring(u and u.out),
-    tostring(cmd1(e.agent and e.agent.cmd or C.cmd)), tostring(require("sepal").icon(e.status, "?")),
+    tostring(cmd1(e.agent and e.agent.cmd or C.cmd)), tostring(sepal.icon(e.status, "?")),
     tostring(C.retries), tostring(C.sakura), icons_sig, tostring(e.cost), tostring(e.duration) }, "\0")
 end
 
@@ -222,10 +222,10 @@ end
 
 -- a task as rows of { text, hl } chunks: its icon hangs at the margin in its status's color, the
 -- rest is indented under its title (rows are cached whole by card_sig)
-local function card(e, w, now, C)
+local function card(e, w, now, C, sepal, agent)
   local st = inbox.STATUS[e.status] or { "?", e.status, "Normal" }
   local live = inbox.LIVE[e.status]
-  local icon = live and inbox.spin() or require("sepal").icon(e.status, st[1])
+  local icon = live and inbox.spin() or sepal.icon(e.status, st[1])
   local age = inbox.ago(e.time, now)
   local inner = w - 2
   local out = {
@@ -238,7 +238,7 @@ local function card(e, w, now, C)
   row({ l, hl }, { (inbox.fit(" " .. name, inner - dw(l)):gsub("%s+$", "")), "SepalDim" })
   -- status · try · check
   local meta = { { e.status == "swarmed" and "swarmer" or st[2], st[3], shimmer = live } }
-  local hint = require("sepal.agent").asking(e) and "waiting on you · o to answer" or inbox.foreign(e) and "in another Neovim" or HINT[e.status]
+  local hint = agent.asking(e) and "waiting on you · o to answer" or inbox.foreign(e) and "in another Neovim" or HINT[e.status]
   if hint then meta[#meta + 1] = { "  " .. hint, "SepalDim" } end
   local function add(t, hl) meta[#meta + 1] = { " · ", "SepalDim" }; meta[#meta + 1] = { t, hl or "SepalDim" } end
   if (e.attempts or 0) > 0 then add(("try %d/%d"):format(e.attempts + 1, (C.retries or 0) + 1)) end
@@ -340,7 +340,8 @@ function M.render()
   local root = vim.b[b].sepal_panel
   local list = inbox.list(root)
   local width = vim.api.nvim_win_get_width(w) - 1
-  local now, C = os.time(), require("sepal").config()
+  local now, sepal, agent = os.time(), require("sepal"), require("sepal.agent")
+  local C = sepal.config()
   local icons_sig = ""
   if next(C.icons or {}) then
     local names = {}
@@ -350,7 +351,7 @@ function M.render()
     for _, k in ipairs(names) do parts[#parts + 1] = k .. "=" .. C.icons[k] end
     icons_sig = table.concat(parts, "\1")
   end
-  local title = require("sepal").icon("landed", "◆") .. " sepal"
+  local title = sepal.icon("landed", "◆") .. " sepal"
   local repo = vim.fs.basename(root)
   local gap = width - 2 - dw(title) - dw(repo)
   local header = { gap >= 1
@@ -414,8 +415,8 @@ function M.render()
   for _, e in ipairs(list) do
     if not owned[e.id] then
       all_rows[#all_rows + 1] = EMPTY_ROW
-      local sig = card_sig(e, width - 1, now, C, icons_sig)
-      local baked = (prev and prev.cards[sig]) or cards[sig] or card(e, width - 1, now, C)
+      local sig = card_sig(e, width - 1, now, C, icons_sig, sepal)
+      local baked = (prev and prev.cards[sig]) or cards[sig] or card(e, width - 1, now, C, sepal, agent)
       cards[sig] = baked
       for _, r in ipairs(baked) do
         all_rows[#all_rows + 1] = r

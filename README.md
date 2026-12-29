@@ -227,7 +227,8 @@ a feat: a draft with the question and the answer under `Asked:`/`Answer:` as con
 you write the `Goal:` and send it. The draft keeps the btw's agent; `<c-c><c-a>` picks another model.
 
 For a new ACP question naming a symbol like `load_item`, `fooBar` or `run()`, sepal tries `find_symbol`
-locally on the snapshot. If the result fits in 2,400 bytes, it sends those source lines with the question
+locally on the snapshot. If the result fits in 2,400 bytes, it sends those source lines (plus the function's
+body when there is a single short multi-line definition and both fit in 3,200 bytes) with the question
 instead of attaching its MCP server for that turn. The agent still has its own tools. A miss, a long
 result or a timeout keeps the usual tools. An existing `Context:` section, `$SEPAL_MCP_TOOLS` or a
 small repo skips this shortcut. Edits and follow-ups are unchanged.
@@ -444,9 +445,8 @@ dropped).
   Follow `… more` from `find_symbol` with `search_code` and the given `path:<line>`. If not all matches were examined, the tools say so.
   A cut list puts the files the session asked about first, tests and docs
   last; an answer unchanged since its last time is a line instead, so are source lines another answer showed, one that changed a little its diff, and either in full when asked once more; a miss names
-  what is near it (the file elsewhere, the names like it; a name defined outside `path`: its uses there, or its only definition). A repo with 150 KB of text or less skips these search tools, not `delegate`: a grep is as cheap there
-  (`$SEPAL_MCP_TOOLS` offers those it names anyway). In feat and auto, only a task set to Opus skips the search tools by default
-  (auto keeps `delegate`). Opus edits used fewer tokens without them. `$SEPAL_MCP_TOOLS` overrides this too.
+  what is near it (the file elsewhere, the names like it; a name defined outside `path`: its code uses there, or up to two definitions). A repo with 150 KB of text or less skips these search tools, not `delegate`: a grep is as cheap there
+  (`$SEPAL_MCP_TOOLS` offers those it names anyway). By default, search tools are attached only on read-only runs (`btw`, `guide`, `orchestrate`, omitting `review_changes`), where they cut tokens across Claude, Pi and Antigravity; `feat` and `auto` edits skip them (`auto` keeps `delegate`), because every model measured edited on fewer tokens without them. `$SEPAL_MCP_TOOLS` overrides this too.
   pi never starts a session's servers (`pi-acp` passes them on unread), so sepal runs pi through its
   own wrapper (`pi/pi`, a shim around `$PI_ACP_PI_COMMAND` or `pi`) whose extension registers it.
   The panel shows its tool calls, its `usage_update`s fill

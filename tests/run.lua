@@ -3736,6 +3736,10 @@ test("a fresh ACP btw gets a short symbol lookup instead of the server, otherwis
   eq({ e.status, e.task, read(T .. "/mcp"), vim.trim(read(T .. "/startup") or "") }, { "answered", question, nil, work }, prompts()) -- warm-started while lookup ran, still no MCP
   assert(prompts():find("Context: find_symbol load_item", 1, true) and prompts():find("src.lua:2", 1, true), prompts())
   eq(prompts():find("Prefer the sepal tools", 1, true), nil)
+  -- a single short multi-line definition is included alongside its uses so behavior questions need no read turn
+  put("multi.lua", "local function check_tries(n)\n  if n >= 2 then return nil end\n  return n + 1\nend\nlocal x = check_tries(0)\n")
+  local ctx = context.find(work, "check_tries") or ""
+  assert(ctx:find("defined:\nmulti.lua:1:", 1, true) and ctx:find("if n >= 2 then return nil end", 1, true), ctx)
   reset()
   start(question, "btw", vim.tbl_extend("force", ACP, { env = { SEPAL_MCP_TOOLS = "search_code" } }))
   eq({ vim.trim(read(T .. "/mcp") or ""), prompts():find("Context: find_symbol", 1, true) }, { "sepal", nil })
@@ -4432,25 +4436,27 @@ test("a feat's notes say how much to test and how long it has", function()
   eq(ok, true)
 end)
 
-test("only Opus edits skip search tools and their prompt, unless $SEPAL_MCP_TOOLS names them", function()
+test("edits skip search tools and their prompt, read-only runs keep read tools only, unless $SEPAL_MCP_TOOLS names them", function()
   local acp, notes = require("sepal.transport.acp"), require("sepal.contract").notes
-  local function told(kind, model, env)
-    return notes({ kind = kind, agent = { cmd = { "claude-agent-acp" }, model = model, env = env } }):find("Prefer the sepal tools", 1, true) ~= nil
+  local function told(kind, model, env, cmd)
+    return notes({ kind = kind, agent = { cmd = cmd or { "claude-agent-acp" }, model = model, env = env } }):find("Prefer the sepal tools", 1, true) ~= nil
   end
   eq({ told(nil, "opus"), told("auto", "anthropic/Claude-Opus-5-6:high"), told(nil, "fable"), told("auto", "helium:low"), told(nil) },
-    { false, false, true, true, true })
-  eq({ told("btw", "opus"), told("orchestrate"), told(nil, "opus", { SEPAL_MCP_TOOLS = "search_code" }) }, { true, true, true })
+    { false, false, false, false, false })
+  eq({ told("btw", "opus"), told("guide", "sonnet"), told("orchestrate"), told(nil, "opus", { SEPAL_MCP_TOOLS = "search_code" }) },
+    { true, true, true, true })
+  assert(notes({ kind = "btw", agent = { cmd = { "agy", "acp" } } }):find("skip schema files", 1, true))
+  eq(notes({ kind = "btw", agent = { cmd = { "claude-agent-acp" } } }):find("review_changes", 1, true), nil)
+  assert(notes({ kind = nil, agent = { cmd = { "claude-agent-acp" }, env = { SEPAL_MCP_TOOLS = "review_changes" } } }):find("review_changes", 1, true))
   eq(acp.servers(work, nil, true), {})
   eq(acp.servers(work, "/s", true)[1].env[3], { name = "SEPAL_MCP_TOOLS", value = "delegate" })
+  eq(acp.servers(work, nil, false, true)[1].env[2], { name = "SEPAL_MCP_READONLY", value = "1" })
   clean(); reset()
-  local models = sepal.config().models
-  sepal.config().models = { implement = "opus" }
-  start("Goal: anything")
+  start("Goal: anything", nil, vim.tbl_extend("force", ACP, { model = "deepseek" }))
   eq(read(T .. "/mcp"), nil)
   eq(prompts():find("Prefer the sepal tools", 1, true), nil)
   reset()
-  start("Goal: anything", nil, vim.tbl_extend("force", ACP, { model = "deepseek" }))
-  sepal.config().models = models
+  start("Goal: anything", nil, vim.tbl_extend("force", ACP, { env = { SEPAL_MCP_TOOLS = "search_code" } }))
   eq(vim.trim(read(T .. "/mcp") or ""), "sepal")
   assert(prompts():find("Prefer the sepal tools", 1, true))
   clean(); reset()
@@ -5301,6 +5307,17 @@ test("mcp tools/list: every listed tool called, its filters, strict arguments, c
   local narrowed, only = serve(work, { SEPAL_MCP_TOOLS = "find_symbol" }, calls({ "find_symbol", "outline_file" }, {}))
   eq({ only, narrowed[0].result.instructions:find("outline", 1, true), narrowed[12].error.message }, { { "find_symbol" }, nil, "no such tool: outline_file" })
   eq(narrowed[11].result.content[1].text:sub(1, #CASES.find_symbol[2]), CASES.find_symbol[2])
+  -- read-only: drops edit-only review_changes while keeping all four read tools
+  local ro_got, ro_list = serve(work, { SEPAL_MCP_READONLY = "1" }, calls({ "review_changes" }, {}))
+  eq({ ro_list, ro_got[0].result.instructions:find("review_changes", 1, true), ro_got[11].error.message },
+    { { "outline_file", "find_symbol", "get_definition", "search_code" }, nil, "no such tool: review_changes" })
+  -- table-member function gets its field name, not the enclosing table's
+  sh("printf 'M._t = { a = 1, reset = function()\\n  x = x + 1\\nend }\\n' > tbl.lua && git add tbl.lua")
+  local tbl_res = serve(work, { SEPAL_MCP_READONLY = "1" }, {
+    { jsonrpc = "2.0", id = 6, method = "tools/call", params = { name = "search_code", arguments = { pattern = "x \\+ 1", path = "tbl.lua" } } },
+  })
+  eq(tbl_res[6].result.content[1].text, "tbl.lua:2 in reset (1-3): x = x + 1")
+  sh("git rm -qf tbl.lua")
   -- $SEPAL_MCP_PROFILE: a line per call there; names past 8 a call are named, not dropped
   local nine = serve(work, { SEPAL_MCP_PROFILE = T .. "/profile" }, { { jsonrpc = "2.0", id = 5, method = "tools/call",
     params = { name = "find_symbol", arguments = { name = "a b c d e f g h greet" } } } })

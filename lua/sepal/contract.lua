@@ -177,13 +177,16 @@ Answer in exactly this form (markdown):
 ## Open decisions
 - **<decision>:** <options> — *Recommended: X, because <reason>.*]]
 
--- an ACP agent has sepal's MCP tools (sepal.transport.mcp); unasked, it never calls them (haiku, 2026-12)
+-- an ACP agent has sepal's MCP tools (sepal.transport.mcp); unasked, it never calls them (haiku, 2026-12).
+-- Inline parameter shapes keep agy from spending an entire turn reading its lazy schema .json files.
 local function tools(e)
-  local session = require("sepal.session")
-  return session.transport(e) == "acp" and not require("sepal.transport.acp").bare(e.agent or {}, M.readonly(e.kind), session.model_name(e))
-    and " Prefer the sepal tools, if you have them, to a grep and reading whole files: get_definition to read a name (no search first),"
-      .. " find_symbol for who uses it, search_code for other text, outline_file for a directory, a long file or line ranges;"
-      .. " several names, paths or ranges in one call. review_changes finds the uses left of a changed signature or a removed name." or ""
+  local session, acp, ro = require("sepal.session"), require("sepal.transport.acp"), M.readonly(e.kind)
+  if session.transport(e) ~= "acp" or acp.bare(e.agent or {}, ro, session.model_name(e)) then return "" end
+  local direct = acp.is_agy(e.agent or {}) and "call directly, skip schema files; " or ""
+  return " Prefer the sepal tools (" .. direct .. "batch space-separated names/paths) to grep and reading whole files:"
+    .. " get_definition({name,path?,callers?}) reads source+callers (no search first), find_symbol({name,path?,code?}) lists uses,"
+    .. " search_code({pattern,path?,code?,context?}) greps with fn, outline_file({path}) maps dir/file or file:a-b."
+    .. (ro and "" or " review_changes({path?,base?}) checks leftover uses.")
 end
 
 -- what sepal tells the agent besides the task; again: its chat already has them (a reply, a resume)
@@ -193,7 +196,10 @@ function M.notes(e, again, no_mcp)
     return table.concat({ "", "---", "How to answer this (from sepal, not part of the question):",
       "- " .. SOLO .. " A question, not a change: answer from the code as it is now. Read what you need; don't edit files or ask to." .. (no_mcp and "" or tools(e)) }, "\n")
   end
-  if e.kind == "guide" then return GUIDE end
+  if e.kind == "guide" then
+    local t = not no_mcp and tools(e) or ""
+    return t ~= "" and GUIDE .. "\n" .. vim.trim(t) or GUIDE
+  end
   if e.kind == "orchestrate" then
     local models = sepal().plan_models()
     return table.concat({ "", "---", "How to plan this (from sepal, not part of the task):",

@@ -1,8 +1,29 @@
 # Does sepal's MCP halve the cost?
 
-Not overall. For a question naming a symbol, a short local lookup can save the agent a turn. For edits, only Opus skips search tools by default.
+Not on edits — every model measured (Claude, Pi DeepSeek/Astra, Antigravity Helium) edits on fewer tokens with its own tools, so search tools are now read-only by default (`btw`, `guide`, `orchestrate`). On reading, trimming tool schemas, dropping `review_changes` on read-only runs, giving Antigravity inline parameter signatures so it skips its lazy schema-reading turn, and appending a single short definition body in `context.lua` cut tokens across every configured agent.
 
-## DeepSeek and Helium edits
+## All configured agents (Dec 29)
+
+Ten reading tasks on sepal `28a8eac` (the nine questions from `tests/mcp_agents.lua` plus a multi-file `land` trace `flow`; `helium-high` and `neon-high` on the five non-trivial ones `message,error,agy,behavior,callers`). Claude ran `claude -p --effort medium`, Pi ran `pi/pi --mode json --thinking high --exclude-tools edit,write` (with `ffgrep`/`fffind` available in both arms), Antigravity ran `agy acp` (cumulative context across turns, since ACP reports context per turn).
+
+| Agent | Tasks | Right (none / mcp / rule) | Tokens, none | Tokens, mcp | Tokens, rule | mcp vs none | rule vs none |
+|---|---:|---|---:|---:|---:|---:|---:|
+| Sonnet 5.6 (`claude`) | 10 | 10 / 10 / 10 | 247,631 | 257,597 | 179,343 | +4.0% | −27.6% |
+| Opus 5.6 (`claude`) | 10 | 10 / 10 / 10 | 247,371 | 226,154 | 173,984 | −8.6% | −29.7% |
+| DeepSeek (`pi`) | 10 | 10 / 10 / 10 | 248,498 | 205,591 | 193,418 | −17.3% | −22.2% |
+| GPT Astra (`pi`) | 10 | 10 / 10 / 10 | 197,582 | 143,055 | 122,202 | −27.6% | −38.2% |
+| Helium Low (`agy`) | 10 | 10 / 10 / 9 | 684,096 | 393,583 | 289,700 | −42.5% | −57.7% |
+| Neon Med (`agy`) | 10 | 10 / 10 / 10 | 1,004,960* | 462,145 | 468,277 | −54.0% | −53.4% |
+| Helium High (`agy`) | 5 | 4 / 5 / 5 | 401,810 | 212,886 | 192,618 | −47.0% | −52.1% |
+| Neon High (`agy`) | 5 | 5 / 5 / 5 | 450,416 | 261,507 | 192,446 | −41.9% | −57.3% |
+
+\*Excludes one `sites` outlier on `neon-med` `none` (1.51M tokens when sandboxed `rg` fell back to reading 41 files); including it, `none` was 2.21M.
+
+First-turn schema overhead fell from +1,207 to +909 tokens/turn on Claude Sonnet (−25%), +825 to +586 on Pi DeepSeek (−29%), and +559 to +356 on Pi Astra (−36%). On Antigravity, inline parameter signatures in `contract.lua` eliminated the entire ~15k-token lazy `.json` schema-reading turn (dropping 5-task `mcp` totals from 212k→164k on Helium Low and 270k→203k on Neon Med).
+
+On edits (`default`, `rename`), every agent spent more tokens with MCP search tools: Sonnet +36.6% (89.5k vs 65.5k), DeepSeek +18.4% (79.8k vs 67.4k), Astra +9.6% (53.3k vs 48.7k), Helium Low +50.7% (235.7k vs 156.4k). Search tools are therefore skipped on edits by default unless `$SEPAL_MCP_TOOLS` overrides.
+
+## DeepSeek and Helium edits (earlier)
 
 One pair per ordinary edit from `tests/mcp_agents.lua` on `28a8eac`, fresh clones, solo, without vs with the five search tools and their prompt. Pi ran `mistral/deepseek-v4-1-flash-1017` in JSON mode, `agy acp` ran `helium:low`. Same checks in both arms. Time is elapsed seconds, excluding the check.
 

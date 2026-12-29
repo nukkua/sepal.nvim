@@ -179,7 +179,8 @@ local function start(j, done)
   if bare then tools = "delegate" end
   if j.arm.dir and (not context or adaptive) and (not bare or auto) then
     servers.sepal = { command = vim.v.progpath, args = { "--clean", "-l", j.arm.dir .. "/lua/sepal/transport/mcp.lua", wt }, env = { SEPAL_RTP = vim.o.runtimepath } }
-    if tools then servers.sepal.env.SEPAL_MCP_TOOLS = tools end
+    if tools then servers.sepal.env.SEPAL_MCP_TOOLS = tools
+    elseif j.task.q then servers.sepal.env.SEPAL_MCP_READONLY = "1" end
     if auto then
       local socket = vim.fn.tempname()
       servers.sepal.env.SEPAL_DELEGATE = socket

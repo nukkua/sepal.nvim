@@ -315,7 +315,9 @@ local function entries_of(c, file)
           local use = depth > 0 and not child:field("body")[1] and not t:find("function") and not t:find("method")
           if not rows[row] and not callback and not use then
             rows[row] = true
-            local n = name and vim.treesitter.get_node_text(name, c.src) or line:match("^[%a%s]-([%a_][%w_.]*)%s*=[^=]")
+            local n = name and vim.treesitter.get_node_text(name, c.src)
+              or before:match("([%a_][%w_.]*)%s*[:=]%s*$")
+              or line:match("^[%a%s]-([%a_][%w_.]*)%s*=[^=]")
             if n and n:find("%s") then n = nil end
             add(depth, row + 1, last + 1, n, child)
             if n and depth == 0 and not named[n] then
@@ -789,8 +791,10 @@ local function placed(out, rows, word, max, paged, around, room)
       if c and parsed <= M.PARSED then p, outer = place_at(c, file, row.lnum, row.lnum) end
       local where = ""
       if p and p.first ~= row.lnum then -- on its first line: the line says it
-        where = (" in %s%s"):format(outer and outer .. " > " or "", p.name or clip(p.text:gsub("%s+", " "), 60))
-          .. (p == at_last and "" or (" (%d%s)"):format(p.first, p.last and "-" .. p.last or ""))
+        if p ~= at_last or p.name then
+          where = (" in %s%s"):format(outer and outer .. " > " or "", p.name or clip(p.text:gsub("%s+", " "), 36))
+            .. (p == at_last and "" or (" (%d%s)"):format(p.first, p.last and "-" .. p.last or ""))
+        end
         at_last = p
       end
       if near then last = math.max(last, row.lnum - around - 1); lines_to(row.lnum - 1) end
@@ -1208,10 +1212,17 @@ function M.definition(name, args)
       local miss = ("%s: %s%s; defined at: %s%s"):format(word, only.none and only.missing or "no definition in " .. path, #like > 0 and ", near it there: " .. table.concat(like, ", ") or "",
         table.concat(at, ", "), #defs > 5 and " …" or "")
       if #like > 0 then return miss end
-      -- what it would ask for next: its uses there, or the only definition there is
+      -- what it would ask for next: its uses there (if any non-comment code uses), or the definition(s) when few
       local used = not only.none and M.symbols(name, { path = path }) or ""
-      if used:find("^used %(") then return miss .. "\n" .. used end
-      return #defs == 1 and miss .. "\n" .. M.definition(name, { callers = args.callers }) or miss
+      local real_use = false
+      if used:find("^used %(") then
+        for l in used:gmatch("\n([^\n]+)") do
+          local txt = l:match(":%s*(.+)$")
+          if txt and not txt:find("^%-%-") and not txt:find("^//") and not txt:find("^#") then real_use = true; break end
+        end
+      end
+      if real_use then return miss .. "\n" .. used end
+      return #defs <= 2 and miss .. "\n" .. M.definition(name, { callers = args.callers }) or miss
     end
     if lines_with > 0 then return ("%s: no definition found, %d lines with it: find_symbol %s"):format(word, lines_with, word) end
     return word .. ": not found in the repo" .. near(word)
@@ -1609,45 +1620,46 @@ end
 local PART = { task = { type = "string", description = "self-contained instructions; sees your files, not your chat" },
   edit = { type = "boolean", description = "true to apply changes to your worktree; default read-only" },
   difficulty = { type = "string", enum = { "easy", "medium", "hard" } } }
-local SEARCH_PATH = { type = "string", description = "files, directories or globs, space-separated (double-quote spaced ones); file:10-40,90- limits lines" }
-local CODE = { type = "boolean", description = "true: no docs" }
-local TOOLS = { -- resent every turn, so each says once what the others and the prompt (contract.lua) don't
+local SEARCH_PATH = { type = "string", description = "paths, globs, or file:a-b (space-separated)" }
+local CODE = { type = "boolean", description = "skip docs" }
+local NAMES = { type = "string", description = "space-separated names (foo.bar narrows)" }
+local TOOLS = { -- resent every turn, so keep schemas terse (contract.lua gives usage rules)
   { name = "delegate", fn = "delegate", arg = "task", whole = true, git = true,
     description = "For work with thousands of lines to read in independent shares; less is cheaper done yourself. Send tasks together: independent parts run in parallel; after waits for earlier changes. Sepal chooses agents by difficulty. Returns brief results in order. For one part use task instead of tasks.",
     inputSchema = schema(vim.tbl_extend("force", PART, { tasks = { type = "array", minItems = 1, maxItems = 16,
       items = schema(vim.tbl_extend("force", PART, { after = { type = "array", items = { type = "integer", minimum = 1 },
         description = "only needed earlier task numbers (1-based)" } }), { "task" }) } })) },
   { name = "outline_file", fn = "outline", arg = "path",
-    description = "A file's definitions as start-end: signature (docs: headings), whole up to " .. M.SHORT .. " lines; a directory's files,"
-      .. " line counts and top-level names; path:10-40,90-120: those lines.",
-    inputSchema = schema({ path = { type = "string", description = "files, directories, globs or path:10-40,90-120, space-separated (double-quote spaced ones); path:<line> continues an outline" } }, { "path" }) },
+    description = "File outline (whole if <=" .. M.SHORT .. " lines), dir map, or file:a-b line ranges.",
+    inputSchema = schema({ path = { type = "string", description = "paths, globs, or file:a-b,c-d (space-separated; quote spaces)" } }, { "path" }) },
   { name = "find_symbol", fn = "symbols", arg = "name", git = true,
-    description = "Where a name is defined and every use, with its function, tests and docs too; to read it, get_definition alone. foo.name: foo's definition, .name uses on any receiver.",
-    inputSchema = schema({ name = { type = "string", description = "names, space-separated" }, path = SEARCH_PATH, code = CODE }, { "name" }) },
+    description = "Symbol definitions and uses with enclosing fn; use get_definition to read source.",
+    inputSchema = schema({ name = NAMES, path = SEARCH_PATH, code = CODE }, { "name" }) },
   { name = "get_definition", fn = "definition", arg = "name", git = true,
-    description = "A name's source and where it's called, no find_symbol first. foo.name: foo's (Lua: M.name in foo.lua). Long classes: member signatures.",
-    inputSchema = schema({ name = { type = "string", description = "names, space-separated" },
-      path = { type = "string", description = "where it's defined, as find_symbol's" },
-      callers = { type = "boolean", description = "true: callers' source and all other uses, before changing a signature" } }, { "name" }) },
+    description = "Symbol source and callers directly, no find_symbol first.",
+    inputSchema = schema({ name = NAMES, path = SEARCH_PATH,
+      callers = { type = "boolean", description = "include callers' source and all uses" } }, { "name" }) },
   { name = "search_code", fn = "search", arg = "pattern", git = true, whole = true,
-    description = "Lines matching a regex, each with the function or doc section it's in: a grep for what isn't a name.",
-    inputSchema = schema({ pattern = { type = "string", description = "Perl regex, one line" },
-      path = SEARCH_PATH, code = CODE, context = { type = "integer", minimum = 0, maximum = 10, description = "lines around each match: saves a read" } }, { "pattern" }) },
-  { name = "review_changes", fn = "changes", arg = "path", git = true,
-    description = "Your uncommitted changes by definition, and the uses you left of any whose signature changed or that is gone.",
-    inputSchema = schema({ path = { type = "string", description = "a file or directory; default all" },
-      base = { type = "string", description = "a commit or branch; default HEAD" } }) },
+    description = "Regex grep with enclosing fn/heading.",
+    inputSchema = schema({ pattern = { type = "string", description = "Perl regex" },
+      path = SEARCH_PATH, code = CODE, context = { type = "integer", minimum = 0, maximum = 10, description = "lines around match; saves a read" } }, { "pattern" }) },
+  { name = "review_changes", fn = "changes", arg = "path", git = true, edit = true,
+    description = "Uncommitted changes by definition and leftover uses of changed/removed symbols.",
+    inputSchema = schema({ path = { type = "string", description = "file or dir" },
+      base = { type = "string", description = "commit or branch (default HEAD)" } }) },
 }
 
--- the tools this server offers: git's need a repo, $SEPAL_MCP_TOOLS (names, comma-separated) narrows them
+-- the tools this server offers: git's need a repo, $SEPAL_MCP_TOOLS (names, comma-separated) narrows them,
+-- $SEPAL_MCP_READONLY=1 drops edit-only tools (review_changes) while preserving small-repo skipping
 local repos = {}
 local function offered()
   local only = vim.env.SEPAL_MCP_TOOLS and vim.split(vim.env.SEPAL_MCP_TOOLS, "[%s,]+", { trimempty = true })
+  local ro = not only and vim.env.SEPAL_MCP_READONLY == "1"
   local repo = repos[M.cwd] or (vim.fs.root(M.cwd, ".git") ~= nil and true or false)
   if repo then repos[M.cwd] = true end
   return vim.tbl_filter(function(t)
     return (repo or not t.git) and (t.name ~= "delegate" or (vim.env.SEPAL_DELEGATE or "") ~= "")
-      and (not only or vim.tbl_contains(only, t.name))
+      and (not ro or not t.edit) and (not only or vim.tbl_contains(only, t.name))
   end, TOOLS)
 end
 
@@ -1710,7 +1722,7 @@ function M.instructions()
     note = "Use delegate only for thousands of lines to read in independent shares."
   end
   if #names == 0 then return note end
-  return vim.trim(note .. " Cheaper than grep and reading whole files: " .. table.concat(names, ", ") .. ".")
+  return vim.trim(note .. " Repo tools: " .. table.concat(names, ", ") .. ".")
 end
 
 -- each tool and item's last answer this session: the same again is a line, not its text (an observation it

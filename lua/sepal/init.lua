@@ -47,9 +47,9 @@ end
 function M._migrate(a)
   if type(a) ~= "table" or (a.transport and a.transport ~= "acp") then return a end
   local c = a.transport and a.cmd or migrate_cmd(a.cmd)
-  -- agy runs feats in its auto mode, so it never asks to be approved
-  if type(c) == "table" and type(c[1]) == "string" and vim.fs.basename(c[1]) == "agy" and c[2] == "acp" and not a.mode then
-    a = vim.tbl_extend("force", a, { cmd = c, mode = "auto" })
+  -- agy runs in its auto mode, read-only runs too (its default one asks before every command), so it doesn't wait for you
+  if type(c) == "table" and type(c[1]) == "string" and vim.fs.basename(c[1]) == "agy" and c[2] == "acp" and (a.mode or "auto") == "auto" then
+    a = vim.tbl_extend("force", a, { cmd = c, mode = "auto", readonly_mode = a.readonly_mode or "auto" })
   end
   if a.transport or c == a.cmd then return a end
   a = vim.tbl_extend("force", a, { cmd = c })

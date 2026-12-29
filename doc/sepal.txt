@@ -76,8 +76,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              claude-agent-acp), run in each task's worktree; see
              |sepal-agents| for other agents and transports. A `cmd` of
              "claude" or "pi" from an older config runs claude-agent-acp or
-             pi-acp instead, and "agy" Antigravity's `agy acp` (its feats
-             in its "auto" mode unless `mode` says otherwise).
+             pi-acp instead, and "agy" Antigravity's `agy acp` (in its
+             "auto" mode unless `mode`, or `readonly_mode` for read-only
+             runs, says otherwise).
 `check`      the check for tasks without a "Done when:" line, e.g.
              "make test". nil: those tasks aren't checked.
                                                              *sepal-format*
@@ -333,8 +334,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              invalid one is an error) and a verify `.sepal/verdict.json`;
              missing, its reply is read instead. `.sepal/` never lands.
              Btw, guide, swarm and verify runs are in a throwaway worktree
-             of your work tree, so your repo stays as it is; on ACP their
-             writes are denied (except to `.sepal/`); their other
+             of your work tree, so your repo stays as it is; on ACP the
+             writes they ask for are denied (except to `.sepal/`; Claude
+             or agy in `auto` doesn't ask); their other
              requests (a shell command) follow `permissions` like a
              feat's. Claude's ACP adapter runs on the Agent SDK, which
              draws from your plan's limits.

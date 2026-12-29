@@ -3384,12 +3384,15 @@ test("setup() migrates old claude/pi agents to their ACP adapters, and leaves a 
   local t = { cmd = "claude", transport = "term" }
   eq(sepal._migrate(t), t)
   eq(sepal._migrate({ cmd = { "gemini", "--experimental-acp" } }), { cmd = { "gemini", "--experimental-acp" } })
-  eq(sepal._migrate({ cmd = "agy", model = "helium:high" }), { cmd = { "agy", "acp" }, model = "helium:high", mode = "auto" })
-  eq(sepal._migrate({ cmd = { "agy", "acp" }, model = "helium:high" }), { cmd = { "agy", "acp" }, model = "helium:high", mode = "auto" })
+  eq(sepal._migrate({ cmd = "agy", model = "helium:high" }), { cmd = { "agy", "acp" }, model = "helium:high", mode = "auto", readonly_mode = "auto" })
+  eq(sepal._migrate({ cmd = { "agy", "acp" }, model = "helium:high" }), { cmd = { "agy", "acp" }, model = "helium:high", mode = "auto", readonly_mode = "auto" })
   eq(sepal._migrate({ cmd = { "agy", "acp" }, transport = "acp", model = "helium:high" }),
-    { cmd = { "agy", "acp" }, transport = "acp", model = "helium:high", mode = "auto" })
+    { cmd = { "agy", "acp" }, transport = "acp", model = "helium:high", mode = "auto", readonly_mode = "auto" })
   eq(sepal._migrate({ cmd = { "/usr/bin/agy", "acp" }, model = "helium:high" }),
-    { cmd = { "/usr/bin/agy", "acp" }, model = "helium:high", mode = "auto" })
+    { cmd = { "/usr/bin/agy", "acp" }, model = "helium:high", mode = "auto", readonly_mode = "auto" })
+  -- saved in agents.json before read-only runs had it; one of its own is kept
+  eq(sepal._migrate({ cmd = { "agy", "acp" }, mode = "auto" }), { cmd = { "agy", "acp" }, mode = "auto", readonly_mode = "auto" })
+  eq(sepal._migrate({ cmd = "agy", readonly_mode = "plan" }), { cmd = { "agy", "acp" }, mode = "auto", readonly_mode = "plan" })
   local agy_t = { cmd = { "agy", "acp" }, transport = "term" }
   eq(sepal._migrate(agy_t), agy_t)
   local agy = { cmd = { "agy", "acp" }, model = "helium:high", mode = "accept-edits" }

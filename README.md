@@ -421,7 +421,7 @@ options, id -> value, e.g. `{ effort = "low" }` for `claude-agent-acp`: lower ef
 answers sooner, but levels don't match across models: try yours again when you change model; `{ fast = "on" }` its fast mode, the same model sooner at a higher price; one it
 doesn't offer warns). A config from before transports, with
 `cmd = "claude"` or `"pi"`, runs `claude-agent-acp` or `pi-acp` instead, and `cmd = "agy"`
-Antigravity's `agy acp`, its feats in its `auto` mode unless `mode` says otherwise (claude's
+Antigravity's `agy acp`, in its `auto` mode unless `mode` (or `readonly_mode`, for read-only runs) says otherwise (claude's
 `--permission-mode` becomes `mode` and its `--effort` the `effort` option; other `args` are
 dropped).
 
@@ -476,7 +476,7 @@ decision: the `·` lines), a swarm planner's `plan.json` (`[{ "title", "goal", "
 default, said in its assumptions) and a verify's `verdict.json`. When
 one is missing, its reply is read instead (a `Plan:` list, `Assumptions:` lines). Btw, guide, swarm and verify runs are
 read-only: in a throwaway worktree of your work tree (removed after), so your repo stays as it is
-whatever the agent does; on ACP its writes are denied (except to `.sepal/`), and with
+whatever the agent does; on ACP the writes it asks for are denied (except to `.sepal/`; Claude or agy in `auto` doesn't ask), and with
 `readonly_mode` the session switches to that mode of the agent's if it has one (in Claude's plan
 mode it can't write `.sepal/`: its reply is read instead).
 

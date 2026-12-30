@@ -4727,7 +4727,8 @@ test("mcp definition: a node that starts on the line, misses, a call's cap", fun
   mcp.cwd = work
   sh("printf 'local function outer()\n  local status = 1\nend\nfunction M.status()\n  return 1\nend\n' > d.lua && git add d.lua")
   sh("printf 'local M = {}\nreturn { greet = function(name)\n  return name\nend }\n' > j.lua && git add j.lua")
-  eq(mcp.definition("status"), "d.lua:4-6\nfunction M.status()\n  return 1\nend\nd.lua:2-2\n  local status = 1")
+  eq(mcp.definition("status"), "d.lua:4-6\nfunction M.status()\n  return 1\nend\n1 assignment (path picks one):\nd.lua:2 in outer (1-3): local status = 1")
+  eq(mcp.definition("status", { path = "d.lua:2-2" }), "d.lua:2-2\n  local status = 1")
   eq(mcp.definition("greet"), "j.lua:2-4\nreturn { greet = function(name)\n  return name\nend }")
   local was = mcp.TOTAL
   mcp.TOTAL = 7
@@ -4745,6 +4746,71 @@ test("mcp definition: a node that starts on the line, misses, a call's cap", fun
   -- always loaded: Claude Code doesn't hide them behind a ToolSearch turn
   for _, t in ipairs(tools) do eq(t._meta["anthropic/alwaysLoad"], true) end
   sh("git rm -qf d.lua j.lua")
+end)
+
+test("mcp ambiguous symbols: functions separated from assignments and table keys", function()
+  clean(); reset()
+  local mcp = require("sepal.transport.mcp")
+  local cwd = mcp.cwd
+  mcp.cwd = work
+  put("a_keys.lua", table.concat({
+    "local STATUS = {",
+    '  running = { "⋯", "running" },',
+    '  nochange = "done",',
+    "}",
+    "local function counts()",
+    "  return { running = 1 }",
+    "end",
+    "local function one()",
+    "  local running = 0",
+    "  if running == 1 then return running end",
+    "  running:stop()",
+    "end",
+    "M.running = { helper = function() end }",
+    "function M.other() local running = 1 end",
+    "local function call(a) return a.running(1) end",
+    "return { STATUS, counts, one, call }",
+  }, "\n") .. "\n")
+  put("z_fn.lua", "local M = {}\nfunction M.running(e)\n  return e\nend\nreturn M\n")
+  put("README.md", "  running = 1\n")
+  -- get_definition shows only the function in full, lists assignments compactly, drops table keys & docs,
+  -- skips table-key callers (`counts`), and puts member callers (`call`) before bare local uses (`one`)
+  local def = mcp.definition("running")
+  eq(def, table.concat({
+    "z_fn.lua:2-4",
+    "function M.running(e)",
+    "  return e",
+    "end",
+    "3 assignments (path picks one):",
+    "a_keys.lua:",
+    "  13: M.running = { helper = function() end }",
+    "  9 in one (8-12): local running = 0",
+    "  14: function M.other() local running = 1 end",
+    "used in: call (a_keys.lua:15), one (a_keys.lua:10,11)",
+  }, "\n"))
+  -- find_symbol keeps table keys, method calls, comparisons and docs out of defined: when a real definition exists
+  local sym = mcp.symbols("running")
+  assert(sym:find("^defined:\na_keys.lua:", 1) and sym:find("z_fn.lua:2: function M.running%(e%)"), sym)
+  assert(not sym:match("^(.-)\nused %("):find('running = { "⋯"', 1, true), sym)
+  assert(not sym:match("^(.-)\nused %("):find("running:stop", 1, true), sym)
+  assert(not sym:match("^(.-)\nused %("):find("README.md", 1, true), sym)
+  -- narrowing to a table-key line or asking for a key-only symbol still returns it
+  eq(mcp.definition("running", { path = "a_keys.lua:2-2" }), 'a_keys.lua:2-2\n  running = { "⋯", "running" },\nused in: counts (a_keys.lua:6), one (a_keys.lua:10,11), call (a_keys.lua:15)')
+  eq(mcp.definition("nochange"), 'a_keys.lua:3-3\n  nochange = "done",')
+  -- a function past >40 earlier assignments is still found, and a table-member function beats a local assignment
+  local many = {}
+  for i = 1, 45 do many[i] = "  e.ambig = " .. i end
+  put("a_many.lua", "local function f(e)\n" .. table.concat(many, "\n") .. "\nend\nlocal greet = 1\n")
+  put("z_many.lua", "function M.ambig()\n  return 1\nend\nreturn { greet = function(x)\n  return x\nend }\n")
+  eq(mcp.definition("ambig"):match("^[^\n]+\n[^\n]+"), "z_many.lua:1-3\nfunction M.ambig()")
+  eq(mcp.definition("greet"), "z_many.lua:4-6\nreturn { greet = function(x)\n  return x\nend }\n1 assignment (path picks one):\na_many.lua:48: local greet = 1")
+  for _, p in ipairs({ "a_keys.lua", "z_fn.lua", "README.md", "a_many.lua", "z_many.lua" }) do os.remove(work .. "/" .. p) end
+  -- in this repo, get_definition("running") returns session.lua's function alone (no inbox/panel table keys)
+  mcp.cwd = REPO
+  local real = mcp.definition("running")
+  mcp.cwd = cwd
+  assert(real:find("^lua/sepal/session.lua:%d+%-%d+\nfunction M%.running%(e%)"), real)
+  eq({ real:find("lua/sepal/inbox.lua:%d+%-%d+", 1), real:find("lua/sepal/panel.lua:%d+%-%d+", 1) }, { nil, nil })
 end)
 
 test("mcp: definitions name where they're used, capped lists rank, an unchanged answer is a line once", function()

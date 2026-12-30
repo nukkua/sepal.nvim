@@ -261,9 +261,10 @@ local function block(lines, row)
   for i = row + 1, #lines do
     local l = lines[i]
     if l:find("%S") then
-      if #l:match("^%s*") <= ind then
-        -- a line that closes it is its last, unless it opens again: `) -> int:`, `} else {`, a `{` of its own
-        if not (l:match("^%s*[%]}){]") or l:match("^%s*end%f[%W]")) then break end
+      local cur = #l:match("^%s*")
+      if cur <= ind then
+        -- a line at the same indent that closes it is its last, unless it opens again: `) -> int:`, `} else {`, a `{` of its own
+        if cur < ind or not (l:match("^%s*[%]}){]") or l:match("^%s*end%f[%W]")) then break end
         last = i
         if not l:match("[:{(,]%s*$") then break end
       else last = i end
@@ -526,7 +527,9 @@ local DEFINES = { ["function"] = true, def = true, class = true, fn = true, func
 local function make_defines(name)
   local e = whole(name, "%w_")
   local go_pat = "^%s*func%s*%b()%s*" .. e .. "%s*%("
-  local assign_pat = "^%s*[%w_.:]-%f[%w_]" .. e .. "%s*[=:]"
+  local assign_eq = "^%s*[%w_.:]-%f[%w_]" .. e .. "%s*=%f[^=>]"
+  local assign_col = "^%s*[%w_.:]-%f[%w_]" .. e .. "%s*:%f[^:]"
+  local method_call = "^%s*[%w_.:]-%f[%w_]" .. e .. ":[%w_]+%s*[({\"']"
   local starts_word = WORD_CHAR[name:byte(1)] ~= nil
   local check_end = not name:find("[?!]$")
   return function(text)
@@ -548,7 +551,9 @@ local function make_defines(name)
         i = s + 1
       end
     end
-    return (text:find("=", 1, true) or text:find(":", 1, true)) and text:find(assign_pat) ~= nil or false
+    return (text:find("=", 1, true) and text:find(assign_eq) ~= nil)
+      or (text:find(":", 1, true) and text:find(assign_col) ~= nil and not text:find(method_call))
+      or false
   end
 end
 
@@ -868,19 +873,43 @@ local function quoted(top, row, col)
   local kind = at and at:type() or ""
   return kind:find("comment") and "comment" or kind:find("string") and "string" or nil
 end
--- the definitions that are one: a line in a string or a comment and Lua's `local a, b` are uses when something else
--- defines it (in the files asked for, if any: code in a string may be all there is of it)
+-- whether (row, col) is a data key in a table/object/struct literal or keyword argument
+-- (not a method/function value like `{ greet = function() end }`, not a computed key, not the value side)
+local KEY_NODE = { field = true, pair = true, field_initializer = true, keyed_element = true,
+  keyword_argument = true, initializer_pair = true }
+local function table_key(top, row, col)
+  local at = top and top:named_descendant_for_range(row, col, row, col)
+  local p = at and at:parent()
+  if not p then return false end
+  if p:type() == "literal_element" or p:type() == "field_designator" then p = p:parent() end
+  if not p or not KEY_NODE[p:type()] or p:named_child_count() < 2 then return false end
+  local first = p:child(0)
+  if first and first:type() == "[" then return false end
+  local key = p:field("name")[1] or p:field("key")[1] or p:field("field")[1] or p:named_child(0)
+  if not key or key:type():find("computed") or key:type() == "subscript_designator" then return false end
+  local cur, is_key = at, false
+  while cur and not cur:equal(p) do
+    if cur:equal(key) then is_key = true; break end
+    cur = cur:parent()
+  end
+  if not is_key then return false end
+  local val = p:field("value")[1] or p:named_child(1)
+  return not (val and definition(val:type()))
+end
+-- the definitions that are one: a doc line, a string/comment, a data table/object key, and Lua's `local a, b`
+-- are uses when something else defines it (in the files asked for, if any: a key or code in a string may be all there is)
 local function genuine(defs, uses, word, only)
   local real, moved, parsed, path, any = {}, {}, 0, nil, false
   for _, d in ipairs(defs) do
+    local doc = is_doc(d.path)
     local file = vim.fs.joinpath(M.cwd, d.path)
-    local c = not is_doc(d.path) and parsed <= M.PARSED and load(file)
+    local c = not doc and parsed <= M.PARSED and load(file)
     if c and d.path ~= path then parsed, path = parsed + #c.src, d.path end
-    local top, i, said = c and root(c, file), 1, nil
+    local top, i, said = c and root(c, file), 1, doc
     while top do
       local s, e = d.text:find(use_of(word), i)
       if not s then break end
-      said = quoted(top, d.lnum - 1, s - 1) ~= nil
+      said = quoted(top, d.lnum - 1, s - 1) ~= nil or table_key(top, d.lnum - 1, s - 1)
       if not said then break end
       i = e + 1
     end
@@ -1027,16 +1056,21 @@ end
 -- RepoGraph), the agent's next question answered in a line: each with the lines that use it. And where each is:
 -- { path, first, last, lines, the use's line }
 M.CALLERS = 8
-local function used_in(word, uses, shown, member)
+local function used_in(word, uses, shown, member, defs_only, prefer_member)
   local names, have, more, at_of, big, looked = {}, {}, false, {}, {}, 0
-  local pat = use_of(word, member)
-  local code, tests = {}, {} -- a doc has no callers, a test's say less
+  local pat, mem_pat = use_of(word, member), not member and prefer_member and use_of(word, true) or nil
+  local code, code_bare, tests, tests_bare = {}, {}, {}, {} -- a doc has no callers, a test's say less
   for _, u in ipairs(uses) do
     if not is_doc(u.path) and not NO_DEFS[ext_of(u.path)] and u.text:find(pat) then
-      table.insert(is_test(u.path) and tests or code, u)
+      local is_mem = not mem_pat or u.text:find(mem_pat) ~= nil
+      if is_test(u.path) then table.insert(is_mem and tests or tests_bare, u)
+      else table.insert(is_mem and code or code_bare, u) end
     end
   end
-  for _, u in ipairs(vim.list_extend(code, tests)) do
+  local ordered = vim.list_extend(code, code_bare)
+  vim.list_extend(ordered, tests)
+  vim.list_extend(ordered, tests_bare)
+  for _, u in ipairs(ordered) do
     if looked >= 20 or #names >= M.CALLERS then more = true; break end
     local skip = false
     for _, s in ipairs(shown) do skip = skip or (s[1] == u.path and s[2] <= u.lnum and u.lnum <= s[3]) end
@@ -1051,9 +1085,23 @@ local function used_in(word, uses, shown, member)
     elseif c then
       local r = range(c, file, u.lnum - 1)
       if not r and c.script and not (c.script[u.lnum] or ""):find("%S") then names[#names + 1] = ("%s:%d"):format(u.path, u.lnum) end -- a template's
-      local col = u.text:find(pat) - 1 + (member and 1 or 0)
-      local at = r and root(c, file):named_descendant_for_range(u.lnum - 1, col, u.lnum - 1, col)
-      if at and not at:type():find("string") and not at:type():find("comment") then
+      local top, hit = r and root(c, file), false
+      if top then
+        local i = 1
+        while true do
+          local s, e = u.text:find(pat, i)
+          if not s then break end
+          local col = s - 1 + (member and 1 or 0)
+          local at = top:named_descendant_for_range(u.lnum - 1, col, u.lnum - 1, col)
+          if at and not at:type():find("string") and not at:type():find("comment")
+            and not (defs_only and table_key(top, u.lnum - 1, col)) then
+            hit = true
+            break
+          end
+          i = e + 1
+        end
+      end
+      if hit then
         -- in a callback: the named definition around it says where (and its other callbacks are the same place)
         local node, n = r[4], name_of(r[4])
         while not n and node:parent() do
@@ -1116,6 +1164,48 @@ local function uses_from(mine, word, defs, uses)
   return own, #uses - #own
 end
 
+-- cheap pre-parse hint so functions/types aren't lost past the parse cap behind dozens of assignments
+local DEF_KW = { ["function"] = true, def = true, class = true, fn = true, func = true, struct = true, type = true,
+  interface = true, enum = true, trait = true, impl = true, module = true, macro = true, protocol = true,
+  namespace = true, record = true, mod = true, object = true, sub = true, proc = true, fun = true }
+local function def_hint(text)
+  for w in text:gmatch("[%a_]+") do
+    if DEF_KW[w] then return 0 end
+  end
+  if text:find("=>", 1, true) then return 0 end
+  return text:find("^%s") and 2 or 1
+end
+
+-- whether a treesitter definition node starting on line defines word (not an unrelated function on the same line)
+local function defines_node(c, line, r, word)
+  local node = r[4]
+  local n = name_of(node)
+  if n then
+    local text = vim.treesitter.get_node_text(n, c.src):gsub("%b<>", ""):gsub("%b[]", "")
+    if last_word(vim.trim(text)) == word then return true end
+    if node:type() == "type_definition" then
+      local ty = node:field("type")[1]
+      local tn = ty and name_of(ty)
+      if tn and last_word(vim.treesitter.get_node_text(tn, c.src)) == word then return true end
+    end
+    return false
+  end
+  if node:type():find("impl") then
+    for _, f in ipairs({ "type", "trait" }) do
+      local tn = node:field(f)[1]
+      local text = tn and vim.treesitter.get_node_text(tn, c.src):gsub("%b<>", "")
+      if text and last_word(vim.trim(text)) == word then return true end
+    end
+  end
+  local i, pat = 1, use_of(word)
+  while true do
+    local s, e = line:find(pat, i)
+    if not s or e > r[3] then return false end
+    if not line:sub(e + 1, r[3]):find("[{;,]") then return true end
+    i = e + 1
+  end
+end
+
 -- the full source of name's definitions: each as path:start-end, then its lines
 function M.definition(name, args)
   local word, why = word_of(name)
@@ -1130,8 +1220,7 @@ function M.definition(name, args)
   if not defs then return nil, uses end
   local lines_with = #defs + #uses + (uses.more or 0)
   defs = genuine(defs, uses, word, only)
-  -- the definitions defines() can't see (a C function: no keyword before the name): the lines a
-  -- definition node named word starts on; without any, one assigned to the word (greet = function)
+  -- the definitions defines() can't see (a C function: no keyword before the name, or `{ greet = function }`)
   local found, loose, checked, word_pat = {}, {}, 0, use_of(word)
   for _, u in ipairs(uses) do
     if checked >= 40 then break end
@@ -1148,7 +1237,8 @@ function M.definition(name, args)
       end
     end
   end
-  vim.list_extend(defs, #defs + #found == 0 and loose or found)
+  vim.list_extend(defs, found)
+  vim.list_extend(defs, loose)
   local other, all = nil, defs
   if word ~= name and #defs > 0 then
     local exact = qualified(defs, name, word)
@@ -1159,10 +1249,14 @@ function M.definition(name, args)
       other = ("no %s%s. Others named %s:"):format(name, like, word)
     end
   end
-  if #defs > 5 then ranked(defs, {}) end -- some are only listed: the session's files first, tests and docs last
-  local starts, others, had, looked = {}, {}, {}, 0
+  if #defs > 5 then -- definitions before assignments, and the session's files first, tests and docs last
+    local key = {}
+    for i, x in ipairs(defs) do key[x] = (def_hint(x.text) * 10 + rank(x.path, {})) * 1e9 + i end
+    table.sort(defs, function(a, b) return key[a] < key[b] end)
+  end
+  local starts, others, had, looked, more_defs = {}, {}, {}, 0, false
   for _, d in ipairs(defs) do
-    if looked >= 40 then break end
+    if looked >= 40 then more_defs = true; break end
     if not had[d.path .. d.lnum] and (not only or only.has(d.path, d.lnum)) then
       had[d.path .. d.lnum] = true
       looked = looked + 1
@@ -1171,21 +1265,32 @@ function M.definition(name, args)
       if c then
         local row = d.lnum - 1
         local r = range(c, file, row)
-        local item = { d = d, c = c, lines = c.lines, r = r, row = row }
-        if r and r[1] == row then starts[#starts + 1] = item else others[#others + 1] = item end
+        local is_def = r and r[1] == row and defines_node(c, c.lines[d.lnum] or "", r, word)
+          or not root(c, file) and keyword(d.text) ~= nil
+        local item = { d = d, c = c, lines = c.lines, r = r, row = row, is_def = is_def }
+        if is_def then starts[#starts + 1] = item else others[#others + 1] = item end
       end
     end
   end
-  vim.list_extend(starts, others)
-  local out, shown, rest = {}, {}, {}
-  local full = #starts > 5 and 3 or 5 -- many of a name: it wants one of them, so fewer in full and the rest's lines to pick by
-  for _, it in ipairs(starts) do
+  if #others > 1 then -- top-level bindings before local assignments inside functions
+    local top_lvl, inner = {}, {}
+    for _, it in ipairs(others) do
+      local col0 = ((it.lines[it.d.lnum] or ""):find("%S") or 1) - 1
+      local enclosed = it.r and (it.r[1] < it.row or it.r[3] <= col0)
+      table.insert(enclosed and inner or top_lvl, it)
+    end
+    others = vim.list_extend(top_lvl, inner)
+  end
+  local primary = #starts > 0 and starts or others
+  local out, shown, rest, methods = {}, {}, {}, #starts > 0
+  local full = #primary > 5 and 3 or 5 -- many of a name: it wants one of them, so fewer in full and the rest's lines to pick by
+  for _, it in ipairs(primary) do
     local d, lines, r, row = it.d, it.lines, it.r, it.row
     local first, last, body
-    if r and r[1] == row then -- the node starts on the line
+    if it.is_def and r and r[1] == row then -- the node starts on the line
       first, last = r[1] + 1, r[2] + 1
       body = vim.list_slice(lines, first, last)
-    elseif r then -- the line is only inside one: just that line
+    elseif r then -- the line is only inside one (or another node starts on the line): just that line
       first, last = d.lnum, d.lnum
       body = { lines[d.lnum] or "" }
     else -- no node around it: its block by indentation
@@ -1200,7 +1305,7 @@ function M.definition(name, args)
       -- a long class, impl or module: its members' signatures say more than its first lines (a skeleton: Zhang et
       -- al. 2024, AutoCodeRover's class signatures); a long function: its start
       local members, covered = {}, 0
-      if r and r[1] == row then members, covered = inside(it.c, r[4]) end
+      if it.is_def and r and r[1] == row then members, covered = inside(it.c, r[4]) end
       if covered * 2 >= #body then
         note = (": %d lines, its definitions (get_definition one, or read its lines)"):format(#body)
         body = { lines[first], capped(members, "definitions") }
@@ -1215,6 +1320,13 @@ function M.definition(name, args)
       out[#out + 1] = ("%s:%d-%d%s\n%s"):format(d.path, first, last, note, table.concat(body, "\n"))
       shown[#shown + 1] = { d.path, first, last, not within, math.min(last, first + M.BODY - 1) } -- the last: a cut one's
       seen[d.path] = true
+      if methods then
+        local n = r and r[1] == row and name_of(r[4])
+        local is_method = r and r[1] == row and (r[4]:type():find("method")
+          or n and vim.treesitter.get_node_text(n, it.c.src):find("[.:]")
+          or not n and (lines[d.lnum] or ""):sub(1, r[3]):find("[%w_][.:]" .. vim.pesc(word)))
+        if not is_method then methods = false end
+      end
     end
   end
   if #out == 0 then -- why, and the next step: an answer that only says no costs a turn
@@ -1251,6 +1363,20 @@ function M.definition(name, args)
     out[#out + 1] = ("%d more (path picks one):"):format(#rest)
     placed(out, rest, word, 10)
   end
+  local extra = {}
+  if #starts > 0 then
+    for _, it in ipairs(others) do
+      local d, inside_shown = it.d, false
+      for _, s in ipairs(shown) do
+        if s[4] and s[1] == d.path and s[2] <= d.lnum and d.lnum <= s[3] then inside_shown = true; break end
+      end
+      if not inside_shown then extra[#extra + 1] = d end
+    end
+    if #extra > 0 then
+      out[#out + 1] = ("%d assignment%s (path picks one):"):format(#extra, #extra == 1 and "" or "s")
+      placed(out, extra, word, 5)
+    end
+  end
   local dropped = 0
   if only then
     local mine = {}
@@ -1258,7 +1384,7 @@ function M.definition(name, args)
     uses, dropped = uses_from(mine, word, all, uses)
     if only.missing then out[#out + 1] = only.missing end
   end
-  local callers, at = used_in(word, uses, shown, word ~= name)
+  local callers, at = used_in(word, uses, shown, word ~= name, #starts > 0, methods)
   out[#out + 1] = callers
   local total = 0
   local ask = type(args) == "table" and args.callers and at or {}
@@ -1284,7 +1410,7 @@ function M.definition(name, args)
       return word == name or u.text:find(pat) ~= nil
     end, uses)
     if #left > 0 then out[#out + 1] = "its other uses:"; placed(out, left, word, fit(left, {}, 20), NEXT_PAGE) end
-    if word == name and not only and #rest == 0 and #left <= 20 and not uses.more then -- unsaid, it asks find_symbol to be sure: a turn
+    if word == name and not only and not more_defs and #rest == 0 and #extra <= 5 and #left <= 20 and not uses.more then -- unsaid, it asks find_symbol to be sure: a turn
       out[#out + 1] = ("That is every line with %s in the repo, docs and tests too: no search needed."):format(word)
     end
   end

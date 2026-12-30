@@ -1652,7 +1652,7 @@ local TOOLS = { -- resent every turn, so keep schemas terse (contract.lua gives 
     description = "File outline (whole if <=" .. M.SHORT .. " lines), dir map, or file:a-b line ranges.",
     inputSchema = schema({ path = { type = "string", description = "paths, globs, or file:a-b,c-d (space-separated; quote spaces)" } }, { "path" }) },
   { name = "find_symbol", fn = "symbols", arg = "name", git = true,
-    description = "Symbol definitions and uses with enclosing fn; use get_definition to read source.",
+    description = "All uses of a symbol (and definition lines) with enclosing fn; use get_definition for source.",
     inputSchema = schema({ name = NAMES, path = SEARCH_PATH, code = CODE }, { "name" }) },
   { name = "get_definition", fn = "definition", arg = "name", git = true,
     description = "Symbol source and callers directly, no find_symbol first.",

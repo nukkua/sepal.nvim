@@ -454,6 +454,22 @@ local function map(base, dir, glob) -- glob: the files it matches instead, by th
   return base .. (glob and "" or "/") .. " (file lines: top-level names)\n" .. capped(out, "(outline_file one of its directories)")
 end
 
+-- who uses the few definitions a range of lines holds whole: after reading one, the agent searched for its callers, a turn
+local function callers_of(base, c, file, first, last)
+  entries_of(c, file)
+  local names, out = {}, {}
+  for _, p in ipairs(c.places or {}) do
+    if p.name and p.last and p.last > p.first and first <= p.first and p.last <= last then names[#names + 1] = p end
+  end
+  if #names > 2 then return "" end
+  for _, p in ipairs(names) do
+    local def = M.definition(p.name, { path = ("%s:%d-%d"):format(base, p.first, p.first) })
+    local used = def and def:match("\n(used in: [^\n]*)$")
+    if used then out[#out + 1] = ("\n%s %s"):format(p.name, used) end
+  end
+  return table.concat(out)
+end
+
 function M.outline(path)
   if path == "" then return nil, "a path: a file, a directory, path:<first>-<last> for its lines, or path:<line> to continue an outline" end
   local file = path:sub(1, 1) == "/" and path or vim.fs.joinpath(M.cwd, path)
@@ -472,7 +488,10 @@ function M.outline(path)
   base = rel(base) -- an absolute path costs its length in every header
   if binary(c) then return ("%s: binary, %d KB"):format(base, math.ceil(#c.src / 1000)) end
   seen[base] = true
-  if to then return read(base, c, from, to) end
+  if to then
+    local text, err = read(base, c, from, to)
+    return text and text .. callers_of(base, c, file, from, to), err
+  end
   if from > math.max(#c.lines, 1) then return nil, ("%s: no such lines, it has %d"):format(base, #c.lines) end
   local lines = c.lines
   if #lines <= M.SHORT and #c.src <= 100 * M.SHORT then -- the outline and the read that follows it in one answer; a minified line isn't short

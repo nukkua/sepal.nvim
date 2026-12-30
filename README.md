@@ -229,7 +229,8 @@ you write the `Goal:` and send it. The draft keeps the btw's agent; `<c-c><c-a>`
 For a new ACP question naming a symbol like `load_item`, `fooBar` or `run()`, sepal tries `find_symbol`
 locally on the snapshot. If the result fits in 2,400 bytes, it sends those source lines (plus the function's
 body when there is a single short multi-line definition and both fit in 3,200 bytes) with the question
-instead of attaching its MCP server for that turn. The agent still has its own tools. A miss, a long
+instead of attaching its MCP server for that turn. If its matches in docs are what makes it too long, they
+are left out and the question says so. The agent still has its own tools. A miss, a long
 result or a timeout keeps the usual tools. An existing `Context:` section, `$SEPAL_MCP_TOOLS` or a
 small repo skips this shortcut. Edits and follow-ups are unchanged.
 
@@ -432,7 +433,7 @@ dropped).
   the tools are read-only (allowed like a search; a client may run them unasked; `$SEPAL_MCP_TOOLS`, names comma-separated, narrows them; `$SEPAL_MCP_PROFILE`, a file, gets a line per call: its time, its answer's bytes and what was asked): `outline_file` lists a file's functions as `start-end: signature` (treesitter, a Vue or Svelte file's script included, or keywords and indentation without a
   parser for it; a file of 120 lines or fewer comes whole;
   a doc without definitions lists its markdown headings or vimdoc tags; at 200 entries or the byte limit it gives the `path:<line>` to
-  continue from), gives the lines of `path:10-40,90-120` and maps a directory: its files with their line counts and top-level names, its directories with their files' names when they fit a line, `find_symbol` where
+  continue from), gives the lines of `path:10-40,90-120` (with who uses the one or two functions they hold whole) and maps a directory: its files with their line counts and top-level names, its directories with their files' names when they fit a line, `find_symbol` where
   a name is defined and used, each use with the function it's in (`M.acquire > done`: a local one's owner too; several names share the answer's lines, identical results shown once).
   `get_definition` gives a name's full source (a long class comes as its members' signatures; past 5 of a name, 3 and the rest's lines to pick from) and the definitions using it with the lines that do (`callers: true`: their source too, a long one's around the use, then every other line with the name, and that it's all of them when it is).
   Both need a git repo and see new files that aren't ignored. Both prefer `foo`'s definition for `foo.name` (in Lua, also `M.name` in `foo.lua` or `foo/init.lua`), but look for `.name` uses on any receiver. `get_definition` labels alternatives.

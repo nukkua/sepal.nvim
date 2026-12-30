@@ -229,7 +229,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              lists its markdown headings or vimdoc tags; at 200
              entries or the byte limit it gives the `path:<line>`
              to continue from),
-             gives the lines of `path:10-40,90-120` and maps a directory: its files with their line counts
+             gives the lines of `path:10-40,90-120` (with who uses
+             the one or two functions they hold whole)
+             and maps a directory: its files with their line counts
              and top-level names, its directories with their
              files' names when they fit a line,
              `find_symbol` where a name is defined and used, each
@@ -467,7 +469,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   result up to 2,400 bytes (plus a single short multi-line
                   definition body up to 3,200 bytes total) goes in the
                   question instead of attaching sepal's MCP server for
-                  that turn. The agent keeps its own tools. A miss, long
+                  that turn; matches in docs are left out, and said to
+                  be, when only they make it too long. The agent keeps its own tools. A miss, long
                   result or timeout keeps the usual tools. `Context:`, an
                   explicit `$SEPAL_MCP_TOOLS` or a small repo skips the
                   lookup. Edits and follow-ups are unchanged.

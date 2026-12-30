@@ -23,6 +23,20 @@ First-turn schema overhead fell from +1,207 to +909 tokens/turn on Claude Sonnet
 
 On edits (`default`, `rename`), every agent spent more tokens with MCP search tools: Sonnet +36.6% (89.5k vs 65.5k), DeepSeek +18.4% (79.8k vs 67.4k), Astra +9.6% (53.3k vs 48.7k), Helium Low +50.7% (235.7k vs 156.4k). Search tools are therefore skipped on edits by default unless `$SEPAL_MCP_TOOLS` overrides.
 
+## Callers with a read, a lookup without docs (Dec 29)
+
+Two later changes, for questions only. A range of lines that holds one or two whole functions says who uses them (agents read a function, then searched for its callers). The lookup put in the prompt leaves out docs when only they make it too long (`max_running`: 2,709 bytes with docs, 1,586 without). In this repo only 1 of 148 identifiers used four times or more gains from the second, so expect it on documented options, not everywhere.
+
+`queue` plus two new questions on `28a8eac` (`unquote`, `better`), two repetitions, 6 runs per arm, tokens per run. All answers right. `full`: the new server, no lookup.
+
+| Model | none | HEAD (`300592a`) | full | now | now vs HEAD |
+|---|---:|---:|---:|---:|---:|
+| Sonnet | 30,983 | 30,799 | 28,138 | 20,892 | −32.2% |
+| Opus | 29,263 | 28,126 | 28,193 | 24,627 | −12.4% |
+| Haiku | 43,905 | 41,846 | 36,320 | 32,452 | −22.4% |
+
+Most of it is `queue`, which now gets its lookup (Sonnet 36.8k → 17.9k). The callers line replaced a search in the one `queue` run where it could (Sonnet, 36.9k → 27.0k). `unquote` and `better` vary more by chance than by these changes. On Pi, one run each of six questions (`queue,error,message,agy,unquote,better`): DeepSeek 193,382 none, 132,018 HEAD, 120,340 now; Astra 106,590, 85,742, 91,256: `queue` fell (16.8k → 11.9k), `better` rose (11.7k → 26.4k, one run that read more). Antigravity wasn't rerun: its quota was used up.
+
 ## DeepSeek and Helium edits (earlier)
 
 One pair per ordinary edit from `tests/mcp_agents.lua` on `28a8eac`, fresh clones, solo, without vs with the five search tools and their prompt. Pi ran `mistral/deepseek-v4-1-flash-1017` in JSON mode, `agy acp` ran `helium:low`. Same checks in both arms. Time is elapsed seconds, excluding the check.

@@ -3740,6 +3740,11 @@ test("a fresh ACP btw gets a short symbol lookup instead of the server, otherwis
   put("multi.lua", "local function check_tries(n)\n  if n >= 2 then return nil end\n  return n + 1\nend\nlocal x = check_tries(0)\n")
   local ctx = context.find(work, "check_tries") or ""
   assert(ctx:find("defined:\nmulti.lua:1:", 1, true) and ctx:find("if n >= 2 then return nil end", 1, true), ctx)
+  -- too long only because of the docs: without them, saying so
+  put("doc.md", ("check_tries is said here, on a long line of a doc\n"):rep(80))
+  ctx = context.find(work, "check_tries") or ""
+  eq({ ctx:find("check_tries without its uses in docs", 1, true) ~= nil, ctx:find("multi.lua:5", 1, true) ~= nil, ctx:find("doc.md", 1, true) }, { true, true, nil }, ctx)
+  os.remove(work .. "/doc.md")
   reset()
   start(question, "btw", vim.tbl_extend("force", ACP, { env = { SEPAL_MCP_TOOLS = "search_code" } }))
   eq({ vim.trim(read(T .. "/mcp") or ""), prompts():find("Context: find_symbol", 1, true) }, { "sepal", nil })
@@ -5161,6 +5166,11 @@ test("mcp: paths and ranges in every tool, all callers, whole signatures, consta
   mcp.cwd = dir
   write("a.lua", "hit 1\nhit 2\nhit 3\nhit 4\nhit 5\nhit 6\n")
   write("lib/b.lua", "hit b\nno\n")
+  -- a function read whole comes with who uses it, a part of one or many don't
+  write("f.lua", "local function one()\n  return 1\nend\nlocal function two()\n  return one()\nend\nlocal function three()\n  return two()\nend\n")
+  eq({ text("outline_file", { path = "f.lua:1-3" }):match("end\n(.*)$"), text("outline_file", { path = "f.lua:1-2" }):find("used in", 1, true), text("outline_file", { path = "f.lua:1-9" }):find("used in", 1, true) },
+    { "one used in: two (f.lua:5)", nil, nil })
+  os.remove(dir .. "/f.lua")
   -- several ranges of a file, in both forms; a whole file or directory beside its range
   local some = "a.lua:\n  1: hit 1\n  4: hit 4\n  5: hit 5"
   eq({ text("search_code", { pattern = "hit", path = "a.lua:1-1 a.lua:4-5" }), text("search_code", { pattern = "hit", path = "a.lua:1-1,4-5" }) }, { some, some })

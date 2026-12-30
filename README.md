@@ -229,7 +229,8 @@ you write the `Goal:` and send it. The draft keeps the btw's agent; `<c-c><c-a>`
 For a new ACP question naming a symbol like `load_item`, `fooBar` or `run()`, sepal tries `find_symbol`
 locally on the snapshot. If the result fits in 2,400 bytes, it sends those source lines (plus the function's
 body when there is a single short multi-line definition and both fit in 3,200 bytes) with the question
-instead of attaching its MCP server for that turn. If its matches in docs are what makes it too long, they
+instead of attaching its MCP server for that turn (`agy` keeps the server attached, since its lazy
+schemas are cheap while follow-up reads are not). If its matches in docs are what makes it too long, they
 are left out and the question says so. The agent still has its own tools. A miss, a long
 result or a timeout keeps the usual tools. An existing `Context:` section, `$SEPAL_MCP_TOOLS` or a
 small repo skips this shortcut. Edits and follow-ups are unchanged.

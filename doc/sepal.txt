@@ -469,7 +469,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   result up to 2,400 bytes (plus a single short multi-line
                   definition body up to 3,200 bytes total) goes in the
                   question instead of attaching sepal's MCP server for
-                  that turn; matches in docs are left out, and said to
+                  that turn (`agy` keeps the server attached); matches in docs are left out, and said to
                   be, when only they make it too long. The agent keeps its own tools. A miss, long
                   result or timeout keeps the usual tools. `Context:`, an
                   explicit `$SEPAL_MCP_TOOLS` or a small repo skips the

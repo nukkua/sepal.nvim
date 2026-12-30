@@ -35,7 +35,31 @@ Two later changes, for questions only. A range of lines that holds one or two wh
 | Opus | 29,263 | 28,126 | 28,193 | 24,627 | −12.4% |
 | Haiku | 43,905 | 41,846 | 36,320 | 32,452 | −22.4% |
 
-Most of it is `queue`, which now gets its lookup (Sonnet 36.8k → 17.9k). The callers line replaced a search in the one `queue` run where it could (Sonnet, 36.9k → 27.0k). `unquote` and `better` vary more by chance than by these changes. On Pi, one run each of six questions (`queue,error,message,agy,unquote,better`): DeepSeek 193,382 none, 132,018 HEAD, 120,340 now; Astra 106,590, 85,742, 91,256: `queue` fell (16.8k → 11.9k), `better` rose (11.7k → 26.4k, one run that read more). Antigravity wasn't rerun: its quota was used up.
+Most of it is `queue`, which now gets its lookup (Sonnet 36.8k → 17.9k). The callers line replaced a search in the one `queue` run where it could (Sonnet, 36.9k → 27.0k). `unquote` and `better` vary more by chance than by these changes. On Pi, one run each of six questions (`queue,error,message,agy,unquote,better`): DeepSeek 193,382 none, 132,018 HEAD, 120,340 now; Astra 106,590, 85,742, 91,256: `queue` fell (16.8k → 11.9k), `better` rose (11.7k → 26.4k, one run that read more).
+
+Repeated on the same six questions (`queue,error,message,agy,unquote,better`) against `d1d7132` (`before`, prior to both changes) with rotated arm order — 3 repetitions on Pi Astra (`openai-codex/gpt-6.3-astra`, `--thinking high`, 18 runs/arm) and 2 repetitions on Antigravity (`agy acp`, 12 runs/arm per model; `gemini-helium` for Helium, `gemini-4-neon` for Neon):
+
+| Model | Reps | Right (none / before / now) | none (reqs) | before (reqs) | now (reqs) | now vs before | now vs none |
+|---|---:|---|---:|---:|---:|---:|---:|
+| GPT Astra (`pi`) | 3 | 18/18 / 18/18 / 18/18 | 314,160 (52) | 245,963 (42) | 243,998 (42) | −0.8% | −22.3% |
+| Helium Low (`agy`) | 2 | 12/12 / 10/12 / 11/12 | 824,474 (38) | 457,935 (30) | 585,182 (34) | +27.8% | −29.0% |
+| Helium High (`agy`) | 2 | 10/12 / 11/12 / 12/12 | 1,407,485 (44) | 649,492 (40) | 805,025 (41) | +23.9% | −42.8% |
+| Neon Med (`agy`) | 2 | 12/12 / 12/12 / 12/12 | 1,077,327 (41) | 660,294 (40) | 718,834 (39) | +8.9% | −33.3% |
+| Neon High (`agy`) | 2 | 12/12 / 12/12 / 12/12 | 1,842,524 (48) | 900,241 (50) | 913,060 (46) | +1.4% | −50.4% |
+
+On Astra, the single-run `better` spike was chance: across 3 runs `better` was lower in `now` (34,837 vs 37,497) and `queue` fell 19.1% (42,006 vs 51,929, 7 vs 9 reqs), offset by run-to-run search variance on `message` (48,446 vs 35,278). Neither Astra (0 `outline_file` calls) nor `agy` (its 3 range calls in rep 2 were 160–200 lines with >2 functions) triggered `callers_of`, so it added 0 bytes there; all six `agy` misses were Helium answering `notify, escalate` on `message` across all three arms.
+
+On `agy`, `now` **lost on all four models** (+13.3% combined: 3,022,101 vs 2,667,962) because `queue` lost on 7 of 8 runs (+60.7%: 741,035 vs 461,028 tokens, 28 vs 29 reqs). Dropping the MCP server when the without-docs lookup hit forced `agy` to follow up on `full` with its built-in `File` tool (800-line chunks, ~21k tokens/turn on `session.lua`). Because `agy`'s lazy MCP schemas cost only ~500 tokens/turn, keeping the MCP server attached on `agy` lookups (`acp.keep_mcp`) reversed the regression across all four models (2 repetitions of `queue`, 8 runs total, 8/8 right):
+
+| Model (`agy`, `queue` × 2) | none (reqs) | before (reqs) | now, no MCP (reqs) | now + MCP (reqs) | vs before | vs no MCP |
+|---|---:|---:|---:|---:|---:|---:|
+| Helium Low | 205,010 (8) | 93,413 (6) | 187,319 (8) | 78,849 (5) | −15.6% | −57.9% |
+| Helium High | 472,396 (10) | 109,398 (7) | 228,674 (8) | 96,173 (6) | −12.1% | −57.9% |
+| Neon Med | 235,618 (8) | 110,460 (7) | 157,889 (6) | 63,692 (4) | −42.3% | −59.7% |
+| Neon High | 593,566 (11) | 147,757 (9) | 167,153 (6) | 80,852 (5) | −45.3% | −51.6% |
+| **Total (8 runs)** | 1,506,590 (37) | 461,028 (29) | 741,035 (28) | 319,566 (20) | **−30.7%** | **−56.9%** |
+
+On the five single-turn lookup questions (`callers,sites,behavior,writers,facts`, 1 repetition, 5/5 right in both arms), keeping MCP attached on `agy` cost only +4.0% on Helium Low (76,258 vs 73,360, still 1 req / 0 calls each) and +2.5% on Neon Med (142,935 vs 139,409, 9 vs 9 reqs, cutting `sites` from 45.9k to 30.6k).
 
 ## DeepSeek and Helium edits (earlier)
 

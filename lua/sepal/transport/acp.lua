@@ -60,6 +60,9 @@ function M.is_agy(agent)
   local argv = require("sepal.transport").argv(agent and agent.cmd)
   return vim.fs.basename(argv[1] or "") == "agy"
 end
+-- agy's lazy MCP schemas cost ~500 tokens/turn, while dropping MCP on a lookup forces 800-line
+-- built-in File reads on follow-ups (tests/mcp_cost.md): keep the server attached for agy.
+function M.keep_mcp(agent) return M.is_agy(agent) end
 -- pi-acp passes mcpServers on to pi untouched (it reads only its mcp.json, 2026-12): run pi through
 -- pi/pi, a wrapper loading sepal's extension, which registers the server from $SEPAL_MCP. The
 -- process starts before its session's cwd is known, so the cwd goes last (pi/sepal.ts appends it)

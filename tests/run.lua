@@ -3745,6 +3745,14 @@ test("a fresh ACP btw gets a short symbol lookup instead of the server, otherwis
   ctx = context.find(work, "check_tries") or ""
   eq({ ctx:find("check_tries without its uses in docs", 1, true) ~= nil, ctx:find("multi.lua:5", 1, true) ~= nil, ctx:find("doc.md", 1, true) }, { true, true, nil }, ctx)
   os.remove(work .. "/doc.md")
+  -- agy keeps sepal's MCP server alongside the lookup (cheap lazy schemas; without it, follow-ups read 800-line chunks)
+  reset()
+  local bin = T .. "/bin"
+  put(bin .. "/agy", "#!/bin/sh\nexec " .. vim.v.progpath .. " --clean -l " .. FIXTURES .. "/fake_acp.lua\n")
+  vim.uv.fs_chmod(bin .. "/agy", 493)
+  start(question, "btw", { cmd = { bin .. "/agy", "acp" }, transport = "acp" })
+  eq({ vim.trim(read(T .. "/mcp") or ""), prompts():find("Context: find_symbol load_item", 1, true) ~= nil, prompts():find("Prefer the sepal tools", 1, true) ~= nil },
+    { "sepal", true, true })
   reset()
   start(question, "btw", vim.tbl_extend("force", ACP, { env = { SEPAL_MCP_TOOLS = "search_code" } }))
   eq({ vim.trim(read(T .. "/mcp") or ""), prompts():find("Context: find_symbol", 1, true) }, { "sepal", nil })

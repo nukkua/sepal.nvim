@@ -486,7 +486,8 @@ local function option(options, want)
 end
 run = function(e, prompt, wt, context)
   local j = jobs[e.id]
-  if context then prompt = e.task .. context .. "\n" .. contract.notes(e, false, true) end
+  local no_mcp = context ~= nil and not require("sepal.transport.acp").keep_mcp(agent_of(e))
+  if context then prompt = e.task .. context .. "\n" .. contract.notes(e, false, no_mcp) end
   local ro = readonly(e.kind)
   local answers = e.kind == "btw" or e.kind == "guide" -- their chat is the question and its answer, no tool calls
   local chat = require("sepal.chat")
@@ -697,10 +698,10 @@ run = function(e, prompt, wt, context)
     for _, ev in ipairs(j.events or {}) do event(ev) end
     j.events = nil
     if over then return end -- it failed while its worktree was made: finish said why
-    h.open(wt, context ~= nil) -- its session, now that the worktree is there and prepared
+    h.open(wt, no_mcp) -- its session, now that the worktree is there and prepared
   else
     h, err = require("sepal.transport").start(transport(e), { cwd = wt, agent = agent_of(e), model = model_name(e), readonly = ro,
-      resume = e.session, delegate = j.socket, no_mcp = context ~= nil, on_event = event })
+      resume = e.session, delegate = j.socket, no_mcp = no_mcp, on_event = event })
     if not h then
       close()
       return finish(e, wt, "error", { error = err })

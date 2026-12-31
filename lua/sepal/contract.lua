@@ -158,8 +158,10 @@ function M.notes(e, again)
   local ln = left_note(e)
   if e.kind == "ask" then
     local n = { "", "---", "How to answer this (from sepal, not part of the question):",
-      "- " .. SOLO .. " A question, not a change: answer from the code as it is now. Read what you need; don't edit files or ask to.",
-      "- Answer directly, in as few words as it takes: no preamble, no summary of what you read." }
+      "- " .. SOLO .. " A question, not a change: answer from the code as it is now. Don't edit files or ask to.",
+      "- Answer directly, in as few words as it takes: no preamble, no summary of what you read.",
+      "- Then, if code answers it, the places to read, in order, exactly as:",
+      "Places:\n- path:line what happens there" }
     if ln then n[#n + 1] = "- " .. ln end
     return table.concat(n, "\n")
   end
@@ -228,6 +230,19 @@ end
 function M.where(a)
   local p, l = a:match("%(([^%s():]+):(%d+)%)%s*$")
   return p, tonumber(l)
+end
+
+-- the "Places:" list at the end of an ask's answer, in its order: { { path, lnum, text } }
+function M.places(answer)
+  local out, on = {}, false
+  for l in vim.gsplit(answer or "", "\n") do
+    if l:match("^[%s%*#_]*Places[%*_]*:?[%*_]*%s*$") then out, on = {}, true
+    elseif on then
+      local p, n, text = l:match("^%s*[-*%d.)]+%s+`?([^`]-):(%d+)[%d:,-]*`?(.*)$")
+      if p then out[#out + 1] = { path = p, lnum = tonumber(n), text = vim.fn.substitute(vim.trim(text), "^[-—–:[:space:]]*", "", "") } end
+    end
+  end
+  return out
 end
 
 -- a model as written in a plan line: "" and "default" are the agent's own (nil)

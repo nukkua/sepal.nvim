@@ -1967,10 +1967,10 @@ function M.bar(b)
 end
 
 -- what makes a window look like the user's own; the inbox, which a float copies, changes most of them
-local LOOK = { "number", "relativenumber", "signcolumn", "foldcolumn", "statuscolumn", "cursorline", "cursorcolumn", "colorcolumn", "list", "spell", "fillchars" }
+M.LOOK = { "number", "relativenumber", "signcolumn", "foldcolumn", "statuscolumn", "cursorline", "cursorcolumn", "colorcolumn", "list", "spell", "fillchars" }
 
 -- a window of this tab on one of the user's files, if there is one
-local function file_win()
+function M.file_win()
   for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
     if vim.api.nvim_win_get_config(w).relative == "" and vim.bo[vim.api.nvim_win_get_buf(w)].buftype == "" then return w end
   end
@@ -2000,9 +2000,9 @@ show = function(b, e)
   vim.wo[w].wrap, vim.wo[w].linebreak = true, not term
   vim.wo[w].winhighlight = "NormalFloat:Normal"
   -- after the buffer: a window takes a buffer's options from where it was last shown
-  local file = not term and file_win()
+  local file = not term and M.file_win()
   if term then vim.wo[w].number, vim.wo[w].relativenumber = false, false
-  elseif file then for _, o in ipairs(LOOK) do vim.wo[w][o] = vim.wo[file][o] end end
+  elseif file then for _, o in ipairs(M.LOOK) do vim.wo[w][o] = vim.wo[file][o] end end
   -- a terminal window follows the output only with the cursor on its last line; a new one starts at the top
   vim.api.nvim_win_set_cursor(w, { vim.api.nvim_buf_line_count(b), 0 })
   if term then vim.cmd.startinsert() end

@@ -71,6 +71,9 @@ on changes its check didn't see gets a combined check in the background.
 In `:Sepal task`, choose `a` to ask a question (nothing changes your files) or `s`
 to plan a swarm of separate tasks.
 
+Ask how something works and `<CR>` in the inbox opens the answer with the code beside it
+and, below, a quickfix list of the places to read, in order: `]q` and `[q` step through them.
+
 When a tool already said what to fix, skip the draft and start a task with one key:
 
 ```lua
@@ -93,7 +96,7 @@ starts for an ignored file, one outside the repo, or a buffer with no diagnostic
 | `ready`, `landed`, `undone`, `no changes` | Review the result with `<CR>` if there's a diff. |
 | `needs you`, `check failed`, `failed` | `needs you` says why on its line (the old tests fail, it overlaps your edits…). Expand with `za` for the details and the keys that settle it. Press `a` for a permission request or `o` for the chat. |
 | `stopped`, `interrupted` | Press `c` to continue. |
-| `answered` | Press `<CR>` to read the answer. |
+| `answered` | Press `<CR>` to read the answer and step through the code it lists (`]q`, `[q`). |
 | `planned`, `swarmed` | Expand with `za` to see the plan. Press `s` to start a pending one. Once started, follow its tasks in the inbox. |
 
 </details>

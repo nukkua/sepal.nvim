@@ -431,7 +431,13 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                           q closes);
                           a decision ending in (path:line) shows above
                           that line. For an ask, it reads the
-                          answer; for a swarm, the plan reply and verdict
+                          answer: when it lists places in the code, they
+                          are the |quickfix| list below it, in the order to
+                          read them, the first one open beside the answer
+                          (]q [q next and previous, q in the answer closes
+                          the tab, :copen brings the list back, :colder
+                          the one you had). For a swarm, the plan reply
+                          and verdict
                     L     land it; overlapping text edits can leave
                           conflict markers
                     U     take a landed task back out

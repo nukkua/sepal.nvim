@@ -3721,6 +3721,43 @@ test("an ACP run whose session fails to load starts a new one with the task agai
   clean()
 end)
 
+test("an ask's places are the quickfix list, in order, beside its answer", function()
+  clean(); reset()
+  vim.env.SEPAL_REPLY = T .. "/places"
+  local reply = "It starts in b.\n\n**Places:**\n- b.txt:2 it starts here\n2. `a.txt:3-4` — then: here\n- gone.txt:1 not there\n- a.txt:1"
+  put(vim.env.SEPAL_REPLY, reply)
+  put("b.txt", "x\ny\n")
+  local e = start("how does it work?", "ask")
+  eq({ e.status, e.answer }, { "answered", reply })
+  assert(prompts():find("Places:\n- path:line", 1, true), prompts())
+  e.answer = e.answer:gsub("b%.txt:2", "/state/" .. e.id .. "/b.txt:2") -- a full path, in its worktree
+  vim.fn.setqflist({}, " ", { title = "mine", items = {} })
+  vim.cmd.edit("a.txt")
+  vim.wo.number = true
+  vim.cmd("Sepal inbox")
+  local function at() return { vim.fs.basename(vim.api.nvim_buf_get_name(0)), vim.fn.line(".") } end
+  for _ = 1, 2 do -- read twice: one list
+    require("sepal.review").show(e)
+    local answer = vim.api.nvim_get_current_win()
+    eq({ #vim.api.nvim_tabpage_list_wins(0), vim.api.nvim_get_current_line() }, { 3, "It starts in b." })
+    eq(vim.tbl_map(function(i) return { vim.fs.basename(vim.fn.bufname(i.bufnr)), i.lnum, i.text } end, vim.fn.getqflist()),
+      { { "b.txt", 2, "it starts here" }, { "a.txt", 3, "then: here" }, { "a.txt", 1, "" } })
+    vim.cmd.wincmd("p")
+    eq({ at(), vim.wo.number }, { { "b.txt", 2 }, true })
+    vim.cmd.wincmd("p")
+    vim.cmd.cnext() -- from the answer: in the code's window
+    eq({ at(), #vim.api.nvim_tabpage_list_wins(0) }, { { "a.txt", 3 }, 3 })
+    vim.api.nvim_set_current_win(answer)
+    vim.api.nvim_feedkeys("q", "tx", false)
+    eq(vim.bo.filetype, "sepal-inbox")
+  end
+  vim.cmd("silent colder")
+  eq(vim.fn.getqflist({ title = 0 }).title, "mine")
+  vim.fn.setqflist({}, "f")
+  os.remove("b.txt")
+  clean()
+end)
+
 test("a read-only ACP run is in a throwaway worktree: denied writes, and a rogue write doesn't touch your repo", function()
   reset()
   vim.env.SEPAL_ACP_ASK, vim.env.SEPAL_ACP_ROGUE = "b.txt", "c.txt"

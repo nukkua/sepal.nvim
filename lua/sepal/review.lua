@@ -30,18 +30,48 @@ function M.weigh()
   require("sepal.weigh").toggle(view)
 end
 
+-- the places an ask's answer lists, in its order, as the quickfix list: under the answer, the first
+-- one open beside it. file: a window of yours, for the code to look like it (the tab copied the inbox's)
+local function places(e, file)
+  local items = {}
+  for _, p in ipairs(require("sepal.agent").places(e.answer)) do
+    local rel = p.path:gsub("^/.*/" .. vim.pesc(e.id) .. "/", "") -- in its worktree, gone by now
+    local path = vim.fs.joinpath(e.root, rel)
+    if vim.fn.filereadable(path) == 1 then items[#items + 1] = { filename = path, lnum = p.lnum, text = p.text } end
+  end
+  if #items == 0 then return end
+  local title = e.title or e.id
+  -- read again: the same list, not one more over yours (:colder)
+  vim.fn.setqflist({}, vim.fn.getqflist({ title = 0 }).title == title and "r" or " ", { title = title, items = items })
+  local answer = vim.api.nvim_get_current_win()
+  vim.cmd("rightbelow vsplit")
+  local code = vim.api.nvim_get_current_win()
+  if file then
+    for _, o in ipairs(vim.list_extend({ "wrap", "linebreak", "winhighlight", "foldmethod", "foldenable", "foldtext" }, require("sepal.agent").LOOK)) do
+      vim.wo[code][o] = vim.wo[file][o]
+    end
+  end
+  vim.cmd(("edit +%d %s"):format(items[1].lnum, vim.fn.fnameescape(items[1].filename))) -- not :cfirst: 'switchbuf' could leave the tab
+  vim.cmd("botright copen " .. math.min(#items, 10))
+  vim.wo[answer].winfixbuf = true -- ]q from the answer goes to the window before it, the code's
+  vim.api.nvim_set_current_win(code)
+  vim.api.nvim_set_current_win(answer)
+end
+
 -- everything the task changed, in a new tab: the file before | after in diff mode, all its files in
 -- the after window's location list (]q [q or ]l [l next file, ]c next change, gf the file in your
--- work tree). An ask's answer, an orchestrate's reply with its plan
+-- work tree). An ask's answer with its places, an orchestrate's reply with its plan
 function M.show(e)
   local ro = e.kind == "ask" or e.kind == "orchestrate" -- read-only: an answer, no diff
   if ro and not (e.answer or e.verdict) then return notify("no answer yet") end
   if not ro and not e.result then return notify("no changes yet") end
   if ro then
+    local file = require("sepal.agent").file_win()
     sepal().tabnew()
     local text = e.verdict and (e.answer and e.answer .. "\n\n---\n\n" or "") .. "# Verified\n\n" .. e.verdict or e.answer -- v's verdict under its plan (:Sepal qf's has no answer)
     vim.api.nvim_win_set_buf(0, scratch(vim.split(text, "\n"), nil, "markdown"))
     vim.wo.wrap, vim.wo.linebreak = true, true -- not the inbox's nowrap (a tab copies it)
+    if e.kind == "ask" then places(e, file) end
     return
   end
   local a, z = e.base0 or e.base, e.result

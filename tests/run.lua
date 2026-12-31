@@ -1043,6 +1043,24 @@ test("a retry that fails the same way ends the retries early", function()
   eq(vim.trim(newest().check_out), "done")
 end)
 
+test("same way: another line or value is news, a hash, time or temporary path isn't, A B A is a cycle", function()
+  local function tries(outputs) -- the check prints the next of outputs each time
+    clean(); reset()
+    sepal.config().retries = #outputs + 1
+    os.remove(T .. "/n")
+    for i, o in ipairs(outputs) do put(T .. "/out" .. i, o .. "\n") end
+    vim.env.SEPAL_EDIT = "echo broken > a.txt"
+    notified(function()
+      send({ "Goal: tries", "Done when: echo x >> $SEPAL_T/n; cat $SEPAL_T/out$(grep -c x $SEPAL_T/n); exit 1" }); idle()
+    end)
+    return newest().attempts
+  end
+  eq(tries({ "a.lua:3: got 4", "a.lua:7: got 4", "a.lua:7: got 5", "a.lua:7: got 5" }), 3)
+  eq(tries({ "/tmp/tmp.aXb/t.lua:3 1f3a9bc0 in 0.12s 10:01:02", "/tmp/tmp.Qrs/t.lua:3 99e0d1c2 in 3.4s 10:01:09", "other" }), 1)
+  eq(tries({ "one", "two", "one", "two" }), 2)
+  clean()
+end)
+
 test("a long check output goes to .sepal/check.log", function()
   clean(); reset()
   vim.env.SEPAL_EDIT = [[echo broken > a.txt]]
@@ -1293,6 +1311,43 @@ test("timeout: an agent past it is stopped and what it did is kept", function()
   sepal.config().timeout = nil
   eq(newest().status, "stopped")
   assert(msgs(got)[2]:match("^▲ slow: still running after 0%.002 min %(timeout%): stopped"), msgs(got)[2])
+end)
+
+test("timeout: a check, prepare or format past it is killed; the check is retried", function()
+  clean(); reset()
+  sepal.setup({ timeout = 0.03 }) -- 1.8 s, the fake's turns take less
+  vim.env.SEPAL_EDIT, vim.env.SEPAL_FIX = "echo broken > a.txt", "echo fixed > a.txt"
+  notified(function() send({ "Goal: hangs", "Done when: grep -q fixed a.txt || { sleep 60 & wait; }" }); idle() end)
+  local e = newest()
+  eq({ e.status, e.attempts }, { "landed", 1 }, vim.inspect(e))
+  assert(prompts():find("failed (exit 124)", 1, true) and prompts():find("still running after 0.03 min (timeout): killed", 1, true), prompts())
+  clean(); reset()
+  sepal.config().prepare = "sleep 60"
+  notified(function() send({ "Goal: no prepare" }); idle() end)
+  eq({ newest().status, newest().error }, { "error", "prepare failed: still running after 0.03 min (timeout): killed" })
+  sepal.config().prepare = nil
+  clean(); reset()
+  -- a formatter killed halfway through a file: what the agent wrote stays
+  sepal.config().format = [[f() { for x; do : > "$x"; done; sleep 60; }; f]]
+  vim.env.SEPAL_EDIT = "echo mine > new.txt"
+  notified(function() send({ "Goal: slow format" }); idle() end)
+  eq({ newest().status, file("new.txt") }, { "landed", "mine\n" })
+  clean()
+end)
+
+test("weigh: a check past timeout failed, it doesn't hang", function()
+  clean(); reset()
+  vim.env.SEPAL_EDIT = "echo new > a.txt; echo b > b.txt"
+  notified(function() send({ "Goal: weighed" }, "<c-c><c-w>"); idle() end)
+  local e = newest()
+  sepal.config().timeout = 0.02
+  -- without a.txt's change it hangs: needed; b.txt's isn't
+  e.check = "grep -q new a.txt || sleep 60"
+  local n = "pending"
+  require("sepal.weigh").unneeded(e, function(c) n = c end)
+  assert(vim.wait(10000, function() return n ~= "pending" end, 10), "never weighed")
+  eq(n, 1)
+  clean()
 end)
 
 test("budget: a turn spending past it is stopped", function()
@@ -2949,6 +3004,22 @@ test(":Sepal diagnostics sends one feat with every source, nearby lines once and
   clean()
 end)
 
+test(":Sepal diagnostics runs the repo's Tests command when check isn't set", function()
+  clean(); reset()
+  put("AGENTS.md", "- Tests: `grep -q fixed a.txt`\n")
+  vim.cmd.edit("a.txt")
+  vim.diagnostic.set(vim.api.nvim_create_namespace("test.lint"), 0, { { lnum = 0, col = 0, message = "bad" } })
+  vim.env.SEPAL_EDIT = "echo fixed > a.txt"
+  notified(function()
+    vim.cmd("Sepal diagnostics")
+    assert(vim.wait(3000, newest), "no diagnostics task")
+    idle()
+  end)
+  eq({ newest().check, newest().checked, newest().status }, { "grep -q fixed a.txt", true, "landed" })
+  vim.cmd("bwipeout!")
+  clean()
+end)
+
 test(":Sepal diagnostics skips empty, ignored and unsaved files", function()
   clean(); reset()
   put(".gitignore", "ignored.txt\n")
@@ -4527,6 +4598,77 @@ test("combined check: manual landing runs a combined check in the background and
   eq(msgs(notified(function() sepal.land() end)), { "no task to land" })
   notified(function() sepal.undo(); settled() end)
   eq({ b.status, b.landed, #vim.fn.readdir(vim.fs.joinpath(work, "out")) }, { "undone", nil, 1 })
+  clean()
+end)
+
+test("combined check: your edits while a task runs are checked with it, and stay yours", function()
+  clean(); reset()
+  vim.env.SEPAL_HOLD = "1"
+  vim.env.SEPAL_EDIT = "echo old > call.txt"
+  local e
+  notified(function()
+    send({ "Goal: add a call", "Done when: test ! -f sig.txt || grep -qx new call.txt" })
+    e = newest()
+    assert(vim.wait(5000, function() return e.activity ~= nil end, 5), "never started")
+    put("sig.txt", "new\n")
+    vim.env.SEPAL_HOLD, vim.env.SEPAL_FIX = nil, "echo new > call.txt"
+    go(e)
+    idle()
+  end)
+  eq({ e.status, e.attempts, e.stat.paths }, { "landed", 1, { "call.txt" } }, vim.inspect(e))
+  eq({ file("call.txt"), file("sig.txt") }, { "new\n", "new\n" })
+  assert(prompts():find("The user's files changed while you worked", 1, true), prompts())
+  notified(function() agent.undo(e); settled() end)
+  eq({ file("call.txt"), file("sig.txt") }, { nil, "new\n" })
+  clean()
+end)
+
+test("combined check: an agent that dies in its retry leaves a result that keeps your edits", function()
+  clean(); reset()
+  vim.env.SEPAL_HOLD = "1"
+  vim.env.SEPAL_EDIT = "echo old > call.txt"
+  local e
+  notified(function()
+    send({ "Goal: dies", "Done when: test ! -f sig.txt" })
+    e = newest()
+    assert(vim.wait(5000, function() return e.activity ~= nil end, 5), "never started")
+    put("sig.txt", "new\n")
+    go(e)
+    assert(vim.wait(10000, function() return e.attempts == 1 and e.status == "running" and e.activity ~= nil end, 5), "never retried")
+    vim.uv.kill(tonumber(vim.trim(read(T .. "/pid")):match("%d+$")), "sigkill")
+    idle()
+    eq(e.status, "error")
+    agent.land(e)
+    settled()
+  end)
+  eq({ file("call.txt"), file("sig.txt") }, { "old\n", "new\n" })
+  clean()
+end)
+
+test("combined check: edits after the check are checked once it lands; r goes on from both, also after a restart", function()
+  clean(); reset()
+  vim.env.SEPAL_EDIT = "echo old > call.txt"
+  local e
+  notified(function()
+    send({ "Goal: late edit", "Done when: test ! -f sig.txt || grep -qx new call.txt" }, "<c-c><c-w>")
+    idle()
+    e = newest()
+    eq(e.status, "ready")
+    put("sig.txt", "new\n")
+    agent.land(e)
+    idle()
+  end)
+  eq({ e.status, e.checked, file("call.txt") }, { "needs", false, "old\n" })
+  assert(e.why:find("fails with your other changes", 1, true), e.why)
+  inbox._t.reset()
+  e = newest()
+  vim.env.SEPAL_FIX = "cp sig.txt call.txt" -- needs your edit in its worktree
+  vim.env.SEPAL_EDIT = vim.env.SEPAL_FIX
+  notified(function() agent.continue(e, "fix it"); idle() end)
+  eq({ e.status, e.attempts, e.stat.paths }, { "ready", 0, { "call.txt" } }, vim.inspect(e))
+  assert(prompts():find("fix it\n\nYour changes landed", 1, true) and prompts():find("fails with your other changes", 1, true), prompts())
+  notified(function() agent.land(e); idle() end)
+  eq({ e.status, file("call.txt"), file("sig.txt") }, { "landed", "new\n", "new\n" })
   clean()
 end)
 

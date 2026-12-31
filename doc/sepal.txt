@@ -108,7 +108,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 `retries`    when the check fails, the agent gets 40 lines of its output
              (cut, its first failures, then its end; all of it in
              .sepal/check.log) and this many more tries; a retry
-             that fails the same way ends them early.
+             that fails like an earlier one (durations, hashes and
+             temporary paths aside) ends them early.
                                                          *sepal-tournament*
 `tournament` models for a best of n, e.g. { "opus", "sonnet" }
              (an |sepal-agents| entry with that model, key or name runs
@@ -151,7 +152,10 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              Set a number of at least 1; omitting it keeps the default.
 `timeout`    minutes an agent's turn may run (a feat's agent is told);
              past it sepal stops it with a warning, what it did is kept
-             and `c` continues it. nil: no limit.
+             and `c` continues it. Also minutes each check, `format`
+             or `prepare` command may run, |:Sepal-weigh|'s too: past it
+             it's killed with what it started. A check then failed (exit
+             124) and goes back to the agent. nil: no limit.
 `budget`     US dollars a turn may spend (the cost an ACP agent reports in
              its usage_update); past it, stopped like `timeout`. nil: no
              limit.
@@ -520,9 +524,10 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   Needs a saved result; overlapping text edits can leave
                   conflict markers, and unsaved buffers must be saved first,
                   even with L. If the task passed its check, lands cleanly,
-                  and another task landed since it was checked, sepal runs a
-                  combined check in the background (a failure marks it needs
-                  you without undoing).
+                  and your files changed or another task landed since it was
+                  checked, sepal runs a combined check in the background (a
+                  failure marks it needs you without undoing; `r` then goes
+                  on from your work tree, with that failure).
                                                                 *:Sepal-undo*
 :Sepal undo       Take the newest landed task back out (a merge too: your
                   edits since stay where they merge cleanly, and those from
@@ -565,8 +570,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   Send all current Neovim diagnostics for this file to the
                   default agent to fix as one feat, without a picker or draft.
                   Includes the repo-relative path, ranges, severity, source,
-                  code, message and nearby numbered lines. Uses `check` and
-                  `land`. Save first. Nothing starts for ignored files, files
+                  code, message and nearby numbered lines. Uses `check` or
+                  the repo's Tests command, and `land`. Save first. Nothing starts for ignored files, files
                   outside this repo or buffers with no diagnostics. Example: >lua
   vim.keymap.set("n", "<leader>ad", "<cmd>Sepal diagnostics<cr>")
 <
@@ -608,15 +613,16 @@ through a temporary index; your index and branches aren't touched. The agent
 works in a worktree of it. It's told to make the smallest complete change
 following the codebase's conventions, test new non-trivial logic, and
 report unfinished work and decisions. sepal runs the full check and sends
-it failures; the agent is told to run only narrower tests. When another task
-landed since a checked task started (or lands while it checks), sepal merges
-the landed changes into the task's worktree and checks them together (retrying
+it failures; the agent is told to run only narrower tests. When your files
+changed or another task landed since a checked task started, sepal merges
+those changes into the task's worktree and checks them together (retrying
 if needed, without an extra worktree or check; tasks in a checked swarm are
 still checked once together when all land). Landing applies
 the change to your work tree, unstaged, with a three-way merge per file
 (git merge-file for overlapping text edits). In auto mode it waits as
 "needs you" if a change conflicts or an affected buffer is unsaved; when a
-checked task lands manually after another task landed, a combined check runs
+checked task lands on changes its check didn't see (another task landed, or
+you saved a file after the check started), a combined check runs
 in the background (cancelling an earlier one if another task lands right
 after). Landing
 and undo handle executable bits and symlinks without merging through them.

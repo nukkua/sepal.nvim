@@ -53,6 +53,8 @@ local function leveled(e, m)
   return m and th and not m:find(":%a+$") and m .. ":" .. th or m
 end
 local readonly = contract.readonly
+-- what a check ran with besides the task's own changes, as its messages say it
+local LANDED, YOURS = "other landed changes", "your other changes"
 
 -- running work per entry id: { job (the agent, check or prepare), buf (the agent's terminal), stopped }
 local jobs = {}
@@ -283,7 +285,7 @@ local function with_assumptions(msg, e)
 end
 
 
-local run, show, escalate, prepare, next_queued, metrics, bout_over -- below
+local run, show, escalate, prepare, next_queued, metrics, bout_over, land_now -- below
 
 -- the run is over: the worktree goes (its result is a commit), the entry gets its status
 local function finish(e, wt, status, extra)
@@ -328,16 +330,45 @@ local function finish(e, wt, status, extra)
   vim.schedule(next_queued)
 end
 
--- e's prepare, format (args: its files) or check through sh, in its own process group: kill takes what it started too (a test server)
+-- e's prepare, format (args: its files) or check through sh, in its own process group: kill takes what it started too (a test server).
+-- Past `timeout` it's killed: exit 124, out.late says so
 local function shell(cmd, opts, cb, args)
   opts.text, opts.detach = true, true
-  local ok, p = pcall(vim.system, vim.list_extend({ "sh", "-c", cmd, "sh" }, args or {}), opts, vim.schedule_wrap(cb))
+  local limit, timer, late = C().timeout, nil, false
+  local ok, p = pcall(vim.system, vim.list_extend({ "sh", "-c", cmd, "sh" }, args or {}), opts, vim.schedule_wrap(function(out)
+    if timer and not timer:is_closing() then timer:stop(); timer:close() end
+    if late then
+      out.code, out.late = 124, ("still running after %g min (timeout): killed"):format(limit)
+      out.stderr = (out.stderr or "") .. "\n" .. out.late
+    end
+    cb(out)
+  end))
   if not ok then return false, p end
-  return true, { kill = function()
+  local function kill()
     if vim.v.exiting ~= vim.NIL then return vim.uv.kill(-p.pid, "sigkill") end -- no later to come
     vim.uv.kill(-p.pid, "sigterm")
     vim.defer_fn(function() vim.uv.kill(-p.pid, "sigkill") end, 3000) -- what ignored it
-  end }
+  end
+  -- shortcut: a daemon that left the process group and holds the output open still blocks it, x too
+  if limit then timer = vim.defer_fn(function() late = true; kill() end, limit * 60000) end
+  return true, { kill = kill }
+end
+
+-- s without what changes between two runs of the same failure: temporary paths (a file's name in one stays),
+-- hashes, addresses, clock times and durations. Line numbers and values stay: another one is another failure
+local UNITS = {}
+for u in ("ns us ms s sec secs second seconds m min mins minutes"):gmatch("%a+") do UNITS[u] = true end
+local function stable(s)
+  for _, dir in ipairs({ "/tmp", vim.uv.os_tmpdir() }) do
+    s = s:gsub(vim.pesc(dir) .. "/[%w_%.%-/]+", function(path) return dir .. "/#" .. (path:sub(#dir + 2):match("/([^/]+)$") or "") end)
+  end
+  local x4 = ("%x"):rep(4)
+  s = s:gsub(x4 .. x4 .. ("%-" .. x4):rep(3) .. "%-%x+", "#") -- a uuid
+    :gsub("0x" .. x4 .. "%x%x+", "#")
+    :gsub("%f[%w]" .. x4 .. "%x%x%x+%f[%W]", function(h) return h:find("%d") and h:find("%a") and "#" or nil end)
+    :gsub("%f[%d]%d%d:%d%d:%d%d[%.,]?%d*", "#")
+    :gsub("%d[%d%.]*( ?)(%a+)", function(gap, unit) return UNITS[unit] and "#" .. gap .. unit or nil end)
+  return s
 end
 
 -- for the next turn's prompt: its agent's chat has the files as it left them, not as format did
@@ -346,23 +377,36 @@ local function reread(e)
   return j and j.formatted and ("sepal ran `%s` on the files you changed: read one again before you edit it.\n"):format(e.format) or ""
 end
 
--- advance e.base (and wt's HEAD/index) over the landed tasks applied into wt, so the agent's next
--- turn produces a diff of only e's own changes
+-- whether check merged anything into j's worktree that e.base doesn't have yet, and that for its agent's next turn
+local function synced(j) return j ~= nil and (j.synced_to ~= nil or #(j.synced_items or {}) > 0) end
+local function synced_note(j)
+  if not synced(j) then return "" end
+  return j.others == LANDED and "Another task landed while you worked; its changes are in your worktree now.\n"
+    or "The user's files changed while you worked; those changes are in your worktree now: keep them.\n"
+end
+
+-- advance e.base (and wt's HEAD/index) over what check merged into wt (your work tree, landed tasks),
+-- so the agent's next turn produces a diff of only e's own changes
 local function rebase_base(e, wt, cb)
   local j = jobs[e.id]
-  if not j or #(j.synced_items or {}) == 0 then return cb(true) end
-  git.rebase_base_bg(e.root, wt, e.base, ref(e, "base"), j.synced_items, function(new_base)
-    local j2 = jobs[e.id]
-    if not j2 or j2.stopped then return finish(e, wt, "stopped") end
+  if not synced(j) then return cb(true) end
+  git.rebase_base_bg(e.root, wt, j.synced_to or e.base, ref(e, "base"), j.synced_items or {}, function(new_base)
+    if not jobs[e.id] or jobs[e.id].stopped then return finish(e, wt, "stopped") end
     if not new_base then return cb(false) end
-    e.base, e.base0 = new_base, new_base
-    local s = state[e.id] or {}
-    s.base_seq = j2.synced_seq or 0
-    s.seen_landed = j2.synced_ids and vim.deepcopy(j2.synced_ids) or nil
-    state[e.id] = s
-    j2.synced_items = {}
-    j2.clean = nil -- files in the new base may have different formatting status
-    cb(true)
+    -- its result moves with its base: the old one on the new base would take the others' changes back
+    git.result(e.root, wt, new_base, ref(e, "result"), e.exclude, function(result)
+      local j2 = jobs[e.id]
+      if not j2 or j2.stopped then return finish(e, wt, "stopped") end
+      if not result then return cb(false) end
+      e.base, e.base0, e.result = new_base, new_base, result
+      local s = state[e.id] or {}
+      s.base_seq = j2.synced_seq or 0
+      s.seen_landed = j2.synced_ids and vim.deepcopy(j2.synced_ids) or nil
+      state[e.id] = s
+      j2.synced_items, j2.synced_to = {}, nil
+      j2.clean = nil -- files in the new base may have different formatting status
+      cb(true)
+    end)
   end)
 end
 
@@ -373,10 +417,11 @@ local function resend(e, wt)
   e.next_reply, e.attempts, e.checked, e.check_out, e.in_check, e.status, e.activity = nil, 0, nil, nil, nil, "running", nil
   inbox.changed(e)
   local j = jobs[e.id]
-  local note = j and #(j.synced_items or {}) > 0 and "Another task landed while you worked; its changes are in your worktree now.\n" or ""
+  if j then j.fails = nil end
+  local note = synced_note(j)
   rebase_base(e, wt, function(ok)
     if not jobs[e.id] or jobs[e.id].stopped then return finish(e, wt, "stopped") end
-    if not ok then return finish(e, wt, "error", { error = "could not update base after another task landed" }) end
+    if not ok then return finish(e, wt, "error", { error = "could not update its base with your work tree's changes" }) end
     run(e, reread(e) .. note .. text .. "\n" .. contract.notes(e, e.session), wt)
   end)
   return true
@@ -416,11 +461,12 @@ local function run_checks(e, wt, checks, i)
         s.checked_seq = landed_seq(e.root)
         s.checked_ids = current_landed(e.root)
         state[e.id] = s
+        e.landed_checks = nil
         finish(e, wt, "landed")
-        return notify(("landed: %s · `%s` passes with other landed changes"):format(e.title, e.check),
+        return notify(("landed: %s · `%s` passes with %s"):format(e.title, e.check, j.others),
           vim.log.levels.INFO, { icon = { require("sepal").icon("landed", "✔"), "SepalOk" } })
       end
-      local why = ("`%s` fails with other landed changes (exit %d)"):format(cmd, out.code)
+      local why = ("`%s` fails with %s (exit %d)"):format(cmd, j.others, out.code)
       finish(e, wt, "needs", { why = why })
       return notify(("▲ %s: %s · :Sepal inbox"):format(e.title, why), WARN)
     end
@@ -444,6 +490,7 @@ local function run_checks(e, wt, checks, i)
           return check(e, wt) -- another task landed while checking: sync into wt and check together
         end
         e.in_check, e.checked, e.check_out, e.same_way, e.why = nil, true, nil, nil, nil
+        e.checked_on, e.landed_checks = not j2.sync_conflict and j2.seen or nil, nil
         local s = state[e.id] or { base_seq = 0 }
         s.checked_seq = j2.synced_seq or 0
         s.checked_ids = j2.synced_ids and vim.deepcopy(j2.synced_ids) or nil
@@ -461,15 +508,18 @@ local function run_checks(e, wt, checks, i)
     e.in_check, e.checked = nil, false
     local raw = (out.stdout or "") .. "\n" .. (out.stderr or "")
     local output, cut = tail(raw, 40)
-    -- a retry that fails the same way (digits out: a duration doesn't make it news) isn't fixed by more of it
-    local same = (e.attempts or 0) >= 1 and e.check_out ~= nil
-      and e.check_out:gsub("%d+", "#") == output:gsub("%d+", "#")
+    -- a retry that fails like any try before it (A, A or A, B, A) isn't fixed by more of it
+    local fail = cmd .. "\0" .. stable(output)
+    j.fails = j.fails or {}
+    local same = j.fails[fail] == true
+    j.fails[fail] = true
     local out_of_tries = (e.attempts or 0) >= (C().retries or 0)
     e.check_out, e.same_way = output, same and not out_of_tries or nil -- only when it cut the retries short
-    local with_other = #(j.synced_items or {}) > 0 or #(j.extra_checks or {}) > 0
+    local with_other = (synced(j) or #(j.extra_checks or {}) > 0)
+      and { why = ("`%s` fails with %s (exit %d)"):format(cmd, j.others or LANDED, out.code) } or nil
     if same or out_of_tries then
       if escalate(e, wt, out.code) then return end
-      return finish(e, wt, "failed", with_other and { why = ("`%s` fails with other landed changes (exit %d)"):format(cmd, out.code) } or nil)
+      return finish(e, wt, "failed", with_other)
     end
     e.attempts = (e.attempts or 0) + 1
     if cut then
@@ -479,12 +529,10 @@ local function run_checks(e, wt, checks, i)
       os.remove(wt .. "/.sepal/check.log")
     end
     local note = cut and "That is its first failures and its end: all of it is in .sepal/check.log, search that instead of running the check again.\n" or ""
-    local landed_note = #(j.synced_items or {}) > 0 and "Another task landed while you worked; its changes are in your worktree now.\n" or ""
+    local landed_note = synced_note(j)
     rebase_base(e, wt, function(rebased)
       if not jobs[e.id] or jobs[e.id].stopped then return finish(e, wt, "stopped") end
-      if not rebased then
-        return finish(e, wt, "failed", { why = ("`%s` fails with other landed changes (exit %d)"):format(cmd, out.code) })
-      end
+      if not rebased then return finish(e, wt, "failed", with_other) end
       e.status, e.activity, e.why = "running", nil, nil -- saved now (a running one with activity isn't): a quit reads in_check = nil
       inbox.changed(e)
       run(e, ("`%s` failed (exit %d):\n```\n%s\n```\n%s%s%sFix it so it passes (fix %d of %d, then it fails); same rules as before, and end the same way.")
@@ -503,9 +551,9 @@ local function run_checks(e, wt, checks, i)
   jobs[e.id].job = job
 end
 
--- sepal runs the check itself; if other tasks landed since e's base, their changes are merged into wt
--- first so the check runs once on them together (no extra worktree or check); on a failure the agent
--- gets the output and `retries` more tries. e.in_check (saved): cut short in it, c reruns it on e.result
+-- sepal runs the check itself; what your work tree got since e's base (your edits, other landed tasks) is
+-- merged into wt first so the check runs once on all of it (no extra worktree or check); on a failure the
+-- agent gets the output and `retries` more tries. e.in_check (saved): cut short in it, c reruns it on e.result
 check = function(e, wt)
   local j = jobs[e.id]
   if not j or j.stopped then return finish(e, wt, "stopped") end
@@ -513,7 +561,6 @@ check = function(e, wt)
   inbox.changed(e)
   if e.kind == "orchestrate" then return run_checks(e, wt, { e.check }) end
   local items = not j.sync_conflict and pending_landed(e, j.synced_seq or 0, j.synced_ids) or {}
-  if #items == 0 then return run_checks(e, wt, check_list(e, j)) end
   local function apply_next(idx)
     local j2 = jobs[e.id]
     if not j2 or j2.stopped then return finish(e, wt, "stopped") end
@@ -533,18 +580,30 @@ check = function(e, wt)
       local ok, why = git.apply(changes)
       if not ok then return finish(e, wt, "error", { error = "could not add other landed changes: " .. why }) end
       j3.synced_seq = math.max(j3.synced_seq or 0, item.seq or 0)
-      j3.synced_ids = j3.synced_ids or {}
-      j3.synced_ids[item.id] = item.to
-      j3.synced_items = j3.synced_items or {}
-      j3.synced_items[#j3.synced_items + 1] = item
-      if item.check and item.check ~= e.check then
-        j3.extra_checks = j3.extra_checks or {}
-        if not vim.tbl_contains(j3.extra_checks, item.check) then j3.extra_checks[#j3.extra_checks + 1] = item.check end
+      j3.synced_ids, j3.synced_items = j3.synced_ids or {}, j3.synced_items or {}
+      if not item.landed then j3.synced_items[#j3.synced_items + 1] = item
+      else
+        j3.seen = item.to
+        if #changes > 0 then j3.synced_to, j3.synced_items, j3.others = item.to, {}, j3.others or YOURS end
+      end
+      for _, t in ipairs(item.landed or { item }) do
+        j3.others, j3.synced_ids[t.id] = LANDED, t.to
+        if t.check and t.check ~= e.check then
+          j3.extra_checks = j3.extra_checks or {}
+          if not vim.tbl_contains(j3.extra_checks, t.check) then j3.extra_checks[#j3.extra_checks + 1] = t.check end
+        end
       end
       apply_next(idx + 1)
     end)
   end
-  apply_next(1)
+  -- a checked swarm's task: only what landed outside it, the swarm's own check runs on your work tree once all land
+  if j.sync_conflict or checked_swarm(e) then return apply_next(1) end
+  local seq = landed_seq(e.root)
+  git.snapshot(e.root, { ref(e, "seen") }, function(now)
+    if now then items = { { from = j.synced_to or e.base, to = now, seq = seq, landed = items } }
+    else j.sync_conflict, items = true, {} end -- it can't be saved: checked without it
+    apply_next(1)
+  end)
 end
 
 -- its result is saved and formatted: the reply waiting for it, else its check, else it's done
@@ -585,7 +644,10 @@ local function format(e, wt)
     if #args == 0 then return tool(paths, cb, i + 1, bad) end
     local ok, job = shell(f.cmd .. ' "$@"', { cwd = wt }, step(function(out)
       jobs[e.id].job = nil
-      if out.code == 126 or out.code == 127 then bad[#bad + 1] = ("format: `%s` can't run: %s"):format(f.name, first(out.stderr, 200) or "exit " .. out.code) end
+      if out.late then bad.late = true end
+      if out.late or out.code == 126 or out.code == 127 then
+        bad[#bad + 1] = ("format: `%s` can't run: %s"):format(f.name, out.late or first(out.stderr, 200) or "exit " .. out.code)
+      end
       tool(paths, cb, i + 1, bad)
     end), args)
     if not ok then return finish(e, wt, "error", { error = "could not run format: " .. tostring(job):match("[^\n]*") }) end
@@ -595,6 +657,12 @@ local function format(e, wt)
     if #paths == 0 then return over() end
     tool(paths, function(bad)
       for _, m in ipairs(bad) do notify(m, WARN) end
+      if bad.late then -- killed, maybe halfway through a file: its result as the agent left it
+        return git.restore_bg(wt, e.result, paths, step(function(ok)
+          if not ok then return finish(e, wt, "error", { error = "could not format: git restore failed (its result is kept)" }) end
+          over()
+        end))
+      end
       jobs[e.id].formatted = true
       git.differs_bg(wt, e.result, step(function(set)
         if set and not next(set) then return over() end -- formatted already: its result stands
@@ -1069,6 +1137,7 @@ local function launch(e, prompt, from, warmed)
   local s = state[e.id]
   jobs[e.id].synced_seq = s and s.base_seq or 0
   jobs[e.id].synced_ids = s and s.seen_landed and vim.deepcopy(s.seen_landed) or nil
+  jobs[e.id].extra_checks = e.landed_checks and vim.deepcopy(e.landed_checks) or nil
   e.status = "running"
   inbox.changed(e)
   if not jobs[e.id].handle then warm(e) end
@@ -1119,7 +1188,7 @@ prepare = function(e, prompt, wt)
     local j = jobs[e.id]
     if not j or j.stopped then return finish(e, wt, j and j.post_land and "landed" or "stopped") end
     if out.code ~= 0 then
-      return fail_prep("prepare failed: " .. (first((out.stderr or "") .. "\n" .. (out.stdout or ""), 200) or ("exit " .. out.code)))
+      return fail_prep("prepare failed: " .. (out.late or first((out.stderr or "") .. "\n" .. (out.stdout or ""), 200) or ("exit " .. out.code)))
     end
     exclude()
   end)
@@ -1386,6 +1455,25 @@ end
 -- (text nil: no agent, only the check again on its result)
 function M.continue(e, text)
   if M.running(e) then return notify("it's still running") end
+  if text and e.landed_checks and e.landed and e.landed.to == e.result then
+    -- its check failed with what's around it in your work tree (check_landed): it goes on from there, not from its result alone
+    local seq, seen = landed_seq(e.root), current_landed(e.root)
+    jobs[e.id] = {} -- saving it: counts as running, x stops it
+    return git.snapshot(e.root, { ref(e, "base"), ref(e, "result") }, function(base)
+      local j = jobs[e.id]
+      jobs[e.id] = nil
+      if j.stopped or not base then
+        next_queued()
+        return notify(j.stopped and "stopped: " .. e.title or "could not save your work tree (git add / write-tree failed)", not j.stopped and ERROR or nil)
+      end
+      local out = e.check_out and ("\n```\n%s\n```"):format(e.check_out) or ""
+      text = ("%s\n\nYour changes landed; your worktree is the user's work tree now, with everything else in it. %s%s\n")
+        :format(text, e.why or "Its check didn't finish there.", out)
+      e.base, e.base0, e.result = base, base, base
+      state[e.id] = { base_seq = seq, checked_seq = seq, seen_landed = seen, checked_ids = vim.deepcopy(seen) }
+      M.continue(e, text)
+    end)
+  end
   e.attempts, e.checked, e.why, e.error, e.check_out, e.in_check = 0
   e.time = os.time()
   launch(e, text and text .. "\n" .. contract.notes(e, e.session), e.result or e.base)
@@ -1426,9 +1514,9 @@ function M.resume(e)
 end
 
 
--- e just landed (without a live worktree) after another task landed since e was checked: run
+-- e just landed (without a live worktree) on others (LANDED, YOURS) its check didn't run with: run
 -- checks on the combined work tree in a throwaway worktree, cancelling any older post-land check
-local function check_landed(e, checks)
+local function check_landed(e, checks, others)
   local prev_id = post_land[e.root]
   if prev_id and prev_id ~= e.id and jobs[prev_id] and jobs[prev_id].post_land then
     local pj = jobs[prev_id]
@@ -1441,8 +1529,9 @@ local function check_landed(e, checks)
     if pj.job then pcall(pj.job.kill, pj.job, 15) end
   end
   post_land[e.root] = e.id
-  jobs[e.id] = { ro = true, post_land = true, checks = checks }
+  jobs[e.id] = { ro = true, post_land = true, checks = checks, others = others }
   e.status, e.why, e.check_out = "checking", nil, nil
+  e.landed_checks = checks -- saved: r fixes it with all of them, also after a restart
   inbox.changed(e)
   local wt = wtdir(e)
   if vim.uv.fs_stat(wt) then git.remove_worktree(e.root, wt) end
@@ -1453,15 +1542,24 @@ local function check_landed(e, checks)
   git.snapshot(e.root, { ref(e, "check") }, function(snap)
     local j = jobs[e.id]
     if not j or j.stopped then return finish(e, nil, "landed") end
-    if not snap then return fail("could not save your work tree to check with other landed changes") end
+    if not snap then return fail("could not save your work tree to check with " .. others) end
     local ok, job = pcall(git.add_worktree, e.root, wt, snap, function(made, err)
       local j2 = jobs[e.id]
       if not j2 or j2.stopped then return finish(e, wt, "landed") end
-      if not made then return fail("could not make a worktree to check with other landed changes: " .. err) end
+      if not made then return fail("could not make a worktree to check with " .. others .. ": " .. err) end
       prepare(e, nil, wt)
     end)
-    if not ok then return fail("could not make a worktree to check with other landed changes: " .. tostring(job):match("[^\n]*")) end
+    if not ok then return fail("could not make a worktree to check with " .. others .. ": " .. tostring(job):match("[^\n]*")) end
     j.job = job
+  end)
+end
+
+-- whether your work tree changed since e's check saw it, to cb. A checked swarm's tasks: its own check sees to that
+local function moved_bg(e, cb)
+  if not e.check or e.checked ~= true or checked_swarm(e) then return cb(false) end
+  git.snapshot(e.root, {}, function(now)
+    if not now then return cb(false) end
+    git.stat_bg(e.root, e.checked_on or e.base, now, function(st) cb(st.files > 0) end)
   end)
 end
 
@@ -1475,6 +1573,11 @@ function M.land(e, auto)
   local a, z = e.base, e.result
   landing[e.id], landing_root[e.id] = "being landed", e.root
   local done_ = sepal().progress(e.title .. ": landing")
+  moved_bg(e, function(moved) land_now(e, auto, a, z, done_, moved) end)
+end
+
+-- the landing itself, from base a to result z; moved: your work tree isn't what its check ran on
+land_now = function(e, auto, a, z, done_, moved)
   git.plan_bg(e.root, a, z, function(changes, err)
     landing[e.id], landing_root[e.id] = nil, nil
     done_(true)
@@ -1519,17 +1622,19 @@ function M.land(e, auto)
       end)
     end
     e.status, e.why, e.conflicts = "landed", nil, #conflicts > 0 and conflicts or nil
-    record_land(e, a, z, #stale == 0)
+    moved = moved and #conflicts == 0
+    record_land(e, a, z, #stale == 0 and not moved)
     inbox.changed(e)
     swarm().cascade(e) -- its swarm's tasks after it
     wake_land(e.root)
-    if #stale > 0 then
+    if #stale > 0 or moved then
+      local others = #stale > 0 and LANDED or YOURS
       local checks, seen = { e.check }, { [e.check] = true }
       for _, item in ipairs(stale) do
         if item.check and not seen[item.check] then seen[item.check] = true; checks[#checks + 1] = item.check end
       end
-      notify(with_assumptions("landed: " .. e.title .. facts(e) .. " · checking with other landed changes", e))
-      return check_landed(e, checks)
+      notify(with_assumptions("landed: " .. e.title .. facts(e) .. " · checking with " .. others, e))
+      return check_landed(e, checks, others)
     end
     local msg = with_assumptions("landed: " .. e.title .. facts(e), e)
     if #conflicts > 0 then

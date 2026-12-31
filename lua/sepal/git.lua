@@ -176,8 +176,8 @@ while [ $# -ge 2 ]; do
 done
 if [ "$cur" != "$base" ]; then
   cur=$(git commit-tree "$cur^{tree}" -m sepal ${parent:+-p "$parent"}) || exit 1
-  git update-ref "$ref" "$cur" || exit 1
 fi
+git update-ref "$ref" "$cur" || exit 1
 git -C "$wt" reset -q "$cur" || exit 1
 echo "$cur"]]
 

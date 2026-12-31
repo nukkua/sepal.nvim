@@ -175,12 +175,21 @@ local function weigh(view, opt, update, cb)
   end
   local function shell(what, cmd, env, cb_)
     local opts = { cwd = dir, env = env, detach = true, stdout = false, stderr = false }
-    job.check = run({ "sh", "-c", cmd }, opts, function(r)
+    local limit, timer, late = require("sepal").config().timeout, nil, false
+    local process = run({ "sh", "-c", cmd }, opts, function(r)
       job.check = nil
+      if timer and not timer:is_closing() then timer:stop(); timer:close() end
       if job.cancelled then return finish() end
+      if late then return cb_(false) end
       if r.code < 0 or (r.signal or 0) ~= 0 then return finish(what .. " could not finish while weighing hunks") end
       cb_(r.code == 0)
     end)
+    job.check = process
+    if process and limit then
+      timer = vim.defer_fn(function() -- past it, it failed: a hunk whose loss hangs the check is needed
+        if job.check == process then late = true; pcall(uv.kill, -process.pid, "sigkill") end
+      end, limit * 60000)
+    end
   end
   -- the worktree prepared like a task's, then the check: cb_(passed, whether it was prepare that failed).
   -- Each time, after the hunk is taken back: git clean took what the last one made, and the hunk may be a dependency

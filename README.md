@@ -52,10 +52,13 @@ sepal skips verification. Declare `- Format files: \`...\`` and `- Tests: \`...\
 repo's `AGENTS.md` to set defaults per repo.
 
 **Before landing:** save affected buffers. If your edits overlap, automatic landing
-pauses. When another task landed since a task started, sepal checks the combined
-changes in the task's worktree before landing (retrying if it fails); manual landing
-can leave conflict markers and runs a combined check in the background only when a
-checked task lands cleanly on top of another landed task.
+pauses. When your files changed or another task landed since a task started, sepal
+checks the combined changes in the task's worktree before landing (retrying if it
+fails). Manual landing can leave conflict markers. A checked task that lands cleanly
+on changes its check didn't see gets a combined check in the background.
+
+`timeout` (minutes, off by default) limits each agent turn and each check, format and
+`prepare` command; a check that runs past it counts as failed and is retried.
 
 ## Other tasks
 
@@ -70,7 +73,7 @@ vim.keymap.set("n", "<leader>ad", "<cmd>Sepal diagnostics<cr>")
 
 `:Sepal diagnostics` sends every LSP diagnostic of the current file — severity,
 source, code, message, range and the numbered lines around each — to the default
-agent as one feat: it runs your `check` and lands. Save the file first; nothing
+agent as one feat: it runs your `check` (or the repo's Tests command) and lands. Save the file first; nothing
 starts for an ignored file, one outside the repo, or a buffer with no diagnostics.
 `:Sepal qf` is the same idea for the whole quickfix list, as a *planned* swarm
 (one task per file) that waits in the inbox for `s`.

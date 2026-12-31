@@ -40,6 +40,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 6. A warning means it needs you: <leader>ai shows why; `r` replies to the
    agent, `L` lands anyway, `o` opens its chat.
 7. To watch the agent while it works: |:Sepal-open| (or `o` in the inbox).
+8. Nothing to type? |:Sepal-diagnostics| sends this file's LSP diagnostics as
+   one feat; |:Sepal-qf| plans the quickfix list.
 
 ==============================================================================
 3. SETUP                                                         *sepal-setup*

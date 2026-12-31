@@ -59,6 +59,19 @@ pauses. Manual landing can leave conflict markers and does not rerun the check.
 In `:Sepal task`, choose `a` to ask a question (nothing changes your files) or `s`
 to plan a swarm of separate tasks.
 
+When a tool already said what to fix, skip the draft and start a task with one key:
+
+```lua
+vim.keymap.set("n", "<leader>ad", "<cmd>Sepal diagnostics<cr>")
+```
+
+`:Sepal diagnostics` sends every LSP diagnostic of the current file — severity,
+source, code, message, range and the numbered lines around each — to the default
+agent as one feat: it runs your `check` and lands. Save the file first; nothing
+starts for an ignored file, one outside the repo, or a buffer with no diagnostics.
+`:Sepal qf` is the same idea for the whole quickfix list, as a *planned* swarm
+(one task per file) that waits in the inbox for `s`.
+
 <details>
 <summary>Inbox statuses and shortcuts</summary>
 

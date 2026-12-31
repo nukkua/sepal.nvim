@@ -1,6 +1,6 @@
 -- sepal.transport.acp — any agent with an Agent Client Protocol adapter (agentclientprotocol.com,
--- protocol version 1, checked 2026-12). sepal advertises no fs or terminal capability (neither
--- claude-agent-acp nor pi-acp would use them): the agent works in the worktree with its own tools.
+-- protocol version 1, checked 2026-12). sepal advertises no fs or terminal capability: the agent
+-- works in the worktree with its own tools.
 -- A session per run; resume loads the old one when the
 -- agent can (agentCapabilities.loadSession), else a new one starts. A model is set through the
 -- session's "model" config option (session/set_config_option), else the unstable session/set_model.
@@ -22,14 +22,6 @@ local function values(opt)
   end
   return out
 end
--- the entry of opt that has value v (in a group too)
-local function entry(opt, v)
-  for _, x in ipairs(type(opt.options) == "table" and opt.options or {}) do
-    if type(x) == "table" and x.value == v then return x end
-    local g = type(x) == "table" and x.value == nil and entry(x, v)
-    if g then return g end
-  end
-end
 local function paths(locs)
   local out = {}
   for _, l in ipairs(type(locs) == "table" and locs or {}) do
@@ -38,37 +30,17 @@ local function paths(locs)
   return out
 end
 
--- Remaining context and plan quota go to Claude's PostToolBatch hook via a temp file,
--- or in session/prompt for other adapters. Opt out with SEPAL_TOKENS_LEFT=off (or
--- Claude Code's $CLAUDE_CODE_TOTAL_TOKENS_REMINDER for Claude, whose built-in counter starts at 15M and
--- stays at 0 after compaction).
+-- Remaining context and plan quota are appended to subsequent session/prompt calls when known.
+-- Opt out with SEPAL_TOKENS_LEFT=off.
 local LEFT_ENV = "SEPAL_TOKENS_LEFT"
-local OWN = "CLAUDE_CODE_TOTAL_TOKENS_REMINDER"
-M.LEFT_NOTE = "After tool calls or turns you may be told the tokens left in your context window and, when known, in the plan."
+M.LEFT_NOTE = "After turns you may be told the tokens left in your context window and, when known, in the plan."
   .. " Pace long work by them. A full context is compacted and you go on: never stop or cut work short for it."
   .. " A plan limit that runs out stops you: when one is nearly used up, get what you have working first."
-local function claude(agent)
-  for _, a in ipairs(require("sepal.transport").argv(agent and agent.cmd)) do -- npx's too: "@agentclientprotocol/claude-agent-acp"
-    if vim.fs.basename(a):match("^claude%-agent%-acp") then return true end
-  end
-  return false
-end
 local function left_off(v) return v == "off" or v == "0" or v == "false" end
 function M.counted(agent)
   agent = agent or {}
   local v = (agent.env or {})[LEFT_ENV] or vim.env[LEFT_ENV]
-  if left_off(v) then return false end
-  if claude(agent) and ((agent.env or {})[OWN] or vim.env[OWN]) then return false end
-  return true
-end
--- the hooks that print file for Claude (SessionStart re-reminds after compaction; initial note is in contract.lua).
--- A subagent's calls (agent_id in the hook's input) have their own window: nothing for them
-local function hooks(file)
-  local function run(cmd) return { type = "command", command = cmd, timeout = 5 } end
-  return { hooks = {
-    SessionStart = { { matcher = "compact", hooks = { run("echo " .. vim.fn.shellescape(M.LEFT_NOTE)) } } },
-    PostToolBatch = { { hooks = { run(([[grep '"agent_id":' >/dev/null || cat %s 2>/dev/null || true]]):format(vim.fn.shellescape(file))) } } },
-  } }
+  return not left_off(v)
 end
 -- remaining context and quota as a single plain line (nil when neither is known)
 local function left(usage, quota)
@@ -106,23 +78,8 @@ function M.start(o)
   local turns, cancelled = 0, false -- text outside a turn (an adapter's banner) is no reply
   local settle -- after a new session: called on each update until the adapter's startup ones stop
   local rpc, why
-  local is_claude, is_counted = claude(agent), M.counted(agent)
-  local file = is_claude and is_counted and vim.fn.tempname() or nil
-  local env = file and vim.tbl_extend("force", { [OWN] = "off" }, agent.env or {}) or agent.env
-  local usage, quota, last_left
-  -- Only sepal can account for the workers it starts. Task is the old name of Claude's Agent tool. The others do nothing
-  -- in a session that ends with its turn, works alone and shows no findings list: their schemas were 3200 tokens a turn (2026-12)
-  local meta = is_claude and { claudeCode = { options = {
-    disallowedTools = { "Agent", "Task", "ScheduleWakeup", "ReportFindings", "ListAgents", "SendMessage" }, settings = file and hooks(file),
-  } } } or nil
-  local function tell()
-    if not file then return end
-    local s = left(usage, quota)
-    if not s or s == last_left then return end
-    last_left = s
-    local body = vim.json.encode({ hookSpecificOutput = { hookEventName = "PostToolBatch", additionalContext = s } })
-    pcall(vim.fn.writefile, { body }, file)
-  end
+  local is_counted = M.counted(agent)
+  local usage, quota
   local cwd, opened, opener = o.cwd -- the session's cwd: open() gives it on a warm start (o.spawn, o.cwd nil)
   -- session/new or session/load on a cwd, once there is one and initialize is answered
   local function open(at)
@@ -137,7 +94,7 @@ function M.start(o)
   end
   local function prompt(text)
     if cancelled then return end
-    if is_counted and not is_claude then
+    if is_counted then
       local s = left(usage, quota)
       if s then text = text .. "\n\n" .. s end
     end
@@ -162,13 +119,12 @@ function M.start(o)
     if k == "agent_message_chunk" and turns > 0 then
       local t = texts(u.content)
       if t then emit({ type = "message", text = t }) end
-    elseif k == "agent_thought_chunk" and turns > 0 then -- agy thinks for seconds before it replies: shown meanwhile
+    elseif k == "agent_thought_chunk" and turns > 0 then
       local t = texts(u.content)
       if t then emit({ type = "thought", text = t }) end
     elseif k == "tool_call" or k == "tool_call_update" then tool(u)
     elseif k == "usage_update" and type(u.used) == "number" then
       usage = u
-      tell()
       emit({ type = "usage", used = u.used, size = u.size, cost = u.cost })
     end
   end
@@ -177,8 +133,8 @@ function M.start(o)
       if method == "session/update" and type(params) == "table" then update(params.update)
       elseif method == "quota/status_update" and type(params) == "table" then
         quota = params
-        tell()
-        if is_claude then emit(limits(params)) end
+        local ev = limits(params)
+        if ev.session or ev.week then emit(ev) end
       end
     end,
     on_request = function(method, params, reply)
@@ -201,94 +157,54 @@ function M.start(o)
         end })
     end,
     on_exit = function(code, stderr)
-      if file then os.remove(file) end
       emit({ type = "exit", code = code, stderr = stderr })
     end,
-  }, env)
+  }, agent.env)
   if not rpc then return nil, "could not run " .. tostring((agent.cmd or {})[1] or agent.cmd) .. ": " .. tostring(why) end
   local function session(r)
     if type(r) == "table" and r.sessionId then sid = r.sessionId end
     if resumed and not usage and type(o.usage) == "table" and type(o.usage.used) == "number" then
       local size = type(o.usage.size) == "number" and o.usage.size or type(o.usage.limit) == "number" and o.usage.limit or nil
-      if size then usage = { used = o.usage.used, size = size }; tell() end
+      if size then usage = { used = o.usage.used, size = size } end
     end
     r = type(r) == "table" and r or {}
     local models = type(r.models) == "table" and r.models or nil
-    local opt, think
+    local opt
     for _, c in ipairs(type(r.configOptions) == "table" and r.configOptions or {}) do
-      if type(c) == "table" then
-        if not opt and (c.category == "model" or c.id == "model") then opt = c end
-        if not think and (c.category == "thought_level" or c.id == "thought_level") then think = c end
-      end
+      if type(c) == "table" and not opt and (c.category == "model" or c.id == "model") then opt = c end
     end
-    -- its model: set through the config option it lists ours in, else the unstable set_model (asked
-    -- only for a listed modelId); a request it refuses leaves it on its current one, warned of in started
+    -- its model: exact match in the model config option, else the unstable set_model (only for a
+    -- listed modelId); a request it refuses leaves it on its current one, warned of in started
     local after, model = {}, opt and opt.currentValue or models and models.currentModelId
-    local want, as, want_think = o.model, nil, nil -- as: the name of the one meant, what it then runs on and was asked for
+    local want = o.model
     local vals = opt and values(opt) or {}
-    local think_vals = think and values(think) or {}
     local agent_opts = type(agent.options) == "table" and agent.options or {}
     local model_changed = false
-    local function match_model(w)
-      if vim.tbl_contains(vals, w) then return w end
-      -- pi-acp lists "devin/fusion": "fusion" is it when only one ends so
-      local hits = vim.tbl_filter(function(v) return type(v) == "string" and vim.endswith(v, "/" .. w) end, vals)
-      if #hits == 1 then return hits[1] end
-      -- claude-agent-acp lists "haiku", named "Haiku 5.5": "claude-haiku-5-5" is it
-      local id = w:lower():gsub("^claude%-", "")
-      for _, v in ipairs(vals) do
-        local x = entry(opt, v)
-        if type(x.name) == "string" and x.name:lower():gsub("[ .]", "-") == id then return v, x.name end
+    if want and opt and vim.tbl_contains(vals, want) then
+      model_changed = opt.currentValue ~= want
+      if model_changed then
+        after[#after + 1] = { "session/set_config_option", { sessionId = sid, configId = opt.id, value = want },
+          function(err) if not err then model = want end end }
+      else
+        model = want
       end
-      -- agy lists "gemini-helium" / "gemini-4-hydrogen": "helium" / "hydrogen" is it when only one ends so
-      local tail = "-" .. w:lower()
-      hits = vim.tbl_filter(function(v) return type(v) == "string" and vim.endswith(v:lower(), tail) end, vals)
-      if #hits == 1 then return hits[1] end
-    end
-    if want and opt then -- only one it offers: another would fail or be a different model
-      local matched, name = match_model(want)
-      -- split model + thought_level adapters (agy): "helium:high" or a listed models.availableModels id like "gemini-helium-low"
-      if not matched and think then
-        local base, lv = want:match("^(.-):([%a]+)$")
-        if not base and models then
-          for _, m in ipairs(type(models.availableModels) == "table" and models.availableModels or {}) do
-            if type(m) == "table" and m.modelId == want then
-              base, lv = want:match("^(.-)%-([%a]+)$")
-              break
-            end
-          end
-        end
-        lv = lv and lv:lower()
-        if base and lv and vim.tbl_contains(think_vals, lv) then
-          matched, name = match_model(base)
-          if matched then want_think = lv end
-        end
-      end
-      if matched then
-        want, as = matched, name
-        model_changed = opt.currentValue ~= want
-        if model_changed then
-          after[#after + 1] = { "session/set_config_option", { sessionId = sid, configId = opt.id, value = want },
-            function(err) if not err then model = as or want end end }
-        else
-          model = as or want
-        end
-      end
-    elseif o.model and models then
+    elseif want and models then
       local avail = type(models.availableModels) == "table" and models.availableModels or nil
-      local listed = not avail
+      local listed = not opt and not avail
       for _, m in ipairs(avail or {}) do
-        if type(m) == "table" and m.modelId == o.model then listed = true end
+        if type(m) == "table" and m.modelId == want then listed = true break end
       end
-      if listed and models.currentModelId ~= o.model then
-        after[#after + 1] = { "session/set_model", { sessionId = sid, modelId = o.model },
-          function(err) if not err then model = o.model end end }
-      elseif listed then
-        model = o.model
+      if listed then
+        model_changed = models.currentModelId ~= want
+        if model_changed then
+          after[#after + 1] = { "session/set_model", { sessionId = sid, modelId = want },
+            function(err) if not err then model = want end end }
+        else
+          model = want
+        end
       end
     end
-    -- its mode: readonly_mode for read-only runs, mode for the others (e.g. Claude's acceptEdits, so
-    -- it asks before anything else and `permissions` decides); only one it has
+    -- its mode: readonly_mode for read-only runs, mode for the others; only one it has
     local mode = o.readonly and agent.readonly_mode or not o.readonly and agent.mode or nil
     local has
     for _, m in ipairs(mode and type(r.modes) == "table" and r.modes.availableModes or {}) do
@@ -299,21 +215,8 @@ function M.start(o)
       after[#after + 1] = { "session/set_mode", { sessionId = sid, modeId = mode },
         function(err) if err then no_mode = mode end end } -- refused: on its default, warned of
     end
-    -- its other config options (Claude's effort, agy's thought_level…): id -> value, set when it offers that value
-    local no_opts, applied_think = {}, nil
-    if want_think and think then
-      if agent_opts[think.id] ~= nil then
-        want_think = nil -- explicit agent.options wins
-      elseif model_changed or think.currentValue ~= want_think then
-        after[#after + 1] = { "session/set_config_option", { sessionId = sid, configId = think.id, value = want_think },
-          function(err)
-            if err then no_opts[#no_opts + 1] = think.id .. "=" .. want_think
-            else applied_think = want_think end
-          end }
-      else
-        applied_think = want_think
-      end
-    end
+    -- its other config options (effort, thought_level…): id -> value, set when it offers that value
+    local no_opts = {}
     local ids = vim.tbl_keys(agent_opts)
     table.sort(ids) -- one order every run
     for _, id in ipairs(ids) do
@@ -322,7 +225,7 @@ function M.start(o)
         if type(x) == "table" and x.id == id then c = x break end
       end
       if c and vim.tbl_contains(values(c), v) then
-        if c.currentValue ~= v or (think and id == think.id and model_changed) then
+        if c.currentValue ~= v or (c.category == "thought_level" and model_changed) then
           after[#after + 1] = { "session/set_config_option", { sessionId = sid, configId = id, value = v },
             function(err) if err then no_opts[#no_opts + 1] = id .. "=" .. tostring(v) end end }
         end
@@ -336,18 +239,10 @@ function M.start(o)
     -- every set_* answer is in: what it runs on is known
     local function started_()
       if cancelled then return end
-      -- claude-agent-acp runs "default": its entry's description names the model it is (e.g. "Opus 5.5")
-      local d = model == "default" and opt and entry(opt, model)
-      if d and type(d.description) == "string" and d.description ~= "" then model = d.description end
-      local wanted = as or want
-      if want_think and applied_think then
-        if type(model) == "string" and not model:find(":%a+$") then model = model .. ":" .. applied_think end
-        if type(wanted) == "string" and not wanted:find(":%a+$") then wanted = wanted .. ":" .. applied_think end
-      end
       emit({ type = "started", session_id = sid, resumed = resumed, model = type(model) == "string" and model or nil,
-        wanted = wanted, no_mode = no_mode, no_options = #no_opts > 0 and table.concat(no_opts, ", ") or nil })
+        wanted = want, no_mode = no_mode, no_options = #no_opts > 0 and table.concat(no_opts, ", ") or nil })
       if resumed then return flush() end
-      -- pi-acp sends a banner as message text right after session/new: prompt once it's quiet
+      -- some adapters send a startup banner right after session/new: prompt once updates go quiet
       -- (50ms without an update, 500ms at most), so the banner falls outside the turn
       local gen, t0 = 0, vim.uv.now()
       settle = function()
@@ -359,16 +254,16 @@ function M.start(o)
     end
     -- the set_* requests all at once, not one per answer
     local function go()
-      local left = #after
+      local left_n = #after
       local function answer(cb)
         return function(_, err)
           cb(err)
-          left = left - 1
-          if left == 0 then started_() end
+          left_n = left_n - 1
+          if left_n == 0 then started_() end
         end
       end
       for _, a in ipairs(after) do rpc.request(a[1], a[2], answer(a[3])) end
-      if left == 0 then started_() end
+      if left_n == 0 then started_() end
     end
     go()
   end
@@ -380,7 +275,7 @@ function M.start(o)
     end
     local caps = type(init.agentCapabilities) == "table" and init.agentCapabilities or {}
     local function fresh()
-      rpc.request("session/new", { cwd = cwd, mcpServers = {}, _meta = meta }, function(r, e)
+      rpc.request("session/new", { cwd = cwd, mcpServers = {} }, function(r, e)
         if e or type(r) ~= "table" or not r.sessionId then return fail("no session: " .. tostring(e and e.message)) end
         session(r)
       end)
@@ -388,7 +283,7 @@ function M.start(o)
     opener = function()
       if o.resume and caps.loadSession then
         sid, loading = o.resume, true
-        return rpc.request("session/load", { sessionId = o.resume, cwd = cwd, mcpServers = {}, _meta = meta }, function(r, e)
+        return rpc.request("session/load", { sessionId = o.resume, cwd = cwd, mcpServers = {} }, function(r, e)
           loading = false
           -- a session it can't load is gone on its side: start over (the task is sent again)
           if e then sid = nil; return fresh() end

@@ -34,8 +34,6 @@ function M.inbox()
   local _, root = entries()
   if root then require("sepal.inbox").open(root) end
 end
--- :Sepal models: the agents option as an editable buffer, :w saves it
-function M.models() require("sepal.models").open() end
 
 local function started(e)
   if e.status == "queued" then return M.notify("queued: " .. e.title .. " · it starts when a running task is done") end
@@ -93,20 +91,6 @@ function M.qf()
   require("sepal.inbox").open(e.root)
 end
 function M.weigh() require("sepal.review").weigh() end
--- :Sepal why: the landed task that wrote the line under the cursor, and what it decided
-function M.why()
-  local list, root = entries()
-  if list then require("sepal.why").line(root, list) end
-end
--- :Sepal graph: the newest task's stages as a graph, in a tab of its own; the plan of the swarm it's part of, if any
-function M.graph()
-  local list = entries()
-  if not list then return end
-  local e = list[1]
-  if not e then return M.notify("no task yet") end
-  for _, x in ipairs(list) do if vim.tbl_contains(x.swarm or {}, e.id) then e = x break end end
-  require("sepal.agent").graph(e)
-end
 -- :Sepal panel: a board at the right that shows each task and what its agent is doing (a toggle)
 function M.panel()
   local _, root = entries()
@@ -168,7 +152,7 @@ function M.tidy(buf)
   return lines
 end
 
--- Only an explicit check goes into a draft. :SepalConfig suggests the rest.
+-- Only an explicit Tests command in AGENTS.md or CLAUDE.md goes into a draft.
 function M.find_check(cwd)
   local root = vim.fs.root(cwd, ".git")
   if root then return require("sepal.project").command(root, "Tests") end

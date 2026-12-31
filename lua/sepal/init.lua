@@ -10,7 +10,7 @@ local M = {}
 local C = {
   cmd = { "claude-agent-acp" }, -- the agent: an ACP adapter's argv (Claude's by default), run in each task's worktree
   check = nil,         -- the check for tasks without a `Done when:` line, e.g. "make test"; nil: no check
-  format = nil,        -- what formats the files each agent's turn changed, before the check; nil: this repo's Format files (:SepalConfig); a shell command: it, on every file (added after it), in every repo; false: none. A file that wasn't formatted before the task is left alone
+  format = nil,        -- what formats the files each agent's turn changed, before the check; nil: this repo's Format files in AGENTS.md; a shell command: it, on every file (added after it), in every repo; false: none. A file that wasn't formatted before the task is left alone
   retries = 1,         -- when the check fails, the agent gets its output and this many more tries
   tournament = nil,    -- models for a best of n, { "opus", "sonnet" }: <c-c><c-n> in a feat runs it on each; of those that pass, the fewest hunks the check passes without win, then the fewest changed lines (nil: <c-c><c-n> runs on your agents' models)
   escalate = nil,      -- a model (or an agents entry's key or name) a feat whose check still fails after its retries runs on once, from a fresh worktree, instead of failing
@@ -35,47 +35,10 @@ local C = {
 local MODELS = { ask = "sonnet" } -- a question needs no top-tier model
 C.models = vim.tbl_extend("force", {}, MODELS)
 local highlight -- below
--- a config from before transports ran claude and pi in a terminal, with their own flags: now
--- they run through their ACP adapters (an entry with a transport is left as it is); agy is Antigravity's CLI, its own adapter
-local ADAPTERS = { claude = { "claude-agent-acp" }, pi = { "pi-acp" }, agy = { "agy", "acp" } }
-local function migrate_cmd(c)
-  local c1 = type(c) == "table" and c[1] or c
-  local to = type(c1) == "string" and ADAPTERS[vim.fs.basename(c1)]
-  if not to or (to[2] and type(c) == "table" and c[2] == to[2]) then return c end
-  return vim.deepcopy(to)
-end
-function M._migrate(a)
-  if type(a) ~= "table" or (a.transport and a.transport ~= "acp") then return a end
-  local c = a.transport and a.cmd or migrate_cmd(a.cmd)
-  -- agy runs in its auto mode, read-only runs too (its default one asks before every command), so it doesn't wait for you
-  if type(c) == "table" and type(c[1]) == "string" and vim.fs.basename(c[1]) == "agy" and c[2] == "acp" and (a.mode or "auto") == "auto" then
-    a = vim.tbl_extend("force", a, { cmd = c, mode = "auto", readonly_mode = a.readonly_mode or "auto" })
-  end
-  if a.transport or c == a.cmd then return a end
-  a = vim.tbl_extend("force", a, { cmd = c })
-  -- claude's --permission-mode and --effort carry over as the adapter's mode and effort option
-  local args, effort = type(a.args) == "table" and a.args or {}, a.effort
-  for i, x in ipairs(args) do
-    if x == "--permission-mode" and not a.mode then a.mode = args[i + 1] end
-    if x == "--effort" then effort = args[i + 1] end
-  end
-  if c[1] == "claude-agent-acp" and effort then a.options = vim.tbl_extend("keep", a.options or {}, { effort = effort }) end
-  a.args, a.effort = nil, nil
-  return a
-end
 function M.setup(opts)
   local sakura, hl = C.sakura, C.highlights
   C = vim.tbl_extend("force", C, opts or {})
   C.models = vim.tbl_extend("force", MODELS, (opts or {}).models or {}) -- models = { implement = "opus" } keeps ask's
-  -- agents.json (:Sepal models saved it) wins over the agents option; delete it to go back
-  local aj = io.open(vim.fs.joinpath(C.worktrees, "agents.json"))
-  if aj then
-    local ok, data = pcall(vim.json.decode, aj:read("a"))
-    aj:close()
-    if ok and type(data) == "table" then C.agents = data end
-  end
-  C.cmd = migrate_cmd(C.cmd)
-  if type(C.agents) == "table" then C.agents = vim.tbl_map(M._migrate, C.agents) end
   -- loading sepal set the colors already: again only when they're asked to change
   if C.sakura ~= sakura or not vim.deep_equal(C.highlights, hl) then highlight() end
 end

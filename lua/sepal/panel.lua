@@ -48,7 +48,7 @@ local HINT = {
   swarmed = "its tasks below · v in :Sepal inbox verifies",
 }
 M.HINT, M.COUNTS = HINT, COUNTS -- tests check every status has a hint
-M.quota = {} -- session, week: the Claude plan's limits as its last run said (a transport's quota event)
+M.quota = {} -- session, week: the plan's limits as the last run said (a transport's quota event)
 -- the provider's logo, by what its model is called; icons = { claude = "…", … } in setup changes them
 local PROVIDERS = {
   { "devin", "❖", { "fusion", "swe" }, "SepalDim" }, -- first: fusion names contain "claude"/"opus"
@@ -167,7 +167,6 @@ local function who(e, C)
   local l, hl, mhl = logo(e.model or cmd)
   return l, hl, e.model and model(e.model) or e.status == "running" and "loading model…" or cmd, mhl
 end
-M.who = who -- the graph's planner box shows it too
 -- everything card reads of e, as a string: the cache key for its rows
 local function card_sig(e, w, now, C, icons_sig, sepal)
   local s, subs, u = e.stat, {}, e.usage
@@ -391,7 +390,7 @@ function M.render()
     end
   end
   if #quota > 1 then
-    table.insert(quota, 2, { "claude ", "SepalDim" })
+    table.insert(quota, 2, { "plan ", "SepalDim" })
     header[#header + 1] = quota
   end
   header[#header + 1] = { { " " .. string.rep("─", width - 2), "SepalDim" } }
@@ -537,12 +536,7 @@ function M.toggle(root)
       local id = rows[vim.api.nvim_win_get_cursor(0)[1]]
       local e = id and inbox.find(vim.b[b].sepal_panel, id)
       if e then require("sepal.agent").open(e) end
-    end, o("Watch the agent, open the task's chat, or a swarm's graph"))
-    vim.keymap.set("n", "O", function()
-      local id = rows[vim.api.nvim_win_get_cursor(0)[1]]
-      local e = id and inbox.find(vim.b[b].sepal_panel, id)
-      if e then require("sepal.agent").graph(e) end
-    end, o("Show the task's stages, or a swarm's plan, as a graph"))
+    end, o("Watch the agent or open the task's chat"))
     local g = vim.api.nvim_create_augroup("sepal.panel", {})
     vim.api.nvim_create_autocmd("BufHidden", { group = g, buffer = b, callback = function() drawn, prev = nil, nil end })
     vim.api.nvim_create_autocmd("WinResized", { group = g, callback = function()

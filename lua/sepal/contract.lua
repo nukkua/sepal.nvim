@@ -142,8 +142,7 @@ function M.notes_for(kind)
     return SOLO .. '\n- Write your verdict to .sepal/verdict.json: { "tasks": [ { "id": <its number>, "ok": true|false, "ask": "<what to ask of it>" } ] }.'
   end
   return "- Write .sepal/result.md (relative to your cwd; it never lands): its first line a one-line summary, then a \"- \" line"
-    .. " per decision the task left open (ending in (path:line) when it is about one line)."
-    .. " In the same command as your last edit or check, not a turn of its own; don't read it back." -- its fallback: the last notes
+    .. " per decision the task left open (ending in (path:line) when it is about one line)." -- its fallback: the last notes
 end
 
 local function left_note(e)
@@ -165,7 +164,7 @@ function M.notes(e, again)
   if e.kind == "orchestrate" then
     local models = sepal().plan_models()
     local n = { "", "---", "How to plan this (from sepal, not part of the task):",
-      "- " .. SOLO .. " Sepal runs the plan. Change nothing: read only what you need to plan (search before you open files: each task's agent reads its own"
+      "- " .. SOLO .. " Sepal runs the plan. Change nothing: read only what you need to plan (each task's agent reads its own"
         .. " details) and plan the work as tasks for other agents. Each runs alone in its own git worktree, in parallel,"
         .. " blind to the others' changes: each must stand on its own.",
       "- As few tasks as the work needs, separable ones: split only into independent parts (other files or areas) that"
@@ -191,11 +190,6 @@ function M.notes(e, again)
   local n = { "", "---", "How to work on this (from sepal, not part of the task):",
     "- " .. SOLO,
     "- You're in a git worktree: edit here, decide instead of asking. Don't commit, push or switch branches.",
-    "- Your shell starts in the worktree: never `cd` to its path.",
-    "- Read only what the task needs: search before you open files, open the parts you need, don't reread what you've seen."
-      .. " A Context: section's lines are already found: read them, don't search for them again.",
-    "- Every turn sends the whole chat again: make calls that don't need each other's answers in one turn.",
-    "- The same edit in several places: one sed over the files, not a read and an edit each.",
     "- Match the codebase: its structure, conventions and comment density. The smallest change that fully does the task:"
       .. " no option, abstraction or \"for later\" code nobody asked for. Other work you notice: list it at the end, leave it alone." }
   n[#n + 1] = M.notes_for()
@@ -203,7 +197,6 @@ function M.notes(e, again)
   if e.check then n[#n + 1] = ("- Done when `%s` passes. sepal runs it when you end and sends you its failures:"
     .. " don't run it yourself; try your change with the narrowest test of it at most."):format(e.check)
   else n[#n + 1] = "- Run the tests for what you changed, once." end
-  n[#n + 1] = "- Don't benchmark or rerun what passed, unless the task asks for it or is risky (a migration, a bug that's hard to reproduce)."
   local limit = sepal().config().timeout
   if limit then n[#n + 1] = ("- You have %g minutes, then sepal stops you: get it working first, then refine."):format(limit) end
   if ln then n[#n + 1] = "- " .. ln end

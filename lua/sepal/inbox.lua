@@ -106,7 +106,6 @@ local function read(path, legacy)
     if e.status == "split" then e.status, e.swarm, e.split = "swarmed", e.split, nil end -- older inboxes: split was renamed swarmed
     if e.kind == "btw" or e.kind == "guide" then e.kind = "ask"
     elseif e.kind == "auto" then e.kind = nil end
-    if type(e.agent) == "table" then e.agent = require("sepal")._migrate(e.agent) end -- saved before transports: claude/pi run as their ACP adapters
   end
   return list
 end
@@ -251,8 +250,6 @@ local counted -- the counts at the last render: User SepalChanged fires only whe
 local function render() -- in a batch only flagged, drawn once at its end
   if batching > 0 then pending.render = true return end
   draw()
-  local swarm = package.loaded["sepal.swarm"]
-  if swarm then swarm.redraw() end
   -- render runs on every tool call of every running task; the counts move a few times a task
   local sig = {}
   for root in pairs(cache) do
@@ -345,8 +342,7 @@ function M.keys(e)
   add(not live and vim.tbl_contains({ "interrupted", "stopped", "error" }, e.status), "c continue")
   add(live or e.session or e.result or e.answer, "r reply")
   local chat = package.loaded["sepal.chat"]
-  local graph = e.kind == "orchestrate" and #(e.plan or {}) > 0
-  add(live or graph or chat and chat.get(e.id), live and "o watch" or graph and "o graph" or "o chat")
+  add(live or chat and chat.get(e.id), live and "o watch" or "o chat")
   add(live, "x stop")
   return table.concat(k, "  ") .. "  g? all keys"
 end
@@ -918,14 +914,12 @@ function M.open(root)
     vim.keymap.set("n", "B", on(agent.branch), o("Make a branch of its result"))
     vim.keymap.set("n", "r", on(agent.reply), o("Reply: the agent continues this task"))
     vim.keymap.set("n", "c", on(agent.resume), o("Continue a task that was cut short (quit, stopped, crashed)"))
-    vim.keymap.set("n", "o", on(agent.open), o("Watch the agent, open the task's chat, or a swarm's graph"))
-    vim.keymap.set("n", "O", on(agent.graph), o("Show the task's stages, or a swarm's plan, as a graph"))
+    vim.keymap.set("n", "o", on(agent.open), o("Watch the agent or open the task's chat"))
     vim.keymap.set("n", "x", on(agent.stop), o("Stop it"))
     vim.keymap.set("n", "a", on(agent.answer), o("Answer what the agent asks permission for"))
     vim.keymap.set("n", "s", on(agent.swarm), o("Swarm a plan into its tasks"))
     vim.keymap.set("n", "v", on(agent.verify), o("Verify a ready or landed task, or a swarm's tasks"))
     vim.keymap.set("n", "m", pick_model, o("Pick the model of the task's next run"))
-    vim.keymap.set("n", "M", function() require("sepal").models() end, o("Edit the agents"))
     vim.keymap.set("n", "C", function() require("sepal").clean() end, o("Drop the tasks that are over"))
     vim.keymap.set("n", "q", function() require("sepal").close() end, o("Close the inbox"))
     vim.keymap.set("n", "g?", function()

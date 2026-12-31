@@ -18,7 +18,7 @@ local WARN, ERROR = vim.log.levels.WARN, vim.log.levels.ERROR
 -- the card's activity for a tool call titled only by its tool's name, by the ACP kind of tool
 local VERB = { read = "reading", edit = "editing", delete = "deleting", move = "moving", search = "searching",
   think = "thinking", fetch = "fetching" }
--- a bare command (or pi's devin_sidekick) says nothing: a whimsical word instead, like Claude Code's, kept while the card shows one
+-- a bare command says nothing: a whimsical word instead, kept while the card shows one
 local WORDS = { "brewing", "pondering", "conjuring", "tinkering", "noodling", "percolating", "musing", "simmering",
   "whirring", "crafting", "churning", "spelunking", "cogitating", "marinating", "wrangling", "puzzling" }
 local function whim(was) return vim.tbl_contains(WORDS, was) and was or WORDS[math.random(#WORDS)] end
@@ -32,7 +32,7 @@ end
 -- e's agent: the one picked for it (agents option), else cmd
 local function agent_of(e)
   if e.agent and e.agent.cmd then return e.agent end
-  return sepal()._migrate(vim.tbl_extend("force", e.agent or {}, { cmd = C().cmd }))
+  return vim.tbl_extend("force", e.agent or {}, { cmd = C().cmd })
 end
 -- e's transport: "acp" (the default) or "term"
 local function transport(e) return agent_of(e).transport or "acp" end
@@ -584,7 +584,7 @@ run = function(e, prompt, wt)
     elseif t == "tool" then
       local was, title = e.activity, tostring(ev.title):gsub(wt_slash, ""):gsub(wt_pat, "."):gsub(home_pat, "~")
       -- a bare tool name ("Terminal", "bash") says less than what it does
-      e.activity = not title:find("%s") and ((ev.kind == "execute" or title == "devin_sidekick") and whim(was) or VERB[ev.kind]) or title
+      e.activity = not title:find("%s") and (ev.kind == "execute" and whim(was) or VERB[ev.kind]) or title
       -- in the chat once it's over: its first title is often only the tool's name ("bash")
       if not answers and (ev.status == "completed" or ev.status == "failed") and not seen[ev.id] then
         seen[ev.id] = true
@@ -1315,12 +1315,11 @@ show = function(b, e)
 end
 
 
--- o: a swarm's plan as a graph, else the task's agent: a term agent's terminal while it runs (type to it if you like; q in normal
+-- o: the task's agent: a term agent's terminal while it runs (type to it if you like; q in normal
 -- mode hides it, it keeps going), else the chat sepal keeps of its runs
 function M.open(e)
   local j = jobs[e.id]
   if j and j.asking and j.asking.respond then return M.answer(e) end -- its chat is read-only: answer here
-  if e.kind == "orchestrate" and #(e.plan or {}) > 0 then return require("sepal.swarm").graph(e) end -- a swarm's plan says more than its planner's chat
   if j and j.buf and vim.api.nvim_buf_is_valid(j.buf) then return show(j.buf, e) end
   if queued(e) then return notify("it's queued, it starts when a running task is done") end
   if inbox.foreign(e) then return notify("it runs in another Neovim: watch it there") end

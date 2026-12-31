@@ -9,7 +9,7 @@ A Neovim 0.12+ plugin: you write a task, an agent works on it alone in a git wor
 - Lint: `selene lua plugin tests` (CI runs it); not on PATH: `nix run nixpkgs#selene -- lua plugin tests`.
 - Format files: `nix run nixpkgs#stylua --` (sepal runs it on what a feat changed; a file that was not formatted before is left as it is).
 - Measure before optimizing: process spawns are the main loop's cost. `SEPAL_PROFILE=<file>` on the test command samples the main loop.
-- What Claude is told it has left (transport/acp.lua) is measured with `nvim -l tests/left_agents.lua [model] [runs] [tasks]` (it spends tokens too).
+- What an ACP agent is told it has left (transport/acp.lua) is measured with `nvim -l tests/left_agents.lua [model] [runs] [tasks]` (it spends tokens too).
 
 ## Where things go
 
@@ -26,7 +26,7 @@ Every module opens with a comment saying what it's for: read that first. What it
 - Land and undo go through `git.plan_bg`, which checks the files again in the tick its callback runs: apply the plan in that callback, never after another async step.
 - Bulk inbox changes go in `inbox.batch(fn)` (one save per repo, one render).
 - Several nvims write one inbox file: `save` merges what the others wrote, and `inbox.foreign(e)` is a task another one runs (never act on it, only show it).
-- Inboxes and agents.json outlive the version that wrote them: `inbox.list` and `_migrate` must keep loading old ones. Paths under `worktrees` use `inbox.key(root)`; the path-named ones are read-only fallbacks, and the inbox one stays filtered by exact root (repos could share it).
+- Inboxes outlive the version that wrote them: `inbox.list` must keep loading old ones. Paths under `worktrees` use `inbox.key(root)`; the path-named ones are read-only fallbacks, and the inbox one stays filtered by exact root (repos could share it).
 - Optional plugins load through `optional(name)` in init.lua (`_optional` from other modules), never a bare `require`. The open draft is `require("sepal").draft()`: don't scan buffers for it.
 
 ## Changes that reach several files

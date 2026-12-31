@@ -1,6 +1,6 @@
 -- nvim -l tests/left_agents.lua [model] [runs] [tasks]  (from the repo root; it spends real tokens or your plan's
 -- quota: about $0.2 a run with opus). tasks is comma-separated: "rename,signature"
--- What telling Claude its context and quota left (sepal.transport.acp) is worth: claude-agent-acp gets tasks with a check
+-- What telling an ACP agent its context and quota left (sepal.transport.acp) is worth: claude-agent-acp gets tasks with a check
 -- on a fixed commit of this repo, through sepal's own transport, with the line ("on") and without it ("off"), in turns.
 -- Prints what each arm gets right, its cost, its context at the end and its time. Short tasks only show what the line costs:
 -- to see a gain, give it ones that fill the window. $SEPAL_AGENTS_TASKS: a Lua file returning { repo = path,

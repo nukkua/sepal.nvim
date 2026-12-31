@@ -6,7 +6,7 @@
 -- $SEPAL_HOLD: after its tool call it waits for $SEPAL_T/go-<worktree basename>, or a session/cancel.
 -- $SEPAL_ASK: asks to run a command outside its worktree first (needs you under "worktree").
 -- $SEPAL_REPLY: a file whose text is its reply instead. $SEPAL_USAGE: a usage_update's JSON (none without it).
--- $SEPAL_QUOTA: a quota/status_update's JSON, as claude-agent-acp sends. session/new's _meta goes to $SEPAL_T/meta.
+-- $SEPAL_QUOTA: a quota/status_update's JSON.
 -- $SEPAL_COST: each turn adds this many USD to its session's cost and reports the session's total, as ACP's
 -- usage_update does (kept in $SEPAL_T/cost: a loaded session goes on from it, a new one starts at 0).
 -- $SEPAL_ACP_ASK=path: asks to edit path (relative: in its cwd) and writes it if allowed (the
@@ -151,16 +151,12 @@ local function session_result()
       { id = "thought_level", category = "thought_level", type = "select", currentValue = "high",
         options = { { value = "low" }, { value = "medium" }, { value = "high" }, { value = "xhigh" } } },
     }
-  elseif not env("SEPAL_ACP_NOMODELS") then -- the model as a config option, like claude-agent-acp and pi-acp
+  elseif not env("SEPAL_ACP_NOMODELS") then -- the model as a config option
     r.configOptions = { { id = "model", category = "model", type = "select", currentValue = "claude-opus-5-5[1m]",
       options = { { value = "claude-opus-5-5[1m]", name = "Opus" }, { group = "aliases", name = "Aliases",
-        options = { { value = "opus" }, { value = "sonnet" }, { value = "haiku", name = "Haiku 5.5" }, { value = "devin/fusion" } } } } }, -- pi-acp's provider/id
+        options = { { value = "opus" }, { value = "sonnet" }, { value = "haiku", name = "Haiku 5.5" }, { value = "devin/fusion" } } } } },
       { id = "effort", category = "thought_level", type = "select", currentValue = "medium",
         options = { { value = "low" }, { value = "medium" }, { value = "high" } } } }
-    if env("SEPAL_ACP_DEFAULT") then -- claude-agent-acp's "default" row, its model in the description
-      r.configOptions[1].currentValue = "default"
-      table.insert(r.configOptions[1].options, 1, { value = "default", name = "Default (recommended)", description = "Opus 5.5" })
-    end
   end
   return r
 end
@@ -174,12 +170,10 @@ while true do
   if m.method == "initialize" then
     log("startup", vim.uv.cwd()) -- where it was spawned: a warm start's repo, before its worktree
     log("pid", tostring(vim.uv.os_getpid()))
-    log("countdown", env("CLAUDE_CODE_TOTAL_TOKENS_REMINDER") or "-")
     send({ id = m.id, result = { protocolVersion = tonumber(env("SEPAL_ACP_VERSION") or "1"),
       agentCapabilities = { loadSession = not env("SEPAL_ACP_NOLOAD") } } })
   elseif m.method == "session/new" then
     sid, cwd = "s1", m.params.cwd
-    if m.params._meta then put(T .. "/meta", vim.json.encode(m.params._meta)) end
     os.remove(T .. "/cost")
     log("cwd", cwd)
     send({ id = m.id, result = session_result() })

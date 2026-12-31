@@ -25,10 +25,9 @@ vim.pack.add({ "https://github.com/nukkua/sepal.nvim" })
 ```
 
 Install the default Claude adapter with `npm i -g @agentclientprotocol/claude-agent-acp`.
-For Pi, use `pi-acp` directly. Pi gets context reminders in the next
-[ACP](https://agentclientprotocol.com) prompt, not after each tool call.
-See `:help sepal-agents` for adapter and terminal setup. Run `:checkhealth sepal`
-to verify your setup.
+Any other [ACP](https://agentclientprotocol.com) adapter (such as `pi-acp`, `codex-acp`, or
+`agy acp`) works the same way. See `:help sepal-agents` for adapter and terminal setup. Run
+`:checkhealth sepal` to verify your setup.
 
 ## Your first task
 
@@ -49,8 +48,8 @@ to verify your setup.
    Press `g?` for all keys.
 
 If the check fails, the agent gets one retry by default. If no check is configured,
-sepal skips verification. Use `:SepalConfig` to save a formatter and check in the
-repo's `AGENTS.md`.
+sepal skips verification. Declare `- Format files: \`...\`` and `- Tests: \`...\`` in the
+repo's `AGENTS.md` to set defaults per repo.
 
 **Before landing:** save affected buffers. If your edits overlap, automatic landing
 pauses. Manual landing can leave conflict markers and does not rerun the check.

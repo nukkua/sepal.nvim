@@ -321,7 +321,8 @@ local function finish(e, wt, status, extra)
   elseif status == "error" then notify("✘ " .. e.title .. ": " .. tostring(e.error) .. " · :Sepal inbox", ERROR)
   elseif status == "failed" then
     local tries = (e.attempts or 0) + 1
-    notify(("✘ %s: `%s` %s after %d %s · :Sepal inbox"):format(e.title, e.check, e.same_way and "fails the same way" or "still fails", tries, tries == 1 and "try" or "tries"), WARN)
+    notify(("✘ %s: `%s` %s after %d %s · :Sepal inbox"):format(e.title, e.check, e.same_way and "fails the same way" or "still fails", tries, tries == 1 and "try" or "tries"), WARN,
+      { short = ("✘ %s: check failed: %s"):format(e.title, vim.trim(e.check_out or ""):match("[^\n]+$") or "no output") }) -- why, not the command you wrote
   elseif status == "nochange" then notify("no changes: " .. e.title .. (e.summary and ": " .. e.summary or ""))
   elseif status == "answered" then notify("● " .. e.title .. ": " .. tostring(e.summary) .. " · <CR> in :Sepal inbox reads it")
   elseif status == "planned" and not auto then

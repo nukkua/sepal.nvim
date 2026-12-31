@@ -2313,6 +2313,51 @@ test("notify: the builtin vim.notify gets a colored echo", function()
   eq(vim.trim(vim.fn.execute("messages")), "▲ sepal the agent is the only window")
 end)
 
+test("notify: one line that fits in fidget and the builtin; a notifier plugin gets it whole", function()
+  local long = "✘ " .. ("título "):rep(40) .. "\nsay why · L tries again"
+  vim.cmd.messages("clear")
+  sepal.notify(long, vim.log.levels.WARN)
+  local shown = vim.trim(vim.fn.execute("messages"))
+  assert(vim.startswith(shown, "✘ sepal título") and vim.endswith(shown, "L tries again"), shown) -- one icon
+  assert(vim.fn.strdisplaywidth(shown) <= vim.v.echospace, shown)
+  local got, notify = {}, vim.notify
+  package.loaded.fidget = { notify = function(msg) got[#got + 1] = msg end }
+  vim.notify = function(msg) got[#got + 1] = msg end -- a notifier plugin
+  sepal.notify("landed: x · 1 file +1 −0\n· one\n· two")
+  sepal.notify("working on it: x · :Sepal open watches")
+  sepal.notify(long)
+  sepal.notify(long, vim.log.levels.WARN)
+  vim.notify, package.loaded.fidget = notify, nil
+  eq({ got[1], got[2], got[4] }, { "landed: x · 1 file +1 −0 · 2 decisions", "working on it: x", long })
+  assert(vim.fn.strdisplaywidth(got[3]) <= 80 and vim.endswith(got[3], "L tries again"), got[3])
+  eq(sepal._short("日本語日本語", 7), "日本…語") -- cells, not characters
+end)
+
+test("notify: a failed check's one line says why", function()
+  clean(); reset()
+  vim.env.SEPAL_EDIT = [[echo broken > a.txt]]
+  vim.cmd.messages("clear")
+  send({ "Goal: never", "Done when: echo first; echo nope; exit 1" })
+  idle()
+  local shown = vim.fn.execute("messages")
+  assert(shown:find("✘ sepal never: check failed: nope", 1, true), shown)
+end)
+
+test("notify: many held while in the agent: the warnings, and how many more", function()
+  local got, notify = {}, vim.notify
+  vim.notify = function(msg) got[#got + 1] = msg end -- a notifier plugin
+  local back = vim.api.nvim_get_current_buf()
+  local b = vim.api.nvim_create_buf(false, true)
+  vim.b[b].sepal_agent = true
+  vim.api.nvim_set_current_buf(b)
+  for i = 1, 4 do sepal.notify("landed: " .. i) end
+  sepal.notify("needs you", vim.log.levels.WARN)
+  vim.api.nvim_set_current_buf(back)
+  vim.notify = notify
+  vim.api.nvim_buf_delete(b, { force = true })
+  eq(got, { "needs you", "4 more in :Sepal inbox" })
+end)
+
 test("a task shows its keys on top, like the inbox", function()
   local function help() -- the wrapped lines joined back, from the first key (past who works on it)
     local m = vim.api.nvim_buf_get_extmarks(0, -1, 0, 0, { details = true, type = "virt_lines" })[1]

@@ -166,10 +166,11 @@ function M.status()
   return table.concat(out, " ")
 end
 
--- every message is "what happened", shown under "sepal".
+-- every message is "what happened", shown under "sepal": on one line (see M._short) by fidget and the builtin.
 -- info goes to fidget if installed (corner, fades out); warnings/errors stay in vim.notify so they're not missed.
--- with the builtin vim.notify they're echoed with a colored icon; a notifier plugin gets plain text
--- o.icon: { text, hl } instead of the level's; o.key, o.ttl: fidget's (same key replaces, ttl in seconds)
+-- with the builtin vim.notify they're echoed with a colored icon; a notifier plugin gets plain text, whole
+-- o.icon: { text, hl } instead of the level's; o.key, o.ttl: fidget's (same key replaces, ttl in seconds);
+-- o.short: what the one line says instead of msg
 local ICON = { [vim.log.levels.ERROR] = { "✘", "SepalError" }, [vim.log.levels.WARN] = { "▲", "SepalWarn" } }
 local missing = {} -- module -> true when require failed; a changed runtimepath tries it again
 local function optional(name)
@@ -196,6 +197,23 @@ local function desktop(msg)
 end
 M._focus = function(f) focused = f end -- tests
 
+-- msg on one line of at most width cells, cut in the middle: its start says which task, its end why or what to press.
+-- An agent's decisions ("· " lines) are only counted, and where to look isn't repeated: the inbox has it all
+function M._short(msg, width)
+  local n_dec
+  msg, n_dec = vim.trim(msg):gsub("\n· [^\n]*", "")
+  msg = msg:gsub(" · :Sepal inbox$", ""):gsub(" · :Sepal open watches$", ""):gsub("%s*\n%s*", " · ")
+  if n_dec > 0 then msg = ("%s · %d decision%s"):format(msg, n_dec, n_dec == 1 and "" or "s") end
+  local out, n, keep = msg, vim.fn.strchars(msg), width
+  while keep > 1 and vim.fn.strdisplaywidth(out) > width do
+    keep = keep - 1
+    local tail = math.floor(keep / 2)
+    out = vim.fn.strcharpart(msg, 0, keep - tail) .. "…" .. vim.fn.strcharpart(msg, n - tail)
+  end
+  return out
+end
+local function corner() return math.min(80, vim.o.columns - 4) end -- fidget's
+
 function M.notify(msg, lvl, o)
   if not focused and (lvl or 0) >= vim.log.levels.WARN then desktop(msg) end
   if vim.b.sepal_agent then
@@ -205,7 +223,12 @@ function M.notify(msg, lvl, o)
         if vim.b.sepal_agent then return end
         local h = held
         held = {}
-        for _, n in ipairs(h) do M.notify(n[1], n[2], n[3]) end
+        local more = 0 -- many at once would fill the screen: only the warnings show
+        for _, n in ipairs(h) do
+          if #h > 3 and (n[2] or 0) < vim.log.levels.WARN then more = more + 1
+          else M.notify(n[1], n[2], n[3]) end
+        end
+        if more > 0 then M.notify(more .. " more in :Sepal inbox") end
         return true
       end })
     end
@@ -213,11 +236,18 @@ function M.notify(msg, lvl, o)
   end
   lvl, o = lvl or vim.log.levels.INFO, o or {}
   local fidget = optional("fidget")
-  if fidget and lvl <= vim.log.levels.INFO then
+  local to_fidget = fidget and lvl <= vim.log.levels.INFO
+  local builtin = not to_fidget and (debug.getinfo(vim.notify, "S").source or ""):match("^@?vim/")
+  if to_fidget then
+    msg = M._short(o.short or msg, corner())
     return fidget.notify((o.icon and o.icon[1] .. " " or "") .. msg, lvl, { annote = "sepal", key = o.key, ttl = o.ttl })
   end
-  if not (debug.getinfo(vim.notify, "S").source or ""):match("^@?vim/") then return vim.notify(msg, lvl, { title = "sepal" }) end
+  if not builtin then return vim.notify(msg, lvl, { title = "sepal" }) end
+  -- what the last line holds without "Press ENTER", less its icon and "sepal"
+  msg = M._short(o.short or msg, math.max(vim.v.echospace - 8, 20))
   local icon = o.icon or ICON[lvl] or { "●", "SepalInfo" }
+  local own, rest = msg:match("^(\226[\128-\191][\128-\191]) (.+)$") -- its own icon (✘ ▲ ● ◇ ✔ ◆) instead of two
+  if own then icon, msg = { own, icon[2] }, rest end
   vim.api.nvim_echo({ { icon[1] .. " ", icon[2] }, { "sepal ", "SepalTitle" }, { msg } }, true, { err = lvl >= vim.log.levels.ERROR })
 end
 
@@ -227,12 +257,12 @@ end
 local function progress(msg)
   local fp = optional("fidget.progress")
   if not fp then return function(final) if type(final) == "string" then M.notify(final) end end, function() end end
-  local h = fp.handle.create({ title = "sepal", message = msg, lsp_client = { name = "sepal" } })
+  local h = fp.handle.create({ title = "sepal", message = M._short(msg, corner()), lsp_client = { name = "sepal" } })
   return function(final)
     if not final then return h:cancel() end
-    if type(final) == "string" then h.message = final end
+    if type(final) == "string" then h.message = M._short(final, corner()) end
     h:finish()
-  end, function(m) h:report({ message = m }) end
+  end, function(m) h:report({ message = M._short(m, corner()) }) end
 end
 
 M.progress = progress

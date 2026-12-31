@@ -530,7 +530,8 @@ check = function(e, wt)
         j3.sync_conflict = true
         return run_checks(e, wt, check_list(e, j3))
       end
-      git.apply(changes)
+      local ok, why = git.apply(changes)
+      if not ok then return finish(e, wt, "error", { error = "could not add other landed changes: " .. why }) end
       j3.synced_seq = math.max(j3.synced_seq or 0, item.seq or 0)
       j3.synced_ids = j3.synced_ids or {}
       j3.synced_ids[item.id] = item.to
@@ -1503,9 +1504,20 @@ function M.land(e, auto)
     local s = state[e.id]
     local stale = e.check and e.checked == true and #conflicts == 0
       and pending_landed(e, s and s.checked_seq or 0, s and s.checked_ids) or {}
-    git.apply(changes)
+    local ok, why = git.apply(changes)
     reload(changes, bufs)
-    e.landed, e.base = { from = e.base, to = e.result }, e.result -- a reply lands only what's new
+    if not ok then
+      wake_land(e.root)
+      return notify("not landed: " .. e.title .. ": " .. why .. " · L tries again", WARN)
+    end
+    e.landed, e.base = { from = e.base, to = e.result, mine = changes.mine }, e.result -- a reply lands only what's new
+    if changes.mine then -- to -> from would take your edits out too: undo goes by what this wrote
+      landing[e.id] = "being saved for U"
+      git.record_bg(e.root, changes, ref(e, "before"), ref(e, "after"), function(saved)
+        landing[e.id] = nil
+        if saved and e.landed and e.landed.to == z then e.landed.saved = true; inbox.changed(e) end
+      end)
+    end
     e.status, e.why, e.conflicts = "landed", nil, #conflicts > 0 and conflicts or nil
     record_land(e, a, z, #stale == 0)
     inbox.changed(e)
@@ -1527,14 +1539,20 @@ function M.land(e, auto)
   end)
 end
 
--- take a landed task back out of your work tree (again a merge: your edits since stay)
+-- take a landed task back out of your work tree (again a merge: your edits since stay, and those from
+-- before it, also where the task did the same)
 function M.undo(e)
   if not e.landed then return notify("only a landed task can be taken back") end
   if landing[e.id] then return notify("a moment: it's " .. landing[e.id]) end
   local l = e.landed
+  if l.mine and not l.saved then
+    return notify("not taken back: " .. e.title .. ": what you had before it landed wasn't saved, so your edits could go too", WARN)
+  end
+  local from, to = l.to, l.from
+  if l.mine then from, to = ref(e, "after"), ref(e, "before") end
   landing[e.id], landing_root[e.id] = "being taken back", e.root
   local done_ = sepal().progress(e.title .. ": taking back")
-  git.plan_bg(e.root, l.to, l.from, function(changes, err)
+  git.plan_bg(e.root, from, to, function(changes, err)
     landing[e.id], landing_root[e.id] = nil, nil
     done_(true)
     if not changes then
@@ -1556,8 +1574,12 @@ function M.undo(e)
       wake_land(e.root)
       return notify("save these first: " .. table.concat(unsaved, ", "), WARN)
     end
-    git.apply(changes)
+    local ok, why = git.apply(changes)
     reload(changes, bufs)
+    if not ok then
+      wake_land(e.root)
+      return notify("not taken back: " .. e.title .. ": " .. why .. " · U tries again", WARN)
+    end
     e.base, e.landed, e.status, e.why = e.landed.from, nil, "undone", nil
     e.conflicts = #conflicts > 0 and conflicts or nil
     local r = landed[e.root]

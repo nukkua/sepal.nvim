@@ -817,6 +817,73 @@ test("an edit made while landing is kept: the freshness check re-plans instead o
   eq(e.status, "landed")
 end)
 
+test("undo leaves what you had before landing, also where the task did the same", function()
+  clean(); reset()
+  put("a.txt", "one\ntwo\nthree\nfour\nfive\n")
+  vim.env.SEPAL_EDIT = [[printf 'same\n' > 'n "ew.txt'; printf 'ONE\ntwo\nthree\nfour\nFIVE\n' > a.txt; echo x > added.txt]]
+  run({ "Goal: same as you" }, "<c-c><c-w>")
+  put('n "ew.txt', "same\n")
+  put("a.txt", "ONE\ntwo\nthree\nfour\nfive\n") -- your line 1 is its line 1 too
+  local e = newest()
+  notified(function() agent.land(e); settled() end)
+  eq(file("a.txt"), "ONE\ntwo\nthree\nfour\nFIVE\n")
+  put("a.txt", "ONE\ntwo\nTHREE\nfour\nFIVE\n") -- and line 3 since
+  e.landed.saved = nil -- nvim quit before it was saved
+  notified(function() agent.undo(e); settled() end)
+  eq({ e.status, file("added.txt") }, { "landed", "x\n" })
+  e.landed.saved = true
+  notified(function() agent.undo(e); settled() end)
+  eq(e.status, "undone")
+  eq(file('n "ew.txt'), "same\n", "undo deleted your file")
+  eq(file("a.txt"), "ONE\ntwo\nTHREE\nfour\nfive\n")
+  eq(file("added.txt"), nil)
+end)
+
+test("undo of a landing with conflict markers brings your version back", function()
+  clean(); reset()
+  vim.env.SEPAL_EDIT = [[printf 'one\nAGENT\nthree\n' > a.txt]]
+  run({ "Goal: markers" }, "<c-c><c-w>")
+  put("a.txt", "one\nMINE\nthree\n")
+  local e = newest()
+  notified(function() agent.land(e); settled() end)
+  eq(e.conflicts, { "a.txt" })
+  notified(function() agent.undo(e); settled() end)
+  eq({ e.status, file("a.txt"), e.conflicts }, { "undone", "one\nMINE\nthree\n" })
+end)
+
+test("a full disk while landing or undoing leaves every file as it was and says so", function()
+  clean(); reset()
+  put("b.txt", "1\n2\n3\n4\n5\n")
+  vim.env.SEPAL_EDIT = [[echo agent > a.txt; printf '1\n2\n3\n4\nAGENT\n' > b.txt]]
+  run({ "Goal: full" }, "<c-c><c-w>")
+  put("b.txt", "MINE\n2\n3\n4\n5\n")
+  local e, open = newest(), io.open
+  -- the nth file written gets cut: b.txt's merge inputs are 1 to 3, then a.txt and b.txt
+  local function full(nth, fn)
+    local writes = 0
+    rawset(io, "open", function(p, mode)
+      local f, err = open(p, mode)
+      if mode ~= "wb" or not f then return f, err end
+      writes = writes + 1
+      if writes ~= nth then return f end
+      return { write = function(_, s) f:write(s:sub(1, 1)); return nil, "No space left on device" end, close = function() return f:close() end }
+    end)
+    local ok, got = pcall(notified, function() fn(e); settled() end)
+    rawset(io, "open", open)
+    assert(ok, got)
+    assert(got[1][1]:find("No space left on device", 1, true), vim.inspect(got))
+    eq(vim.fn.glob(work .. "/.sepal-*", false, true), {}, "temporary files left behind")
+  end
+  for _, nth in ipairs({ 1, 5 }) do
+    full(nth, agent.land)
+    eq({ e.status, file("a.txt"), file("b.txt") }, { "ready", "one\ntwo\nthree\n", "MINE\n2\n3\n4\n5\n" })
+  end
+  notified(function() agent.land(e); settled() end)
+  eq({ e.status, file("a.txt"), file("b.txt") }, { "landed", "agent\n", "MINE\n2\n3\n4\nAGENT\n" })
+  full(2, agent.undo)
+  eq({ e.status, file("a.txt"), file("b.txt") }, { "landed", "agent\n", "MINE\n2\n3\n4\nAGENT\n" })
+end)
+
 test("undoing runs off the main loop too", function()
   clean(); reset()
   vim.env.SEPAL_EDIT = [[echo landed > a.txt]]

@@ -525,7 +525,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   you without undoing).
                                                                 *:Sepal-undo*
 :Sepal undo       Take the newest landed task back out (a merge too: your
-                  edits since stay where they merge cleanly). Save affected
+                  edits since stay where they merge cleanly, and those from
+                  before it, also where the task did the same). Save affected
                   modified buffers first; overlaps can leave conflict markers.
                                                                 *:Sepal-open*
 :Sepal open       The newest running task's or finished task's chat in a

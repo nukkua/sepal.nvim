@@ -355,9 +355,11 @@ local function readb(path)
   return s
 end
 local function writeb(path, s)
-  local f = assert(io.open(path, "wb"))
-  f:write(s)
-  f:close()
+  local f, err = io.open(path, "wb")
+  if not f then return nil, err end
+  local ok, why = f:write(s)
+  local closed, late = f:close() -- a full disk may only show here
+  return ok and closed, why or late
 end
 -- cat-file --batch -Z's stdout parsed as a list in the specs' order: content, or nil where the
 -- record's header was "<name> missing"/"<name> ambiguous" or the object isn't a blob
@@ -405,6 +407,7 @@ local function observe(path)
   local mode = not st and "000000" or st.type == "link" and "120000"
     or st.type == "file" and (bit.band(st.mode, 64) ~= 0 and "100755" or "100644") or "other"
   local cur = st and (st.type == "link" and vim.uv.fs_readlink(path) or st.type == "file" and readb(path)) or nil
+  if st and cur == nil then mode = "other" end -- it can't be read: left alone, not taken for a deleted one
   return mode, cur
 end
 
@@ -433,12 +436,18 @@ local function merge3(root, c, cur, base, theirs, done)
   local function go(exit)
     local base_ = vim.fn.tempname()
     local t = { base_ .. ".1", base_ .. ".2", base_ .. ".3" }
-    writeb(t[1], cur); writeb(t[2], base); writeb(t[3], theirs)
     local function finish(r)
       for _, p in ipairs(t) do os.remove(p) end
       local merged = r.code >= 0 and r.code < 128 and r.stdout or nil
       c.content, c.conflict = merged or cur, r.code ~= 0 or not merged
       exit()
+    end
+    for i, s in ipairs({ cur, base, theirs }) do
+      local ok, err = writeb(t[i], s)
+      if not ok then -- git would merge a cut version
+        c.failed = err or "could not write " .. t[i]
+        return vim.schedule(function() finish({ code = -1, stdout = "" }) end)
+      end
     end
     -- no wait: the merges run side by side (see decide); its temp files go when it exits
     if not pcall(vim.system, vim.list_extend({ "git", "-C", root },
@@ -454,7 +463,8 @@ local function merge3(root, c, cur, base, theirs, done)
 end
 
 -- the change each file of files needs to apply a -> b, against blob (oid -> content); skipped ones
--- are left out, every kept one gets .seen (what it observed, for plan_bg's freshness check). The
+-- are left out, every kept one gets .seen (what it observed, for plan_bg's freshness check and
+-- record_bg). changes.mine: a file, skipped ones too, wasn't as in a, so b -> a isn't its undo. The
 -- merges run off the main loop: on_done(changes) when the last exits (at once when there are none)
 local function decide(root, files, blob, on_done)
   local changes, pending = {}, 0
@@ -478,6 +488,7 @@ local function decide(root, files, blob, on_done)
     local old, new = status ~= "A" and blob[f.old] or nil, status ~= "D" and blob[f.new] or nil
     local c = { rel = rel, path = path, seen = { mode = mode, cur = cur } }
     c.mode = mode == f.oldmode and f.newmode or mode
+    if mode ~= f.oldmode or cur ~= old then changes.mine = true end
     if linked_above(path) or mode == "other" or f.oldmode == "160000" or f.newmode == "160000" then
       c.conflict, c.preserve = true, true
     elseif mode == "120000" or f.oldmode == "120000" or f.newmode == "120000" then
@@ -505,7 +516,7 @@ end
 
 -- what applying a -> b to the work tree would do, to cb({ { rel, path, content (nil: delete),
 -- conflict } } — nil when a file kept changing under it after 3 tries, or nil and why when git
--- couldn't read a -> b: an empty plan would land nothing yet count as landed). The diff, the objects and
+-- couldn't read a -> b or a merge couldn't be written: an empty plan would land nothing yet count as landed). The diff, the objects and
 -- every merge run off the main loop; before cb each file is observed once more and cb runs in that
 -- same tick, so what it checked and what the caller applies can't drift apart
 function M.plan_bg(root, a, b, cb, tries)
@@ -514,18 +525,15 @@ function M.plan_bg(root, a, b, cb, tries)
     if r.code ~= 0 then return cb(nil, vim.trim(r.stderr or ""):match("[^\n]*")) end
     local files, oids = parse_diff(r.stdout)
     local function check(changes, had_async)
-      if not had_async then
-        for _, c in ipairs(changes) do c.seen = nil end
-        return cb(changes)
-      end
+      if not had_async then return cb(changes) end
       for _, c in ipairs(changes) do
+        if c.failed then return cb(nil, c.failed) end
         local mode, cur = observe(c.path)
         if mode ~= c.seen.mode or cur ~= c.seen.cur then
           if tries >= 2 then return cb(nil) end
           return M.plan_bg(root, a, b, cb, tries + 1)
         end
       end
-      for _, c in ipairs(changes) do c.seen = nil end
       cb(changes)
     end
     local function with_blobs(blob) decide(root, files, blob, check) end
@@ -541,34 +549,64 @@ function M.plan_bg(root, a, b, cb, tries)
   end)
 end
 
--- carry out a plan: write (or delete) each file
+-- carry out a plan, to true, or nil and why. Every new version is written beside its file before any is
+-- renamed over it: a full disk stops it with your files as they were
 function M.apply(changes)
-  local made = {}
+  local tmps, made = {}, {}
   local function mkdirp(dir)
     if not made[dir] then made[dir] = true; vim.fn.mkdir(dir, "p") end
   end
-  for _, c in ipairs(changes) do
-    if not c.preserve then
-      if c.content == nil then os.remove(c.path)
-      else
-        local st = vim.uv.fs_lstat(c.path)
-        if st and st.type == "link" then assert(vim.uv.fs_unlink(c.path)) end
-        if c.mode == "120000" then
-          if st and st.type ~= "link" then assert(vim.uv.fs_unlink(c.path)) end
-          mkdirp(vim.fs.dirname(c.path))
-          assert(vim.uv.fs_symlink(c.content, c.path))
+  local ok, err = pcall(function()
+    local prefix = "/.sepal-" .. vim.uv.hrtime() .. "-"
+    for i, c in ipairs(changes) do
+      if not c.preserve and c.content ~= nil then
+        local dir = vim.fs.dirname(c.path) -- the nearest that exists: a file this plan deletes may be in its way
+        while (vim.uv.fs_stat(dir) or {}).type ~= "directory" do dir = vim.fs.dirname(dir) end
+        local tmp = dir .. prefix .. i
+        tmps[i] = tmp
+        if c.mode == "120000" then assert(vim.uv.fs_symlink(c.content, tmp))
         else
-          mkdirp(vim.fs.dirname(c.path))
-          writeb(c.path, c.content)
-          if c.mode and (not st or st.type ~= "file" or (bit.band(st.mode, 64) ~= 0) ~= (c.mode == "100755")) then
-            local permissions = st and st.type == "file" and bit.band(st.mode, 511) or 420
+          assert(writeb(tmp, c.content))
+          local st = vim.uv.fs_lstat(c.path)
+          local permissions = st and st.type == "file" and bit.band(st.mode, 511) or 420
+          if (bit.band(permissions, 64) ~= 0) ~= (c.mode == "100755") then
             permissions = bit.band(permissions, bit.bnot(73)) + (c.mode == "100755" and 73 or 0)
-            assert(vim.uv.fs_chmod(c.path, permissions))
           end
+          if bit.band(assert(vim.uv.fs_lstat(tmp)).mode, 511) ~= permissions then assert(vim.uv.fs_chmod(tmp, permissions)) end
         end
       end
     end
+    for i, c in ipairs(changes) do
+      if tmps[i] then
+        mkdirp(vim.fs.dirname(c.path))
+        assert(vim.uv.fs_rename(tmps[i], c.path))
+        tmps[i] = nil
+      elseif not c.preserve then os.remove(c.path) end
+    end
+  end)
+  for _, p in pairs(tmps) do os.remove(p) end
+  if ok then return true end
+  return nil, tostring(err)
+end
+
+-- the files an applied plan wrote, as they were and as it left them, in commits at refs before and after
+-- (only those files are in them): one git process off the main loop, to cb(ok)
+function M.record_bg(root, changes, before, after, cb)
+  local out = {}
+  local function commit(ref, version)
+    out[#out + 1] = ("commit %s\ncommitter sepal <sepal@localhost> 0 +0000\ndata 0\ndeleteall\n"):format(ref)
+    for _, c in ipairs(changes) do
+      local mode, content = version(c)
+      if not c.preserve and content ~= nil then
+        if mode ~= "120000" and mode ~= "100755" then mode = "100644" end
+        local path = c.rel:gsub('[%c"\\]', function(ch) return ("\\%03o"):format(ch:byte()) end)
+        vim.list_extend(out, { ('M %s inline "%s"\ndata %d\n'):format(mode, path, #content), content, "\n" })
+      end
+    end
   end
+  commit(before, function(c) return c.seen.mode, c.seen.cur end)
+  commit(after, function(c) return c.mode, c.content end)
+  bg(root, { "fast-import", "--quiet", "--force" }, { stdin = table.concat(out) }, function(r) cb(r.code == 0) end)
 end
 
 return M

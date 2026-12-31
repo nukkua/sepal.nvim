@@ -416,6 +416,7 @@ local function resend(e, wt)
   if not text then return false end
   e.next_reply, e.attempts, e.checked, e.check_out, e.in_check, e.status, e.activity = nil, 0, nil, nil, nil, "running", nil
   inbox.changed(e)
+  e.redo = nil
   local j = jobs[e.id]
   if j then j.fails = nil end
   local note = synced_note(j)
@@ -738,8 +739,13 @@ local function turn_over(e, wt, j, reply, c)
     end
     return finish(e, wt, status, extra)
   end
-  git.result(e.root, wt, e.base, ref(e, "result"), e.exclude, function(result)
-    e.result = result or e.result
+  -- a redo (see redo) replaces its first version only once it's whole: till then that one can still land
+  local again = type(e.redo) == "table" and e.redo
+  git.result(e.root, wt, again and again.base or e.base, ref(e, again and "redo" or "result"), e.exclude, function(result)
+    if again then
+      if j.stopped then return finish(e, wt, "stopped") end
+      if not result then return finish(e, wt, "error", { error = "could not save its redo (its first version is kept)" }) end
+    else e.result = result or e.result end
     local function rest()
       e.summary = first(c.summary or reply, 100) -- the reply itself isn't kept: only its summary and assumptions are shown
       local seen = {}
@@ -749,6 +755,18 @@ local function turn_over(e, wt, j, reply, c)
       end
       if result then return format(e, wt) end
       settle(e, wt) -- not saved: format would write e.result over what the agent just did
+    end
+    if again then
+      return git.stat_bg(e.root, again.base, result, function(st)
+        if j.stopped then return finish(e, wt, "stopped") end
+        if st.files == 0 and not e.next_reply then
+          local why = ("it overlaps your edits in %s and its redo changed nothing: L lands its first version with conflict markers"):format(again.files)
+          finish(e, wt, "needs", { why = why })
+          return notify("▲ not landed: " .. e.title .. "\n" .. why, WARN)
+        end
+        e.base, e.base0, e.result, e.stat, e.checked, e.redo = again.base, again.base, result, st, nil, true
+        rest()
+      end)
     end
     if e.result then return git.stat_bg(e.root, e.base, e.result, function(st) e.stat = st; rest() end) end
     rest()
@@ -837,7 +855,8 @@ run = function(e, prompt, wt)
     if not resumed and not e.verifying and not vim.startswith(prompt, e.task) then
       local base = e.base0 or e.base
       local where = not readonly(e.kind) and base and (" (git diff " .. base .. " shows it: start from that)") or ""
-      p = e.task .. "\n" .. contract.notes(e) .. "\n\n---\nYour earlier session is gone; what you did is in your worktree already" .. where .. ". Now:\n" .. prompt
+      local did = type(e.redo) == "table" and "" or "; what you did is in your worktree already" .. where
+      p = e.task .. "\n" .. contract.notes(e) .. "\n\n---\nYour earlier session is gone" .. did .. ". Now:\n" .. prompt
     end
     h.prompt(p)
   end
@@ -1475,20 +1494,48 @@ function M.continue(e, text)
     end)
   end
   e.attempts, e.checked, e.why, e.error, e.check_out, e.in_check = 0
+  if text then e.redo = nil end
   e.time = os.time()
   launch(e, text and text .. "\n" .. contract.notes(e, e.session), e.result or e.base)
+end
+
+-- e overlaps your edits in files (their names, as shown): its agent does its change again on your work tree
+-- as it is now, then it's checked and lands like any turn. Once: a second overlap needs you. e.redo (saved):
+-- { files, base } till that turn is over (see turn_over), then true; a reply clears it
+local function redo(e, files)
+  local seq, seen = landed_seq(e.root), current_landed(e.root)
+  jobs[e.id] = {} -- saving your work tree: counts as running, x stops it
+  e.redo = { files = files }
+  e.status, e.attempts, e.why, e.error = "running", 0, nil, nil
+  e.time = os.time()
+  inbox.changed(e)
+  git.snapshot(e.root, { ref(e, "base") }, function(now)
+    if jobs[e.id].stopped then return finish(e, nil, "stopped") end
+    if not now then return finish(e, nil, "error", { error = "could not save your work tree (git add / write-tree failed)" }) end
+    local prompt = ("Your change didn't land: it conflicts with the user's edits in %s, made while you worked. Your worktree is the user's work tree"
+      .. " as it is now, without your change. Make your change again on top of it, all of it, and keep the user's edits."
+      .. " This is what you had changed: `git diff %s %s`"):format(files, e.base, e.result)
+    diffs(e.root, prompt, function(own)
+      if jobs[e.id].stopped then return finish(e, nil, "stopped") end
+      jobs[e.id] = nil
+      e.redo.base = now
+      state[e.id] = { base_seq = seq, checked_seq = seq, seen_landed = seen, checked_ids = vim.deepcopy(seen) }
+      launch(e, prompt .. own .. "\n" .. contract.notes(e, e.session), now)
+    end)
+  end)
 end
 
 -- c: an agent cut short (nvim quit, x, Esc, it crashed) goes on where it was. A quit leaves its
 -- worktree behind: what's in it is saved as the result first. One that never started starts over.
 -- One cut short in sepal's own format or check (its agent's turn was over) only has those run again, on
--- a fresh worktree of its result, with a fresh `retries` budget
+-- a fresh worktree of its result, with a fresh `retries` budget. One cut short in a redo starts that over
 function M.resume(e)
   if M.running(e) then return notify("it's still running") end
   if not vim.tbl_contains({ "interrupted", "stopped", "error" }, e.status) then
     return notify("it wasn't cut short: r replies to it")
   end
   if not e.base and not readonly(e.kind) then return notify("it never started (your work tree wasn't saved): send it again") end
+  if type(e.redo) == "table" then return redo(e, e.redo.files) end
   if e.in_check and not readonly(e.kind) then return M.continue(e) end -- no text: the check, no agent
   local function go()
     M.continue(e, e.session and "You were interrupted. Carry on from where you left off." or e.task)
@@ -1564,7 +1611,7 @@ local function moved_bg(e, cb)
 end
 
 -- land e in your work tree as unstaged changes: a three-way merge per file, so what you changed
--- since the task started stays. auto: only when it's clean (no conflicts, no unsaved buffers)
+-- since the task started stays. auto: only when it's clean (no unsaved buffers; on conflicts its agent redoes it once)
 function M.land(e, auto)
   if M.running(e) then return notify("it's still running") end
   if e.status == "landed" or (e.landed and e.landed.to == e.result) then return notify("already landed: U takes it back") end
@@ -1595,6 +1642,12 @@ land_now = function(e, auto, a, z, done_, moved)
       local b = bufs[c.path]
       if b and vim.bo[b].modified then unsaved[#unsaved + 1] = c.rel end
       if c.conflict then conflicts[#conflicts + 1] = c.rel end
+    end
+    if auto and #conflicts > 0 and #unsaved == 0 and not e.redo then
+      local files = table.concat(conflicts, ", ")
+      redo(e, files)
+      wake_land(e.root)
+      return notify(("it overlaps your edits in %s, its agent redoes it on them: %s"):format(files, e.title))
     end
     if #unsaved > 0 or (auto and #conflicts > 0) then
       e.status = "needs"

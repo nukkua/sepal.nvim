@@ -619,8 +619,12 @@ those changes into the task's worktree and checks them together (retrying
 if needed, without an extra worktree or check; tasks in a checked swarm are
 still checked once together when all land). Landing applies
 the change to your work tree, unstaged, with a three-way merge per file
-(git merge-file for overlapping text edits). In auto mode it waits as
-"needs you" if a change conflicts or an affected buffer is unsaved; when a
+(git merge-file for overlapping text edits). In auto mode, if a
+change conflicts, the agent redoes it once on your work tree as it is then,
+and it's checked and landed again; it waits as "needs you" if it conflicts
+again, the redo changes nothing or an affected buffer is unsaved. Until the
+redo is done, its first version is kept: `x` stops it, then `L` lands that
+one with conflict markers and `c` starts the redo over. When a
 checked task lands on changes its check didn't see (another task landed, or
 you saved a file after the check started), a combined check runs
 in the background (cancelling an earlier one if another task lands right

@@ -696,7 +696,8 @@ test("landing does not delete a file whose executable bit you changed", function
   local e = newest()
   eq(e.status, "ready")
   assert(vim.uv.fs_chmod(work .. "/script.sh", 493))
-  notified(function() agent.land(e, true); settled() end)
+  vim.env.SEPAL_FIX = "true" -- its redo leaves the file alone
+  notified(function() agent.land(e, true); idle() end)
   eq(file("script.sh"), contents, "auto-land deleted a locally modified file")
   eq(e.status, "needs")
   notified(function() agent.land(e); settled() end)
@@ -1107,18 +1108,66 @@ test("check: the default for tasks without Done when:", function()
   eq(newest().checked, true)
 end)
 
-test("a task that overlaps your edits waits for you; L lands it with conflict markers", function()
+-- a task whose agent and you change a.txt's second line; its agent's redo runs fix. held: that turn waits for go() too
+local function overlap(fix, held, check)
   clean(); reset()
-  vim.env.SEPAL_HOLD, vim.env.SEPAL_EDIT = "1", [[printf 'one\nAGENT\nthree\n' > a.txt]]
-  local got = notified(function()
-    send({ "Goal: overlap" })
-    assert(vim.wait(5000, function() return newest().activity ~= nil end, 5), "the agent never started")
-    put("a.txt", "one\nMINE\nthree\n")
-    go(newest())
+  vim.env.SEPAL_HOLD, vim.env.SEPAL_EDIT, vim.env.SEPAL_FIX = "1", [[printf 'one\nAGENT\nthree\n' > a.txt]], fix
+  send({ "Goal: overlap", check and "Done when: " .. check })
+  local e = newest()
+  assert(vim.wait(5000, function() return e.activity ~= nil end, 5), "the agent never started")
+  put("a.txt", "one\nMINE\nthree\n")
+  if not held then vim.env.SEPAL_HOLD = nil end
+  go(e)
+  if not held then idle(); return e end
+  assert(vim.wait(5000, function() return type(e.redo) == "table" and e.activity ~= nil end, 5), "it never redid it")
+  return e
+end
+
+test("a task that overlaps your edits is redone on them by its agent, checked again and landed; U keeps your edits", function()
+  local e
+  local checks = T .. "/redo-checks"
+  notified(function() e = overlap("sed -i.bak 's/MINE/MINE+AGENT/' a.txt && rm a.txt.bak", false, "cat a.txt >> " .. checks) end)
+  eq({ e.status, e.why, e.checked, file("a.txt") }, { "landed", nil, true, "one\nMINE+AGENT\nthree\n" })
+  eq(read(checks), "one\nAGENT\nthree\none\nMINE+AGENT\nthree\n")
+  local p = prompts()
+  assert(p:find("it conflicts with the user's edits in a.txt", 1, true) and p:find("+AGENT", 1, true), p)
+  notified(function() agent.undo(e); settled() end)
+  eq(file("a.txt"), "one\nMINE\nthree\n")
+end)
+
+test("a redo that overlaps your newer edits needs you, it isn't redone again", function()
+  local e
+  notified(function()
+    e = overlap("echo AGENT > a.txt", true)
+    put("a.txt", "one\nNEWER\nthree\n")
+    go(e)
     idle()
   end)
+  eq({ e.status, file("a.txt") }, { "needs", "one\nNEWER\nthree\n" })
+  eq(select(2, prompts():gsub("Your change didn't land", "")), 1)
+end)
+
+test("x in a redo keeps the first version; c starts the redo over, also after a restart", function()
+  local e
+  notified(function()
+    e = overlap("echo BOTH > a.txt", true)
+    local first = e.result
+    agent.stop(e)
+    idle()
+    eq({ e.status, e.result, file("a.txt") }, { "stopped", first, "one\nMINE\nthree\n" })
+    inbox._t.reset()
+    e = newest()
+    vim.env.SEPAL_HOLD = nil
+    agent.resume(e)
+    idle()
+  end)
+  eq({ e.status, file("a.txt") }, { "landed", "BOTH\n" })
+end)
+
+test("a redo that changes nothing waits for you; L lands the first version with conflict markers", function()
+  local got = notified(function() overlap("true") end)
   eq(got[#got][2], vim.log.levels.WARN)
-  assert(got[#got][1]:find("it overlaps your edits in a.txt", 1, true), got[#got][1])
+  assert(got[#got][1]:find("it overlaps your edits in a.txt and its redo changed nothing", 1, true), got[#got][1])
   eq(file("a.txt"), "one\nMINE\nthree\n")
   eq(newest().status, "needs")
   notified(function() vim.cmd("Sepal land"); settled() end)

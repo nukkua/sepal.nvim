@@ -51,8 +51,9 @@ If the check fails, the agent gets one retry by default. If no check is configur
 sepal skips verification. Declare `- Format files: \`...\`` and `- Tests: \`...\`` in the
 repo's `AGENTS.md` to set defaults per repo.
 
-**Before landing:** save affected buffers. If your edits overlap, automatic landing
-pauses. When your files changed or another task landed since a task started, sepal
+**Before landing:** save affected buffers. If your edits overlap, the agent
+redoes its change once on your current files and sepal checks it again; if it still
+overlaps, automatic landing pauses. When your files changed or another task landed since a task started, sepal
 checks the combined changes in the task's worktree before landing (retrying if it
 fails). Manual landing can leave conflict markers. A checked task that lands cleanly
 on changes its check didn't see gets a combined check in the background.

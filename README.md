@@ -434,21 +434,19 @@ dropped).
   the tools are read-only (allowed like a search; a client may run them unasked; `$SEPAL_MCP_TOOLS`, names comma-separated, narrows them; `$SEPAL_MCP_PROFILE`, a file, gets a line per call: its time, its answer's bytes and what was asked): `outline_file` lists a file's functions as `start-end: signature` (treesitter, a Vue or Svelte file's script included, or keywords and indentation without a
   parser for it; a file of 120 lines or fewer comes whole;
   a doc without definitions lists its markdown headings or vimdoc tags; at 200 entries or the byte limit it gives the `path:<line>` to
-  continue from), gives the lines of `path:10-40,90-120` (with who uses the one or two functions they hold whole) and maps a directory: its files with their line counts and top-level names, its directories with their files' names when they fit a line, `find_symbol` where
+  continue from), gives the lines of `path:10-40,90-120` and maps a directory: its files with their line counts and top-level names, its directories with their files' names when they fit a line, `find_symbol` where
   a name is defined and used, each use with the function it's in (`M.acquire > done`: a local one's owner too; several names share the answer's lines, identical results shown once).
   `get_definition` gives a name's full source (a long class comes as its members' signatures; past 5 of a name, 3 and the rest's lines to pick from) and the definitions using it with the lines that do (`callers: true`: their source too, a long one's around the use, then every other line with the name, and that it's all of them when it is).
   Both need a git repo and see new files that aren't ignored. Both prefer `foo`'s definition for `foo.name` (in Lua, also `M.name` in `foo.lua` or `foo/init.lua`), but look for `.name` uses on any receiver. `get_definition` labels alternatives.
   Each takes several names or paths in one call. A single existing path can contain spaces; in a list or for a deleted file,
   double-quote it (`"app config.lua":10-20 other.lua`). `find_symbol`, `get_definition` and `search_code` accept `path`: files, directories or globs (`lua/` for just the plugin, `file:10` from line 10, `file:10-40,90-120` for those ranges); one that isn't there is said. `code: true` leaves docs out of `find_symbol` and `search_code` (unless `path` is only docs), `context: 2` shows that many lines around each match of `search_code` (about 60 lines an answer, then only the matches).
   `search_code` greps a Perl regex (one that matches nothing is searched as text, and another dialect's escapes are pointed out) and
-  says which definition or doc section each match is in, with its lines (too many: some of every file, and the `path:<line>` to go on from; long lines come whole up to 4,000 bytes an answer, then cut around the match); `review_changes` sums up the uncommitted changes (`base`: those since another commit or branch) as the
-  definitions they touch, after the uses left to check: those of a definition whose signature changed or that is gone, a top-level constant's too, but for the lines you changed
-  (by name, so another's of the same name may be among them; a Lua local's only where it was in scope, a bare name's not in comments).
+  says which definition or doc section each match is in, with its lines (too many: some of every file, and the `path:<line>` to go on from; long lines come whole up to 4,000 bytes an answer, then cut around the match).
   Follow `… more` from `find_symbol` with `search_code` and the given `path:<line>`. If not all matches were examined, the tools say so.
   A cut list puts the files the session asked about first, tests and docs
-  last; an answer unchanged since its last time is a line instead, so are source lines another answer showed, one that changed a little its diff, and either in full when asked once more; a miss names
-  what is near it (the file elsewhere, the names like it; a name defined outside `path`: its code uses there, or up to two definitions). A repo with 150 KB of text or less skips these search tools, not `delegate`: a grep is as cheap there
-  (`$SEPAL_MCP_TOOLS` offers those it names anyway). By default, search tools are attached only on read-only runs (`btw`, `guide`, `orchestrate`, omitting `review_changes`), where they cut tokens across Claude, Pi and Antigravity; `feat` and `auto` edits skip them (`auto` keeps `delegate`), because every model measured edited on fewer tokens without them. `$SEPAL_MCP_TOOLS` overrides this too.
+  last; a miss names
+  what is near it (the file elsewhere, identifiers containing it; a name defined outside `path`: its code uses there, or up to two definitions). A repo with 150 KB of text or less skips these search tools, not `delegate`: a grep is as cheap there
+  (`$SEPAL_MCP_TOOLS` offers those it names anyway). By default, search tools are attached only on read-only runs (`btw`, `guide`, `orchestrate`), where they cut tokens across Claude, Pi and Antigravity; `feat` and `auto` edits skip them (`auto` keeps `delegate`), because every model measured edited on fewer tokens without them. `$SEPAL_MCP_TOOLS` overrides this too.
   pi never starts a session's servers (`pi-acp` passes them on unread), so sepal runs pi through its
   own wrapper (`pi/pi`, a shim around `$PI_ACP_PI_COMMAND` or `pi`) whose extension registers it.
   The panel shows its tool calls, its `usage_update`s fill
@@ -487,21 +485,32 @@ as of this writing.
 
 #### Tokens left
 
-Claude only (any `cmd` that runs `claude-agent-acp`): after its tool calls the model reads what it has left, so it
-can pace a long task and finish before it runs out:
+Every ACP agent whose adapter reports `usage_update` (and, on a Claude plan, `quota/status_update`) is told what it has
+left so it can pace a long task and finish before it runs out (terminal agents don't report usage):
 
 ```
 context: 371955 of 400000 tokens left · 5-hour limit: 79% left · Weekly limit: 87% left
 ```
 
 The context is the numbers of the [context bar](#context-bar): the session's real window, higher again after a
-compaction. The limits are your Claude plan's, once Claude Code reports them (never with an API key). A Claude Code
-[hook](https://code.claude.com/docs/en/hooks) of the session prints the line, your own settings aren't touched;
-its subagents don't get it. It's advice, not a limit: `timeout` and `budget` are what stops a turn. Off, in the
-agent's `env` or your shell's (`"padded-countdown"` is Claude Code's own counter instead, undocumented):
+compaction. The limits are your Claude plan's, once Claude Code reports them (never with an API key). Delivery uses the
+best channel each adapter supports, from one shared file written by `acp.lua`:
+
+- **Claude (`claude-agent-acp`)**: a session [hook](https://code.claude.com/docs/en/hooks) (`PostToolBatch`, plus
+  `SessionStart` on `compact`) prints the line after every tool call, including edits; your own settings aren't touched
+  and internal subagents don't get it.
+- **Pi (`pi-acp`)**: sepal's `pi/sepal.ts` extension appends the line to each top-level `tool_result` (even on edits
+  without MCP), falling back to pi's own `getContextUsage()` before the first `usage_update` arrives.
+- **Other ACP adapters (`agy`, `codex-acp`, `opencode acp`, …)**: sepal's MCP server appends the line to tool answers
+  when attached (read-only runs and `delegate`), and `acp.lua` appends it to subsequent `session/prompt` turns (retries,
+  `r`, `c`) whenever usage or quota is known.
+
+It's advice, not a limit: `timeout` and `budget` are what stops a turn. Off for any agent via `SEPAL_TOKENS_LEFT=off`
+in the agent's `env` or your shell's (for Claude, `CLAUDE_CODE_TOTAL_TOKENS_REMINDER` in `env` is also honored;
+`"padded-countdown"` uses Claude Code's own counter instead, undocumented):
 
 ```lua
-env = { CLAUDE_CODE_TOTAL_TOKENS_REMINDER = "off" }
+env = { SEPAL_TOKENS_LEFT = "off" }
 ```
 
 What is known about it:

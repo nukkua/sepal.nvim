@@ -34,8 +34,9 @@ local function one(task, arm, i)
   sh("git", "-C", wt, "checkout", "-q", "--detach", set.commit or "HEAD")
   local r, t0 = { task = task.name, arm = arm, cost = 0, used = 0, calls = 0 }, vim.uv.now()
   local seen, over = {}, false
-  local h = assert(require("sepal.transport.acp").start({ cwd = wt, model = model,
-    agent = { cmd = { "claude-agent-acp" }, mode = "acceptEdits", env = arm == "off" and { CLAUDE_CODE_TOTAL_TOKENS_REMINDER = "off" } or nil },
+  local acp = require("sepal.transport.acp")
+  local h = assert(acp.start({ cwd = wt, model = model,
+    agent = { cmd = { "claude-agent-acp" }, mode = "acceptEdits", env = arm == "off" and { SEPAL_TOKENS_LEFT = "off" } or nil },
     on_event = function(ev)
       if ev.type == "usage" then r.used, r.cost = ev.used, ev.cost and ev.cost.amount or r.cost
       elseif ev.type == "tool" and not seen[ev.id] then seen[ev.id] = true; r.calls = r.calls + 1
@@ -47,7 +48,7 @@ local function one(task, arm, i)
       elseif ev.type == "turn_end" then r.error, over = ev.error, true
       elseif ev.type == "exit" then r.error, over = not over and (ev.stderr or "exit") or r.error, true end
     end }))
-  h.prompt(task.edit .. " Don't run the tests.")
+  h.prompt(task.edit .. " Don't run the tests." .. (arm == "on" and "\n" .. acp.LEFT_NOTE or ""))
   if not vim.wait(900000, function() return over end, 50) then r.error = "15 minutes" end
   h.close()
   r.secs = (vim.uv.now() - t0) / 1000

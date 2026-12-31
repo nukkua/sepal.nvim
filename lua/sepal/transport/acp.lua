@@ -41,13 +41,13 @@ end
 -- sepal's own MCP server (sepal.transport.mcp) for a session in cwd: its tools save the agent reads
 local DIR = vim.fs.dirname(debug.getinfo(1, "S").source:sub(2))
 local MCP = vim.fs.joinpath(DIR, "mcp.lua")
--- bare: without the repo tools, only delegate if it has it; readonly: drop edit-only tools (review_changes)
-function M.servers(cwd, delegate, bare, readonly)
+-- bare: without the repo tools, only delegate if it has it; left_file: remaining tokens file for adapters without a native hook
+function M.servers(cwd, delegate, bare, left_file)
   if bare and not delegate then return {} end
   local vars = { { name = "SEPAL_RTP", value = vim.o.runtimepath } }
   if delegate then vars[#vars + 1] = { name = "SEPAL_DELEGATE", value = delegate } end
-  if bare then vars[#vars + 1] = { name = "SEPAL_MCP_TOOLS", value = "delegate" }
-  elseif readonly then vars[#vars + 1] = { name = "SEPAL_MCP_READONLY", value = "1" } end
+  if bare then vars[#vars + 1] = { name = "SEPAL_MCP_TOOLS", value = "delegate" } end
+  if left_file then vars[#vars + 1] = { name = "SEPAL_LEFT", value = left_file } end
   return { { name = "sepal", command = vim.v.progpath, args = { "--clean", "-l", MCP, cwd }, env = vars } }
 end
 -- Every model measured (Claude, Pi DeepSeek/Astra, Agy Helium) edits on fewer tokens with its own tools
@@ -67,33 +67,47 @@ function M.keep_mcp(agent) return M.is_agy(agent) end
 -- pi/pi, a wrapper loading sepal's extension, which registers the server from $SEPAL_MCP. The
 -- process starts before its session's cwd is known, so the cwd goes last (pi/sepal.ts appends it)
 local WRAPPER = vim.fs.joinpath(DIR, "../../../pi/pi")
--- Claude is told what it has left after its tool calls (Opus 5.6 paces a long task by it): a line of
--- its session's own usage and its plan's quota, kept in a file that a Claude Code hook prints. Not
--- Claude Code's own counter ($CLAUDE_CODE_TOTAL_TOKENS_REMINDER, undocumented): that one starts at 15M
--- whatever the window and stays at 0 after a compaction. Set it, "off" too, and sepal adds nothing
+-- Agents are told what they have left (context window and, when known, plan quota): kept in a temp file
+-- read by Claude's PostToolBatch hook, pi's tool_result extension, or MCP tool footers for other adapters,
+-- and appended to subsequent session/prompt calls between turns. Opt out with SEPAL_TOKENS_LEFT=off (or
+-- Claude Code's $CLAUDE_CODE_TOTAL_TOKENS_REMINDER for Claude, whose built-in counter starts at 15M and
+-- stays at 0 after compaction).
+local LEFT_ENV = "SEPAL_TOKENS_LEFT"
 local OWN = "CLAUDE_CODE_TOTAL_TOKENS_REMINDER"
+M.LEFT_NOTE = "After tool calls or turns you may be told the tokens left in your context window and, when known, in the plan."
+  .. " Pace long work by them. A full context is compacted and you go on: never stop or cut work short for it."
+  .. " A plan limit that runs out stops you: when one is nearly used up, get what you have working first."
 local function claude(agent)
-  for _, a in ipairs(require("sepal.transport").argv(agent.cmd)) do -- npx's too: "@agentclientprotocol/claude-agent-acp"
+  for _, a in ipairs(require("sepal.transport").argv(agent and agent.cmd)) do -- npx's too: "@agentclientprotocol/claude-agent-acp"
     if vim.fs.basename(a):match("^claude%-agent%-acp") then return true end
   end
   return false
 end
-local function counted(agent) return not (vim.env[OWN] or (agent.env or {})[OWN]) and claude(agent) end
--- the hooks that print file. A subagent's calls (agent_id in the hook's input) have
--- their own window: nothing for them
+local function is_pi(agent)
+  local argv = require("sepal.transport").argv(agent and agent.cmd)
+  return vim.fs.basename(argv[1] or "") == "pi-acp"
+end
+local function left_off(v) return v == "off" or v == "0" or v == "false" end
+function M.counted(agent)
+  agent = agent or {}
+  local v = (agent.env or {})[LEFT_ENV] or vim.env[LEFT_ENV]
+  if left_off(v) then return false end
+  if claude(agent) and ((agent.env or {})[OWN] or vim.env[OWN]) then return false end
+  return true
+end
+-- the hooks that print file for Claude (SessionStart re-reminds after compaction; initial note is in contract.lua).
+-- A subagent's calls (agent_id in the hook's input) have their own window: nothing for them
 local function hooks(file)
   local function run(cmd) return { type = "command", command = cmd, timeout = 5 } end
   return { hooks = {
-    SessionStart = { { matcher = "startup|compact", hooks = { run("echo 'After your tool calls you are told the tokens left in your context window and, when known, in the plan."
-      .. " Pace long work by them. A full context is compacted and you go on: never stop or cut work short for it."
-      .. " A plan limit that runs out stops you: when one is nearly used up, get what you have working first.'") } } },
+    SessionStart = { { matcher = "compact", hooks = { run("echo " .. vim.fn.shellescape(M.LEFT_NOTE)) } } },
     PostToolBatch = { { hooks = { run(([[grep '"agent_id":' >/dev/null || cat %s 2>/dev/null || true]]):format(vim.fn.shellescape(file))) } } },
   } }
 end
--- what the hook prints; usage: the last usage_update, quota: the last quota/status_update
+-- remaining context and quota as a single plain line (nil when neither is known)
 local function left(usage, quota)
   local out = {}
-  if usage and type(usage.size) == "number" then
+  if usage and type(usage.size) == "number" and type(usage.used) == "number" then
     out[1] = ("context: %d of %d tokens left"):format(math.max(usage.size - usage.used, 0), usage.size)
   end
   for _, p in ipairs(quota and type(quota.pools) == "table" and quota.pools or {}) do
@@ -103,7 +117,7 @@ local function left(usage, quota)
       end
     end
   end
-  return vim.json.encode({ hookSpecificOutput = { hookEventName = "PostToolBatch", additionalContext = table.concat(out, " · ") } })
+  return #out > 0 and table.concat(out, " · ") or nil
 end
 -- the plan's session (5-hour) and week limits of a quota/status_update, for the panel
 local WINDOWS = { five_hour = "session", seven_day = "week" }
@@ -119,22 +133,23 @@ local function limits(quota)
   end
   return ev
 end
-local function env(agent, delegate, no_mcp, readonly)
-  if counted(agent) then return vim.tbl_extend("force", { [OWN] = "off" }, agent.env or {}) end
-  local argv = require("sepal.transport").argv(agent.cmd)
-  if vim.fs.basename(argv[1] or "") ~= "pi-acp" then return agent.env end
+local function env(agent, delegate, no_mcp, file)
+  if claude(agent) then
+    return M.counted(agent) and vim.tbl_extend("force", { [OWN] = "off" }, agent.env or {}) or agent.env
+  end
+  if not is_pi(agent) then return agent.env end
   return vim.tbl_extend("force", {
     PI_ACP_PI_COMMAND = WRAPPER,
     SEPAL_PI = vim.env.SEPAL_PI or vim.env.PI_ACP_PI_COMMAND or "pi", -- a nested sepal mustn't wrap itself
     SEPAL_MCP = no_mcp and not delegate and "" or vim.json.encode({ command = vim.v.progpath, args = { "--clean", "-l", MCP },
-      env = { SEPAL_RTP = vim.o.runtimepath, SEPAL_DELEGATE = delegate, SEPAL_MCP_TOOLS = no_mcp and "delegate" or nil,
-        SEPAL_MCP_READONLY = readonly and not no_mcp and "1" or nil } }),
+      env = { SEPAL_RTP = vim.o.runtimepath, SEPAL_DELEGATE = delegate, SEPAL_MCP_TOOLS = no_mcp and "delegate" or nil } }),
+    SEPAL_LEFT = file or nil,
   }, agent.env or {})
 end
 -- a call of its tools (titled "sepal: outline_file" by claude-agent-acp, mcp__sepal__outline_file by its
 -- name): a search of the worktree, except delegate which can edit it
 -- agy names no server ("MCP Tool outline_file"): only our tools' names count there
-local MINE = { outline_file = true, find_symbol = true, get_definition = true, search_code = true, review_changes = true }
+local MINE = { outline_file = true, find_symbol = true, get_definition = true, search_code = true }
 local function ours(title)
   if type(title) ~= "string" then return end
   local name = title:match("^sepal: ([%w_]+)$") or title:match("^mcp__sepal__([%w_]+)$") or title:match("^MCP Tool ([%w_]+)$")
@@ -149,8 +164,9 @@ function M.start(o)
   local turns, cancelled = 0, false -- text outside a turn (an adapter's banner) is no reply
   local settle -- after a new session: called on each update until the adapter's startup ones stop
   local rpc, why
-  local is_claude = claude(agent)
-  local file, usage, quota, last_left = counted(agent) and vim.fn.tempname() or nil, nil, nil, nil
+  local is_claude, pi_agent, is_counted = claude(agent), is_pi(agent), M.counted(agent)
+  local file, usage, quota, last_left = is_counted and vim.fn.tempname() or nil, nil, nil, nil
+  local mcp_left = file and not is_claude and not pi_agent and file or nil
   -- Only sepal can account for the workers it starts. Task is the old name of Claude's Agent tool. The others do nothing
   -- in a session that ends with its turn, works alone and shows no findings list: their schemas were 3200 tokens a turn (2026-12)
   local meta = is_claude and { claudeCode = { options = {
@@ -159,9 +175,10 @@ function M.start(o)
   local function tell()
     if not file then return end
     local s = left(usage, quota)
-    if s == last_left then return end
+    if not s or s == last_left then return end
     last_left = s
-    pcall(vim.fn.writefile, { s }, file)
+    local body = is_claude and vim.json.encode({ hookSpecificOutput = { hookEventName = "PostToolBatch", additionalContext = s } }) or s
+    pcall(vim.fn.writefile, { body }, file)
   end
   local cwd, no_mcp, opened, opener = o.cwd, o.no_mcp -- the session's cwd: open() gives it on a warm start (o.spawn, o.cwd nil)
   -- session/new or session/load on a cwd, once there is one and initialize is answered
@@ -178,6 +195,10 @@ function M.start(o)
   end
   local function prompt(text)
     if cancelled then return end
+    if is_counted and not is_claude then
+      local s = left(usage, quota)
+      if s then text = text .. "\n\n" .. s end
+    end
     turns = turns + 1
     rpc.request("session/prompt", { sessionId = sid, prompt = { { type = "text", text = text } } }, function(r, err)
       turns = turns - 1
@@ -244,10 +265,14 @@ function M.start(o)
       if file then os.remove(file) end
       emit({ type = "exit", code = code, stderr = stderr })
     end,
-  }, env(agent, o.delegate, o.no_mcp or bare, o.readonly))
+  }, env(agent, o.delegate, o.no_mcp or bare, file))
   if not rpc then return nil, "could not run " .. tostring((agent.cmd or {})[1] or agent.cmd) .. ": " .. tostring(why) end
   local function session(r)
     if type(r) == "table" and r.sessionId then sid = r.sessionId end
+    if resumed and not usage and type(o.usage) == "table" and type(o.usage.used) == "number" then
+      local size = type(o.usage.size) == "number" and o.usage.size or type(o.usage.limit) == "number" and o.usage.limit or nil
+      if size then usage = { used = o.usage.used, size = size }; tell() end
+    end
     r = type(r) == "table" and r or {}
     local models = type(r.models) == "table" and r.models or nil
     local opt, think
@@ -416,7 +441,7 @@ function M.start(o)
     end
     local caps = type(init.agentCapabilities) == "table" and init.agentCapabilities or {}
     local function fresh()
-      rpc.request("session/new", { cwd = cwd, mcpServers = M.servers(cwd, o.delegate, no_mcp or bare, o.readonly), _meta = meta }, function(r, e)
+      rpc.request("session/new", { cwd = cwd, mcpServers = M.servers(cwd, o.delegate, no_mcp or bare, mcp_left), _meta = meta }, function(r, e)
         if e or type(r) ~= "table" or not r.sessionId then return fail("no session: " .. tostring(e and e.message)) end
         session(r)
       end)
@@ -424,7 +449,7 @@ function M.start(o)
     opener = function()
       if o.resume and caps.loadSession then
         sid, loading = o.resume, true
-        return rpc.request("session/load", { sessionId = o.resume, cwd = cwd, mcpServers = M.servers(cwd, o.delegate, no_mcp or bare, o.readonly), _meta = meta }, function(r, e)
+        return rpc.request("session/load", { sessionId = o.resume, cwd = cwd, mcpServers = M.servers(cwd, o.delegate, no_mcp or bare, mcp_left), _meta = meta }, function(r, e)
           loading = false
           -- a session it can't load is gone on its side: start over (the task is sent again)
           if e then sid = nil; return fresh() end

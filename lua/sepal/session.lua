@@ -701,7 +701,7 @@ run = function(e, prompt, wt, context)
     h.open(wt, no_mcp) -- its session, now that the worktree is there and prepared
   else
     h, err = require("sepal.transport").start(transport(e), { cwd = wt, agent = agent_of(e), model = model_name(e), readonly = ro,
-      resume = e.session, delegate = j.socket, no_mcp = no_mcp, on_event = event })
+      resume = e.session, usage = e.session and e.usage or nil, delegate = j.socket, no_mcp = no_mcp, on_event = event })
     if not h then
       close()
       return finish(e, wt, "error", { error = err })
@@ -747,7 +747,7 @@ local function warm(e)
   if transport(e) ~= "acp" or not j then return end
   if delegates(e) then j.socket = vim.fn.tempname() end
   local h = require("sepal.transport").start("acp", { spawn = e.root, agent = agent_of(e), model = model_name(e),
-    readonly = readonly(e.kind), resume = e.session, delegate = j.socket,
+    readonly = readonly(e.kind), resume = e.session, usage = e.session and e.usage or nil, delegate = j.socket,
     on_event = function(ev)
       if j.on_event then return j.on_event(ev) end
       j.events[#j.events + 1] = ev -- run() replays them

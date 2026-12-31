@@ -229,8 +229,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              lists its markdown headings or vimdoc tags; at 200
              entries or the byte limit it gives the `path:<line>`
              to continue from),
-             gives the lines of `path:10-40,90-120` (with who uses
-             the one or two functions they hold whole)
+             gives the lines of `path:10-40,90-120`
              and maps a directory: its files with their line counts
              and top-level names, its directories with their
              files' names when they fit a line,
@@ -268,23 +267,12 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              in, with its lines (too many: some of every file, and
              the `path:<line>` to go on from; long lines come
              whole up to 4,000 bytes an answer, then cut around
-             the match). `review_changes` sums up the
-             uncommitted changes (`base`: those since another commit
-             or branch) as the definitions they touch,
-             after the uses left to check: those of a definition
-             whose signature changed or that is gone, a top-level
-             constant's too, but for the
-             lines you changed (by name, so
-             another's of the same name may be among them; a Lua
-             local's only where it was in scope, a bare name's not
-             in comments). Follow `… more` from `find_symbol` with
+             the match). Follow `… more` from `find_symbol` with
              `search_code` and the given `path:<line>`. If not all
              matches were examined, the tools say so. A cut
              list puts the session's files first, tests and docs
-             last; an answer unchanged since its last time is a
-             line, so are source lines another answer showed, one that changed a little its diff, either in
-             full when asked once more; a miss names what is near it (the
-             file elsewhere, the names like it; a name defined outside
+             last; a miss names what is near it (the
+             file elsewhere, identifiers containing it; a name defined outside
              `path`: its code uses there, or up to two definitions). Searches are read-only.
              `$SEPAL_MCP_TOOLS` (names, comma-separated) narrows all
              tools and offers searches even in a repo with 150 KB of
@@ -292,8 +280,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              cheap there); `$SEPAL_MCP_PROFILE` (a file) gets a line
              per call: its time, its answer's bytes and what was
              asked. By default, search tools are attached only on
-             read-only runs (`btw`, `guide`, `orchestrate`, omitting
-             `review_changes`); `feat` and `auto` edits skip them
+             read-only runs (`btw`, `guide`, `orchestrate`);
+             `feat` and `auto` edits skip them
              (`auto` keeps `delegate`), since every model measured
              edited on fewer tokens without them. `$SEPAL_MCP_TOOLS`
              overrides this too. pi never starts a
@@ -344,12 +332,15 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              requests (a shell command) follow `permissions` like a
              feat's. Claude's ACP adapter runs on the Agent SDK, which
              draws from your plan's limits.
-             Claude only (`claude-agent-acp`): after its tool calls the
+             ACP agents: after tool calls or between turns the
              model reads the tokens left in its context and, on a Claude
-             plan, what's left of its 5-hour and weekly limits (a hook of
-             the session prints them): advice, `timeout` and `budget`
-             are what stops it. `CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off`
-             in the agent's `env` or your shell's turns it off.
+             plan, what's left of its 5-hour and weekly limits (via
+             Claude's `PostToolBatch` hook, pi's `tool_result`
+             extension, MCP tool footers when attached, and
+             subsequent `session/prompt` turns): advice, `timeout` and
+             `budget` are what stops it. `SEPAL_TOKENS_LEFT=off` in the
+             agent's `env` or your shell's turns it off (for Claude,
+             `CLAUDE_CODE_TOTAL_TOKENS_REMINDER` is also honored).
                                                         *sepal-permissions*
 `permissions` the agent's permission requests: "worktree" (default)
              allows those whose paths are all in the task's worktree (and

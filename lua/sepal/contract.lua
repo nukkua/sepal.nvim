@@ -186,23 +186,32 @@ local function tools(e)
   return " Prefer the sepal tools (" .. direct .. "batch space-separated names/paths) to grep and reading whole files:"
     .. " get_definition({name,path?,callers?}) reads source+callers (no search first), find_symbol({name,path?,code?}) lists uses,"
     .. " search_code({pattern,path?,code?,context?}) greps with fn, outline_file({path}) maps dir/file or file:a-b."
-    .. (ro and "" or " review_changes({path?,base?}) checks leftover uses.")
+end
+
+local function left_note(e)
+  local session, acp = require("sepal.session"), require("sepal.transport.acp")
+  if session.transport(e) ~= "acp" or not acp.counted(e.agent) then return nil end
+  return acp.LEFT_NOTE
 end
 
 -- what sepal tells the agent besides the task; again: its chat already has them (a reply, a resume)
 function M.notes(e, again, no_mcp)
   if again then return "\n---\n(from sepal: same rules as before, and end the same way)" end
+  local ln = left_note(e)
   if e.kind == "btw" then
-    return table.concat({ "", "---", "How to answer this (from sepal, not part of the question):",
-      "- " .. SOLO .. " A question, not a change: answer from the code as it is now. Read what you need; don't edit files or ask to." .. (no_mcp and "" or tools(e)) }, "\n")
+    local n = { "", "---", "How to answer this (from sepal, not part of the question):",
+      "- " .. SOLO .. " A question, not a change: answer from the code as it is now. Read what you need; don't edit files or ask to." .. (no_mcp and "" or tools(e)) }
+    if ln then n[#n + 1] = "- " .. ln end
+    return table.concat(n, "\n")
   end
   if e.kind == "guide" then
     local t = not no_mcp and tools(e) or ""
-    return t ~= "" and GUIDE .. "\n" .. vim.trim(t) or GUIDE
+    local out = t ~= "" and GUIDE .. "\n" .. vim.trim(t) or GUIDE
+    return ln and out .. "\n" .. ln or out
   end
   if e.kind == "orchestrate" then
     local models = sepal().plan_models()
-    return table.concat({ "", "---", "How to plan this (from sepal, not part of the task):",
+    local n = { "", "---", "How to plan this (from sepal, not part of the task):",
       "- " .. SOLO .. " Sepal runs the plan. Change nothing: read only what you need to plan (search before you open files: each task's agent reads its own"
         .. " details) and plan the work as tasks for other agents. Each runs alone in its own git worktree, in parallel,"
         .. " blind to the others' changes: each must stand on its own." .. tools(e),
@@ -222,7 +231,9 @@ function M.notes(e, again, no_mcp)
       "2. [model] short title", "   ...",
       "- Either way, your final reply is only this list (after the Plan: if you wrote one), no intro or summary: the plan"
         .. " is shown, so list at most 3 decisions the user might want to change:",
-      "Assumptions:\n- <one per line>\n(or \"Assumptions: none\")" }, "\n")
+      "Assumptions:\n- <one per line>\n(or \"Assumptions: none\")" }
+    if ln then table.insert(n, 7, "- " .. ln) end
+    return table.concat(n, "\n")
   end
   local n = { "", "---", "How to work on this (from sepal, not part of the task):",
     "- You're in a git worktree: edit here, decide instead of asking. Don't commit, push or switch branches.",
@@ -251,6 +262,7 @@ function M.notes(e, again, no_mcp)
   n[#n + 1] = "- Don't benchmark or rerun what passed, unless the task asks for it or is risky (a migration, a bug that's hard to reproduce)."
   local limit = sepal().config().timeout
   if limit then n[#n + 1] = ("- You have %g minutes, then sepal stops you: get it working first, then refine."):format(limit) end
+  if ln then n[#n + 1] = "- " .. ln end
   n[#n + 1] = "- End with only what the user must know, no summary; Assumptions only if you couldn't write .sepal/result.md (they'd repeat it):"
   n[#n + 1] = "Not done:\n- <left undone or unchecked, other work you noticed; drop if nothing>"
   n[#n + 1] = "Assumptions:\n- <a decision the task left open, one per line; end it with (path:line) when it is about one line>\n(or \"Assumptions: none\")"

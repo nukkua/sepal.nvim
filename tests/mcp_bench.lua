@@ -46,7 +46,6 @@ local found, asked, bytes, missed, narrowed = 0, 0, 0, {}, 0
 for i = 1, #names, math.max(1, math.floor(#names / 400)) do
   local name, f, row = unpack(names[i])
   local text = call("get_definition", { name = name, path = f })
-  if not text:find("\n") and text:find("unchanged since your last", 1, true) then text = call("get_definition", { name = name, path = f }) end
   asked, bytes = asked + 1, bytes + #text
   local at = ("%s:%s-"):format(f, row)
   if text:find(at, 1, true) or text:find(("  %s: "):format(row), 1, true) then found = found + 1
@@ -55,10 +54,9 @@ for i = 1, #names, math.max(1, math.floor(#names / 400)) do
   if i % 5 == 0 then call("find_symbol", { name = name }); call("search_code", { pattern = vim.pesc(name) .. "\\(" }) end
 end
 call("outline_file", { path = "." })
-call("review_changes", {})
 for _, junk in ipairs({ "", " ", "..", "/etc/passwd", "a b c d e f g h i j", ("x"):rep(5000), "%s%d(", "[", "é", "-e", "-", "M.", "$", ":", files[1] and files[1] .. ":999999" or ":1" }) do
   call("outline_file", { path = junk }); call("find_symbol", { name = junk }); call("get_definition", { name = junk, path = junk })
-  call("search_code", { pattern = junk, path = junk }); call("review_changes", { path = junk })
+  call("search_code", { pattern = junk, path = junk })
 end
 
 print(("%s: %d files, %d calls, %d errors, %d over the cap, %d slower than 150 ms"):format(vim.fs.basename(mcp.cwd), #files, n, #errors, #over, #slow))

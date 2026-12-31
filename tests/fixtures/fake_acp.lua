@@ -191,6 +191,7 @@ while true do
     log("startup", vim.uv.cwd()) -- where it was spawned: a warm start's repo, before its worktree
     log("pid", tostring(vim.uv.os_getpid()))
     if env("PI_ACP_PI_COMMAND") then log("pi", env("PI_ACP_PI_COMMAND") .. "|" .. tostring(env("SEPAL_PI")) .. "|" .. tostring(env("SEPAL_MCP"))) end
+    if env("SEPAL_LEFT") then log("left", env("SEPAL_LEFT")) end
     log("countdown", env("CLAUDE_CODE_TOTAL_TOKENS_REMINDER") or "-")
     send({ id = m.id, result = { protocolVersion = tonumber(env("SEPAL_ACP_VERSION") or "1"),
       agentCapabilities = { loadSession = not env("SEPAL_ACP_NOLOAD") } } })
@@ -200,7 +201,12 @@ while true do
     os.remove(T .. "/cost")
     log("cwd", cwd)
     server = m.params.mcpServers and m.params.mcpServers[1]
-    for _, s in ipairs(m.params.mcpServers or {}) do log("mcp", s.name) end
+    for _, s in ipairs(m.params.mcpServers or {}) do
+      log("mcp", s.name)
+      for _, v in ipairs(s.env or {}) do
+        if v.name == "SEPAL_LEFT" then log("mcp_left", v.value) end
+      end
+    end
     send({ id = m.id, result = session_result() })
     update({ sessionUpdate = "agent_message_chunk", content = { type = "text", text = "fake v1 banner" } }) -- before any prompt
   elseif m.method == "session/load" then

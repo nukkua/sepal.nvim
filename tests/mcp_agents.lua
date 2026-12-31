@@ -11,7 +11,7 @@
 -- "none,context,adaptive": no MCP, task-derived context alone, that context with fewer tools, and full MCP (no context).
 -- No delegation in this comparison. All four see the same fixtures. Include context preparation in elapsed time.
 -- Edits follow each ref's model exclusions (acp.lua's bare); 83feb2c predates them.
--- An arm named after tools ("find_symbol", "find_symbol+review_changes"): only those of the work tree's and a line on each,
+-- An arm named after tools ("find_symbol", "find_symbol+search_code"): only those of the work tree's and a line on each,
 -- even in an excluded model's edit. No "now" or delegation in them.
 -- $SEPAL_AGENTS_TASKS: a Lua file returning { repo = path, commit = ref (nil: HEAD), tasks = { … } }, tasks as below,
 -- to measure on another repo: find its answers with grep and by reading, not with sepal's tools.
@@ -97,8 +97,7 @@ nvim --clean -l check.lua]] },
 sh(("git clone -q '%s' '%s/base' && git -C '%s/base' checkout -q --detach %s"):format(REPO, T, T, COMMIT))
 local ARMS, experiment, alone = {}, false, false
 local USE = { outline_file = "outline_file for a directory, a long file or line ranges", find_symbol = "find_symbol for who uses a name",
-  get_definition = "get_definition to read a name (no search first)", search_code = "search_code for other text",
-  review_changes = "review_changes to find the uses left of a changed signature or a removed name" }
+  get_definition = "get_definition to read a name (no search first)", search_code = "search_code for other text" }
 for _, r in ipairs(vim.split(ref, ",", { trimempty = true })) do
   local context = r == "context" or r == "adaptive"
   if context then experiment = true end
@@ -172,15 +171,14 @@ local function start(j, done)
   local symbol = lookup and (j.arm.context or j.task.q) and lookup.name(task)
   local context = symbol and lookup.find(wt, symbol)
   local adaptive = context and j.arm.name == "adaptive"
-  local tools = adaptive and ("search_code,get_definition" .. (j.task.edit and ",review_changes" or ""))
+  local tools = adaptive and "search_code,get_definition" or nil
   if j.arm.tools then tools = table.concat(j.arm.tools, ",") end
   local auto = not experiment and not j.arm.tools and j.task.edit and j.arm.name ~= "solo" and (j.task.auto or j.task.split or j.arm.name == "split")
   local bare = j.task.edit and j.arm.bare -- as sepal does it: only delegate, or no server
   if bare then tools = "delegate" end
   if j.arm.dir and (not context or adaptive) and (not bare or auto) then
     servers.sepal = { command = vim.v.progpath, args = { "--clean", "-l", j.arm.dir .. "/lua/sepal/transport/mcp.lua", wt }, env = { SEPAL_RTP = vim.o.runtimepath } }
-    if tools then servers.sepal.env.SEPAL_MCP_TOOLS = tools
-    elseif j.task.q then servers.sepal.env.SEPAL_MCP_READONLY = "1" end
+    if tools then servers.sepal.env.SEPAL_MCP_TOOLS = tools end
     if auto then
       local socket = vim.fn.tempname()
       servers.sepal.env.SEPAL_DELEGATE = socket

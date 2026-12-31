@@ -1806,6 +1806,11 @@ test("inbox tasks and swarms stay folded when lines come under them", function()
   e.assumptions = { "one", "two" } -- it had no fold: that's not one you opened
   inbox.changed(e)
   eq({ closed("top"), closed("feat"), closed("swarm") }, { true, true, true })
+  for i = 1, 3 do -- only its line's text changes (an age, a status): the fold keeps all its lines
+    e.title = "feat" .. i
+    inbox.changed(e)
+    eq(vim.fn.foldclosedend(5), 7)
+  end
   vim.cmd("close")
   inbox.open(work) -- a new window
   eq({ closed("top"), closed("feat"), closed("swarm") }, { true, true, true })

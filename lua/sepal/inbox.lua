@@ -666,7 +666,8 @@ draw = function()
       for row = 1, #lines do
         local line_same = lines[row] == prev_inbox.lines[row]
         if not line_same or not same_marks(row_marks[row], prev_inbox.row_marks[row]) then
-          vim.api.nvim_buf_set_lines(b, row - 1, row, false, { lines[row] })
+          -- not set_lines: it takes the line out of its fold, which ends up gone
+          vim.api.nvim_buf_set_text(b, row - 1, 0, row - 1, -1, { lines[row] })
           vim.api.nvim_buf_clear_namespace(b, NS, row - 1, row)
           set_marks(row)
         end

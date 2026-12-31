@@ -52,7 +52,10 @@ sepal skips verification. Declare `- Format files: \`...\`` and `- Tests: \`...\
 repo's `AGENTS.md` to set defaults per repo.
 
 **Before landing:** save affected buffers. If your edits overlap, automatic landing
-pauses. Manual landing can leave conflict markers and does not rerun the check.
+pauses. When another task landed since a task started, sepal checks the combined
+changes in the task's worktree before landing (retrying if it fails); manual landing
+can leave conflict markers and runs a combined check in the background only when a
+checked task lands cleanly on top of another landed task.
 
 ## Other tasks
 

@@ -173,12 +173,26 @@ local function weigh(view, opt, update, cb)
       cb(result)
     end)
   end
-  local function check(cb_)
-    job.check = run({ "sh", "-c", view.check }, { cwd = dir, detach = true, stdout = false, stderr = false }, function(r)
+  local function shell(what, cmd, env, cb_)
+    local opts = { cwd = dir, env = env, detach = true, stdout = false, stderr = false }
+    job.check = run({ "sh", "-c", cmd }, opts, function(r)
       job.check = nil
       if job.cancelled then return finish() end
-      if r.code < 0 or (r.signal or 0) ~= 0 then return finish("The check could not finish while weighing hunks") end
+      if r.code < 0 or (r.signal or 0) ~= 0 then return finish(what .. " could not finish while weighing hunks") end
       cb_(r.code == 0)
+    end)
+  end
+  -- the worktree prepared like a task's, then the check: cb_(passed, whether it was prepare that failed).
+  -- Each time, after the hunk is taken back: git clean took what the last one made, and the hunk may be a dependency
+  local function check(cb_)
+    local prepare = require("sepal").config().prepare
+    if not prepare then
+      require("sepal.git").link_deps(view.root, dir)
+      return shell("The check", view.check, nil, cb_)
+    end
+    shell("prepare", prepare, { SEPAL_ROOT = view.root }, function(ok)
+      if not ok then return cb_(false, true) end
+      shell("The check", view.check, nil, cb_)
     end)
   end
   local function try(trials, i)
@@ -212,7 +226,8 @@ local function weigh(view, opt, update, cb)
   git(view.root, { "worktree", "add", "--detach", dir, view.result }, function(add)
     if job.cancelled then return finish() end
     if add.code ~= 0 then return finish("Could not create the weighing worktree: " .. vim.trim(add.stderr or "")) end
-    check(function(passed)
+    check(function(passed, unprepared)
+      if unprepared then return finish("prepare failed on the full result; no ribbons were faded") end
       if not passed then return finish("The check failed on the full result; no ribbons were faded") end
       git(view.root, { "diff", "--raw", "--no-renames", "-z", view.base, view.result, "--" }, function(diff)
         if job.cancelled then return finish() end

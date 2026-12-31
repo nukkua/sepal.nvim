@@ -58,6 +58,107 @@ local readonly = contract.readonly
 local jobs = {}
 local queue = {} -- { e, prompt, from } waiting for a free slot (max_running), oldest first
 local landing = {} -- id -> "being landed"/"being taken back": its plan runs off the main loop
+local landing_root = {} -- id -> root for active M.land / M.undo
+local landed = {} -- root -> { seq = n, list = { { seq, id, from, to, check } } }
+local land_wait = {} -- root -> { fn, ... } waiting for an in-flight M.land on root
+local post_land = {} -- root -> id of an active post-land combined check
+local state = {} -- id -> { base_seq, checked_seq, seen_landed, checked_ids }
+
+local function landed_seq(root) return landed[root] and landed[root].seq or 0 end
+local function current_landed(root)
+  local out = {}
+  for _, x in ipairs(inbox.list(root)) do
+    if x.landed and x.landed.to then out[x.id] = x.landed.to end
+  end
+  return out
+end
+-- the swarm e belongs to when that swarm has its own check (check_swarm checks its tasks together once all land)
+local function checked_swarm(e)
+  for _, s in ipairs(inbox.list(e.root)) do
+    if s.kind == "orchestrate" and s.check and (s.status == "swarmed" or s.status == "needs")
+      and vim.tbl_contains(s.swarm or {}, e.id) then return s end
+  end
+end
+-- tasks landed in e.root that aren't reflected in e's base/wt yet (excluding e and siblings in a checked swarm)
+local function pending_landed(e, since_seq, seen_ids)
+  local r = landed[e.root]
+  local swarm_entry, out, have = nil, {}, {}
+  local function skip(id)
+    if id == e.id then return true end
+    if swarm_entry == nil then swarm_entry = checked_swarm(e) or false end
+    return swarm_entry and vim.tbl_contains(swarm_entry.swarm or {}, id) or false
+  end
+  if r and r.seq > since_seq then
+    for _, item in ipairs(r.list) do
+      if item.seq > since_seq and not skip(item.id) and (not seen_ids or seen_ids[item.id] ~= item.to) then
+        out[#out + 1] = item
+        have[item.id .. "\0" .. item.to] = true
+      end
+    end
+  end
+  -- also catch tasks another Neovim landed (only when we recorded what was landed when e started)
+  if seen_ids then
+    for _, x in ipairs(inbox.list(e.root)) do
+      if x.landed and x.landed.from and x.landed.to and seen_ids[x.id] ~= x.landed.to
+        and not have[x.id .. "\0" .. x.landed.to] and not skip(x.id) then
+        out[#out + 1] = { seq = landed_seq(e.root), id = x.id, from = x.landed.from, to = x.landed.to, check = x.check }
+      end
+    end
+  end
+  return out
+end
+local function prune_landed(root)
+  local r = landed[root]
+  if not r or #r.list == 0 then return end
+  local list, kept = inbox.list(root), {}
+  for _, item in ipairs(r.list) do
+    local needed = false
+    for _, x in ipairs(list) do
+      if x.id ~= item.id and not readonly(x.kind) and x.status ~= "nochange" then
+        local s, j = state[x.id], jobs[x.id]
+        local xseq = s and s.base_seq or 0
+        if j and j.synced_seq and j.synced_seq < xseq then xseq = j.synced_seq end
+        if xseq < item.seq then needed = true; break end
+      end
+    end
+    if needed then kept[#kept + 1] = item end
+  end
+  r.list = kept
+end
+local function record_land(e, from, to, checked_current)
+  local r = landed[e.root]
+  if not r then r = { seq = 0, list = {} }; landed[e.root] = r end
+  r.seq = r.seq + 1
+  r.list[#r.list + 1] = { seq = r.seq, id = e.id, from = from, to = to, check = e.check }
+  local s = state[e.id] or { base_seq = 0 }
+  if checked_current then
+    s.checked_seq = r.seq
+    s.checked_ids = current_landed(e.root)
+  end
+  state[e.id] = s
+  prune_landed(e.root)
+end
+local function root_landing(root)
+  for _, r in pairs(landing_root) do if r == root then return true end end
+  return false
+end
+local function wake_land(root)
+  local ws = land_wait[root]
+  while ws and #ws > 0 and not root_landing(root) do
+    local fn = table.remove(ws, 1)
+    fn()
+  end
+  if ws and #ws == 0 then land_wait[root] = nil end
+end
+local function check_list(e, j)
+  local out, seen = {}, {}
+  local function add(c)
+    if c and c ~= "" and not seen[c] then seen[c] = true; out[#out + 1] = c end
+  end
+  add(e.check)
+  for _, c in ipairs(j and j.extra_checks or {}) do add(c) end
+  return out
+end
 -- the slots left: a read-only run doesn't take one (no worktree)
 local function slots()
   local n = C().max_running or math.huge
@@ -188,6 +289,7 @@ local run, show, escalate, prepare, next_queued, metrics, bout_over -- below
 local function finish(e, wt, status, extra)
   local j = jobs[e.id]
   jobs[e.id] = nil
+  if post_land[e.root] == e.id then post_land[e.root] = nil end
   if j and j.handle then pcall(j.handle.close) end -- kept for a next turn, or a warm start whose run never came: no process left
   if j and j.t0 then e.duration = (e.duration or 0) + math.floor((vim.uv.now() - j.t0) / 1000 + 0.5) end -- every run's, kept
   if wt and wt ~= e.root then git.remove_worktree(e.root, wt) end -- never your repo itself
@@ -244,13 +346,39 @@ local function reread(e)
   return j and j.formatted and ("sepal ran `%s` on the files you changed: read one again before you edit it.\n"):format(e.format) or ""
 end
 
+-- advance e.base (and wt's HEAD/index) over the landed tasks applied into wt, so the agent's next
+-- turn produces a diff of only e's own changes
+local function rebase_base(e, wt, cb)
+  local j = jobs[e.id]
+  if not j or #(j.synced_items or {}) == 0 then return cb(true) end
+  git.rebase_base_bg(e.root, wt, e.base, ref(e, "base"), j.synced_items, function(new_base)
+    local j2 = jobs[e.id]
+    if not j2 or j2.stopped then return finish(e, wt, "stopped") end
+    if not new_base then return cb(false) end
+    e.base, e.base0 = new_base, new_base
+    local s = state[e.id] or {}
+    s.base_seq = j2.synced_seq or 0
+    s.seen_landed = j2.synced_ids and vim.deepcopy(j2.synced_ids) or nil
+    state[e.id] = s
+    j2.synced_items = {}
+    j2.clean = nil -- files in the new base may have different formatting status
+    cb(true)
+  end)
+end
+
 -- a reply written while e ran (r) is its agent's next turn, in the same worktree. False: none waits
 local function resend(e, wt)
   local text = e.next_reply
   if not text then return false end
-  e.next_reply, e.attempts, e.checked, e.check_out, e.status, e.activity = nil, 0, nil, nil, "running", nil
+  e.next_reply, e.attempts, e.checked, e.check_out, e.in_check, e.status, e.activity = nil, 0, nil, nil, nil, "running", nil
   inbox.changed(e)
-  run(e, reread(e) .. text .. "\n" .. contract.notes(e, e.session), wt)
+  local j = jobs[e.id]
+  local note = j and #(j.synced_items or {}) > 0 and "Another task landed while you worked; its changes are in your worktree now.\n" or ""
+  rebase_base(e, wt, function(ok)
+    if not jobs[e.id] or jobs[e.id].stopped then return finish(e, wt, "stopped") end
+    if not ok then return finish(e, wt, "error", { error = "could not update base after another task landed" }) end
+    run(e, reread(e) .. note .. text .. "\n" .. contract.notes(e, e.session), wt)
+  end)
   return true
 end
 
@@ -268,17 +396,37 @@ local function second_look(e)
   if e.verify_model or (C().models or {}).verify then swarm().verify(e) end
 end
 
--- sepal runs the check itself; on a failure the agent gets the output and `retries` more tries
--- e.in_check (saved): cut short in it, c reruns it on e.result (see M.resume)
-local function check(e, wt)
-  e.status, e.in_check = "checking", true
-  inbox.changed(e)
-  local ok, job = shell(e.check, { cwd = wt }, function(out)
-    if not jobs[e.id] or jobs[e.id].stopped then return finish(e, wt, "stopped") end
-    e.in_check = nil
-    if e.kind ~= "orchestrate" and resend(e, wt) then return end -- checked again after it
-    e.checked = out.code == 0
+local check -- below
+
+-- run checks[i..#checks] in wt, one after another
+local function run_checks(e, wt, checks, i)
+  i = i or 1
+  local cmd = checks[i]
+  local ok, job = shell(cmd, { cwd = wt }, function(out)
+    local j = jobs[e.id]
+    if not j or j.stopped then
+      return finish(e, wt, j and j.post_land and "landed" or "stopped")
+    end
+    if j.post_land then
+      if out.code == 0 and i < #checks then return run_checks(e, wt, checks, i + 1) end
+      e.checked = out.code == 0
+      e.check_out = not e.checked and tail((out.stdout or "") .. "\n" .. (out.stderr or ""), 40) or nil
+      if e.checked then
+        local s = state[e.id] or { base_seq = 0 }
+        s.checked_seq = landed_seq(e.root)
+        s.checked_ids = current_landed(e.root)
+        state[e.id] = s
+        finish(e, wt, "landed")
+        return notify(("landed: %s · `%s` passes with other landed changes"):format(e.title, e.check),
+          vim.log.levels.INFO, { icon = { require("sepal").icon("landed", "✔"), "SepalOk" } })
+      end
+      local why = ("`%s` fails with other landed changes (exit %d)"):format(cmd, out.code)
+      finish(e, wt, "needs", { why = why })
+      return notify(("▲ %s: %s · :Sepal inbox"):format(e.title, why), WARN)
+    end
     if e.kind == "orchestrate" then -- its tasks together (see check_swarm): no agent to retry, nothing undone
+      e.in_check = nil
+      e.checked = out.code == 0
       e.check_out = not e.checked and tail((out.stdout or "") .. "\n" .. (out.stderr or ""), 40) or nil
       if e.checked then notify(("✔ %s: `%s` passes on all its tasks together"):format(e.title, e.check)) end
       finish(e, wt, e.checked and "swarmed" or "needs",
@@ -286,7 +434,31 @@ local function check(e, wt)
       if e.checked then second_look(e) end
       return
     end
-    if e.checked then e.check_out, e.same_way = nil, nil; return done(e, wt) end
+    if resend(e, wt) then return end -- checked again after it
+    if out.code == 0 then
+      if i < #checks then return run_checks(e, wt, checks, i + 1) end
+      local function after_land()
+        local j2 = jobs[e.id]
+        if not j2 or j2.stopped then return finish(e, wt, "stopped") end
+        if not j2.sync_conflict and #pending_landed(e, j2.synced_seq or 0, j2.synced_ids) > 0 then
+          return check(e, wt) -- another task landed while checking: sync into wt and check together
+        end
+        e.in_check, e.checked, e.check_out, e.same_way, e.why = nil, true, nil, nil, nil
+        local s = state[e.id] or { base_seq = 0 }
+        s.checked_seq = j2.synced_seq or 0
+        s.checked_ids = j2.synced_ids and vim.deepcopy(j2.synced_ids) or nil
+        state[e.id] = s
+        return done(e, wt)
+      end
+      local auto = not e.bout and (e.land or C().land) == "auto"
+      if auto and root_landing(e.root) then
+        land_wait[e.root] = land_wait[e.root] or {}
+        table.insert(land_wait[e.root], after_land)
+        return
+      end
+      return after_land()
+    end
+    e.in_check, e.checked = nil, false
     local raw = (out.stdout or "") .. "\n" .. (out.stderr or "")
     local output, cut = tail(raw, 40)
     -- a retry that fails the same way (digits out: a duration doesn't make it news) isn't fixed by more of it
@@ -294,13 +466,12 @@ local function check(e, wt)
       and e.check_out:gsub("%d+", "#") == output:gsub("%d+", "#")
     local out_of_tries = (e.attempts or 0) >= (C().retries or 0)
     e.check_out, e.same_way = output, same and not out_of_tries or nil -- only when it cut the retries short
+    local with_other = #(j.synced_items or {}) > 0 or #(j.extra_checks or {}) > 0
     if same or out_of_tries then
       if escalate(e, wt, out.code) then return end
-      return finish(e, wt, "failed")
+      return finish(e, wt, "failed", with_other and { why = ("`%s` fails with other landed changes (exit %d)"):format(cmd, out.code) } or nil)
     end
     e.attempts = (e.attempts or 0) + 1
-    e.status, e.activity = "running", nil -- saved now (a running one with activity isn't): a quit reads in_check = nil
-    inbox.changed(e)
     if cut then
       vim.fn.mkdir(wt .. "/.sepal", "p")
       pcall(vim.fn.writefile, vim.split(vim.trim(raw:gsub("\27%[[%d;?]*%a", "")), "\n", { plain = true }), wt .. "/.sepal/check.log")
@@ -308,11 +479,71 @@ local function check(e, wt)
       os.remove(wt .. "/.sepal/check.log")
     end
     local note = cut and "That is its first failures and its end: all of it is in .sepal/check.log, search that instead of running the check again.\n" or ""
-    run(e, ("`%s` failed (exit %d):\n```\n%s\n```\n%s%sFix it so it passes (fix %d of %d, then it fails); same rules as before, and end the same way.")
-      :format(e.check, out.code, e.check_out, note, reread(e), e.attempts, C().retries), wt)
+    local landed_note = #(j.synced_items or {}) > 0 and "Another task landed while you worked; its changes are in your worktree now.\n" or ""
+    rebase_base(e, wt, function(rebased)
+      if not jobs[e.id] or jobs[e.id].stopped then return finish(e, wt, "stopped") end
+      if not rebased then
+        return finish(e, wt, "failed", { why = ("`%s` fails with other landed changes (exit %d)"):format(cmd, out.code) })
+      end
+      e.status, e.activity, e.why = "running", nil, nil -- saved now (a running one with activity isn't): a quit reads in_check = nil
+      inbox.changed(e)
+      run(e, ("`%s` failed (exit %d):\n```\n%s\n```\n%s%s%sFix it so it passes (fix %d of %d, then it fails); same rules as before, and end the same way.")
+        :format(cmd, out.code, e.check_out, note, landed_note, reread(e), e.attempts, C().retries), wt)
+    end)
   end)
-  if not ok then return finish(e, wt, "error", { error = "could not run the check: " .. tostring(job):match("[^\n]*") }) end
+  if not ok then
+    local j = jobs[e.id]
+    if j and j.post_land then
+      local why = "could not run the check: " .. tostring(job):match("[^\n]*")
+      finish(e, wt, "needs", { why = why })
+      return notify(("▲ %s: %s · :Sepal inbox"):format(e.title, why), WARN)
+    end
+    return finish(e, wt, "error", { error = "could not run the check: " .. tostring(job):match("[^\n]*") })
+  end
   jobs[e.id].job = job
+end
+
+-- sepal runs the check itself; if other tasks landed since e's base, their changes are merged into wt
+-- first so the check runs once on them together (no extra worktree or check); on a failure the agent
+-- gets the output and `retries` more tries. e.in_check (saved): cut short in it, c reruns it on e.result
+check = function(e, wt)
+  local j = jobs[e.id]
+  if not j or j.stopped then return finish(e, wt, "stopped") end
+  e.status, e.in_check = "checking", true
+  inbox.changed(e)
+  if e.kind == "orchestrate" then return run_checks(e, wt, { e.check }) end
+  local items = not j.sync_conflict and pending_landed(e, j.synced_seq or 0, j.synced_ids) or {}
+  if #items == 0 then return run_checks(e, wt, check_list(e, j)) end
+  local function apply_next(idx)
+    local j2 = jobs[e.id]
+    if not j2 or j2.stopped then return finish(e, wt, "stopped") end
+    local item = items[idx]
+    if not item then return run_checks(e, wt, check_list(e, j2)) end
+    git.plan_bg(wt, item.from, item.to, function(changes)
+      local j3 = jobs[e.id]
+      if not j3 or j3.stopped then return finish(e, wt, "stopped") end
+      local conflict = not changes
+      if changes then
+        for _, c in ipairs(changes) do if c.conflict then conflict = true; break end end
+      end
+      if conflict then
+        j3.sync_conflict = true
+        return run_checks(e, wt, check_list(e, j3))
+      end
+      git.apply(changes)
+      j3.synced_seq = math.max(j3.synced_seq or 0, item.seq or 0)
+      j3.synced_ids = j3.synced_ids or {}
+      j3.synced_ids[item.id] = item.to
+      j3.synced_items = j3.synced_items or {}
+      j3.synced_items[#j3.synced_items + 1] = item
+      if item.check and item.check ~= e.check then
+        j3.extra_checks = j3.extra_checks or {}
+        if not vim.tbl_contains(j3.extra_checks, item.check) then j3.extra_checks[#j3.extra_checks + 1] = item.check end
+      end
+      apply_next(idx + 1)
+    end)
+  end
+  apply_next(1)
 end
 
 -- its result is saved and formatted: the reply waiting for it, else its check, else it's done
@@ -834,6 +1065,9 @@ local function launch(e, prompt, from, warmed)
   if vim.uv.fs_stat(wt) then git.remove_worktree(e.root, wt) end
   jobs[e.id] = warmed or {} -- from here it counts as running: x stops it, max_running counts it
   jobs[e.id].t0 = vim.uv.now()
+  local s = state[e.id]
+  jobs[e.id].synced_seq = s and s.base_seq or 0
+  jobs[e.id].synced_ids = s and s.seen_landed and vim.deepcopy(s.seen_landed) or nil
   e.status = "running"
   inbox.changed(e)
   if not jobs[e.id].handle then warm(e) end
@@ -848,44 +1082,47 @@ local function launch(e, prompt, from, warmed)
   jobs[e.id].job = job
 end
 
--- your repo's installed deps: ignored, so not in a fresh worktree; linked in when prepare isn't set
-local DEPS = { "node_modules", ".venv", "venv", ".env" }
--- C.prepare in the new worktree (else DEPS linked), then the agent on prompt (nil: only format and the check, see M.resume)
+-- C.prepare in the new worktree (else your repo's deps linked, see git.link_deps), then the agent on prompt (nil: only format and the check, see M.resume)
 prepare = function(e, prompt, wt)
   local cmd = C().prepare
   local function go()
     if prompt then return run(e, prompt .. files(e, wt, prompt), wt) end
+    local j = jobs[e.id]
+    if j and j.post_land then return run_checks(e, wt, j.checks or { e.check }) end
     if e.kind == "orchestrate" then return check(e, wt) end
     format(e, wt)
   end
   e.exclude = nil -- on e, not the job: c salvages a worktree left by a quit after a restart
+  local function fail_prep(msg)
+    local j = jobs[e.id]
+    if j and j.post_land then
+      finish(e, wt, "needs", { why = msg })
+      return notify(("▲ %s: %s · :Sepal inbox"):format(e.title, msg), WARN)
+    end
+    return finish(e, wt, "error", { error = msg })
+  end
   local function exclude() -- whatever prepare made (node_modules links, builds…) isn't the agent's work
     git.status_bg(wt, function(st)
       local j = jobs[e.id]
-      if not j or j.stopped then return finish(e, wt, "stopped") end
+      if not j or j.stopped then return finish(e, wt, j and j.post_land and "landed" or "stopped") end
       e.exclude = {}
       for entry in st:gmatch("[^%z]+") do e.exclude[#e.exclude + 1] = entry:sub(4) end
       go()
     end)
   end
   if not cmd then
-    local linked = false
-    for _, d in ipairs(DEPS) do
-      local src, dst = vim.fs.joinpath(e.root, d), vim.fs.joinpath(wt, d)
-      if vim.uv.fs_stat(src) and not vim.uv.fs_lstat(dst) then linked = vim.uv.fs_symlink(src, dst) or linked end
-    end
-    if linked then return exclude() end
+    if git.link_deps(e.root, wt) then return exclude() end
     return go()
   end
   local pok, job = shell(cmd, { cwd = wt, env = { SEPAL_ROOT = e.root } }, function(out)
     local j = jobs[e.id]
-    if not j or j.stopped then return finish(e, wt, "stopped") end
+    if not j or j.stopped then return finish(e, wt, j and j.post_land and "landed" or "stopped") end
     if out.code ~= 0 then
-      return finish(e, wt, "error", { error = "prepare failed: " .. (first((out.stderr or "") .. "\n" .. (out.stdout or ""), 200) or ("exit " .. out.code)) })
+      return fail_prep("prepare failed: " .. (first((out.stderr or "") .. "\n" .. (out.stdout or ""), 200) or ("exit " .. out.code)))
     end
     exclude()
   end)
-  if not pok then return finish(e, wt, "error", { error = "could not run prepare: " .. tostring(job):match("[^\n]*") }) end
+  if not pok then return fail_prep("could not run prepare: " .. tostring(job):match("[^\n]*")) end
   jobs[e.id].job = job
 end
 
@@ -932,6 +1169,7 @@ local function snapshot_for(es, root, on_fail)
     next_queued()
     return (on_fail or function(why) notify(why, ERROR) end)("could not save your work tree (git add / write-tree failed)")
   end
+  local base_seq, seen = landed_seq(root), current_landed(root)
   local refs = vim.tbl_map(function(e) return ref(e, "base") end, es)
   git.snapshot(root, refs, function(base)
     if not base then return fail() end
@@ -940,6 +1178,7 @@ local function snapshot_for(es, root, on_fail)
         local j = jobs[e.id]
         jobs[e.id] = nil
         e.base, e.base0 = base, base
+        state[e.id] = { base_seq = base_seq, checked_seq = base_seq, seen_landed = vim.deepcopy(seen), checked_ids = vim.deepcopy(seen) }
         if j.stopped then
           if j.handle then pcall(j.handle.close) end
           e.status = "stopped"
@@ -1186,21 +1425,64 @@ function M.resume(e)
 end
 
 
+-- e just landed (without a live worktree) after another task landed since e was checked: run
+-- checks on the combined work tree in a throwaway worktree, cancelling any older post-land check
+local function check_landed(e, checks)
+  local prev_id = post_land[e.root]
+  if prev_id and prev_id ~= e.id and jobs[prev_id] and jobs[prev_id].post_land then
+    local pj = jobs[prev_id]
+    local seen = {}
+    for _, c in ipairs(checks) do seen[c] = true end
+    for _, c in ipairs(pj.checks or {}) do
+      if not seen[c] then seen[c] = true; checks[#checks + 1] = c end
+    end
+    pj.stopped = true
+    if pj.job then pcall(pj.job.kill, pj.job, 15) end
+  end
+  post_land[e.root] = e.id
+  jobs[e.id] = { ro = true, post_land = true, checks = checks }
+  e.status, e.why, e.check_out = "checking", nil, nil
+  inbox.changed(e)
+  local wt = wtdir(e)
+  if vim.uv.fs_stat(wt) then git.remove_worktree(e.root, wt) end
+  local function fail(msg)
+    finish(e, wt, "needs", { why = msg })
+    notify(("▲ %s: %s · :Sepal inbox"):format(e.title, msg), WARN)
+  end
+  git.snapshot(e.root, { ref(e, "check") }, function(snap)
+    local j = jobs[e.id]
+    if not j or j.stopped then return finish(e, nil, "landed") end
+    if not snap then return fail("could not save your work tree to check with other landed changes") end
+    local ok, job = pcall(git.add_worktree, e.root, wt, snap, function(made, err)
+      local j2 = jobs[e.id]
+      if not j2 or j2.stopped then return finish(e, wt, "landed") end
+      if not made then return fail("could not make a worktree to check with other landed changes: " .. err) end
+      prepare(e, nil, wt)
+    end)
+    if not ok then return fail("could not make a worktree to check with other landed changes: " .. tostring(job):match("[^\n]*")) end
+    j.job = job
+  end)
+end
+
 -- land e in your work tree as unstaged changes: a three-way merge per file, so what you changed
 -- since the task started stays. auto: only when it's clean (no conflicts, no unsaved buffers)
 function M.land(e, auto)
   if M.running(e) then return notify("it's still running") end
-  if e.status == "landed" then return notify("already landed: U takes it back") end
+  if e.status == "landed" or (e.landed and e.landed.to == e.result) then return notify("already landed: U takes it back") end
   if not e.result then return notify("nothing to land") end
   if landing[e.id] then return notify("a moment: it's " .. landing[e.id]) end
   local a, z = e.base, e.result
-  landing[e.id] = "being landed"
+  landing[e.id], landing_root[e.id] = "being landed", e.root
   local done_ = sepal().progress(e.title .. ": landing")
   git.plan_bg(e.root, a, z, function(changes, err)
-    landing[e.id] = nil
+    landing[e.id], landing_root[e.id] = nil, nil
     done_(true)
-    if not changes then return notify("not landed: " .. e.title .. ": " .. (err or "your files kept changing · L tries again"), WARN) end
-    if e.base ~= a or e.result ~= z or e.status == "landed" or M.running(e) then
+    if not changes then
+      wake_land(e.root)
+      return notify("not landed: " .. e.title .. ": " .. (err or "your files kept changing · L tries again"), WARN)
+    end
+    if e.base ~= a or e.result ~= z or e.status == "landed" or (e.landed and e.landed.to == e.result) or M.running(e) then
+      wake_land(e.root)
       return notify("not landed: " .. e.title .. ": it changed meanwhile", WARN)
     end
     local bufs = bufs_by_name()
@@ -1215,14 +1497,28 @@ function M.land(e, auto)
       e.why = #unsaved > 0 and "unsaved changes in " .. table.concat(unsaved, ", ") .. ": save them, then L in :Sepal inbox"
         or "it overlaps your edits in " .. table.concat(conflicts, ", ") .. ": L lands it with conflict markers"
       inbox.changed(e)
+      wake_land(e.root)
       return notify(with_assumptions("▲ not landed: " .. e.title .. facts(e) .. "\n" .. e.why, e), WARN)
     end
+    local s = state[e.id]
+    local stale = e.check and e.checked == true and #conflicts == 0
+      and pending_landed(e, s and s.checked_seq or 0, s and s.checked_ids) or {}
     git.apply(changes)
     reload(changes, bufs)
     e.landed, e.base = { from = e.base, to = e.result }, e.result -- a reply lands only what's new
     e.status, e.why, e.conflicts = "landed", nil, #conflicts > 0 and conflicts or nil
+    record_land(e, a, z, #stale == 0)
     inbox.changed(e)
     swarm().cascade(e) -- its swarm's tasks after it
+    wake_land(e.root)
+    if #stale > 0 then
+      local checks, seen = { e.check }, { [e.check] = true }
+      for _, item in ipairs(stale) do
+        if item.check and not seen[item.check] then seen[item.check] = true; checks[#checks + 1] = item.check end
+      end
+      notify(with_assumptions("landed: " .. e.title .. facts(e) .. " · checking with other landed changes", e))
+      return check_landed(e, checks)
+    end
     local msg = with_assumptions("landed: " .. e.title .. facts(e), e)
     if #conflicts > 0 then
       return notify(msg .. "\nconflict markers in " .. table.concat(conflicts, ", "), WARN)
@@ -1236,13 +1532,19 @@ function M.undo(e)
   if not e.landed then return notify("only a landed task can be taken back") end
   if landing[e.id] then return notify("a moment: it's " .. landing[e.id]) end
   local l = e.landed
-  landing[e.id] = "being taken back"
+  landing[e.id], landing_root[e.id] = "being taken back", e.root
   local done_ = sepal().progress(e.title .. ": taking back")
   git.plan_bg(e.root, l.to, l.from, function(changes, err)
-    landing[e.id] = nil
+    landing[e.id], landing_root[e.id] = nil, nil
     done_(true)
-    if not changes then return notify("not taken back: " .. e.title .. ": " .. (err or "your files kept changing · U tries again"), WARN) end
-    if e.landed ~= l or M.running(e) then return notify("not taken back: " .. e.title .. ": it changed meanwhile", WARN) end
+    if not changes then
+      wake_land(e.root)
+      return notify("not taken back: " .. e.title .. ": " .. (err or "your files kept changing · U tries again"), WARN)
+    end
+    if e.landed ~= l or M.running(e) then
+      wake_land(e.root)
+      return notify("not taken back: " .. e.title .. ": it changed meanwhile", WARN)
+    end
     local bufs = bufs_by_name()
     local unsaved, conflicts = {}, {}
     for _, c in ipairs(changes) do
@@ -1250,12 +1552,22 @@ function M.undo(e)
       if b and vim.bo[b].modified then unsaved[#unsaved + 1] = c.rel end
       if c.conflict then conflicts[#conflicts + 1] = c.rel end
     end
-    if #unsaved > 0 then return notify("save these first: " .. table.concat(unsaved, ", "), WARN) end
+    if #unsaved > 0 then
+      wake_land(e.root)
+      return notify("save these first: " .. table.concat(unsaved, ", "), WARN)
+    end
     git.apply(changes)
     reload(changes, bufs)
-    e.base, e.landed, e.status = e.landed.from, nil, "undone"
+    e.base, e.landed, e.status, e.why = e.landed.from, nil, "undone", nil
     e.conflicts = #conflicts > 0 and conflicts or nil
+    local r = landed[e.root]
+    if r then
+      for i = #r.list, 1, -1 do
+        if r.list[i].id == e.id and r.list[i].to == l.to then table.remove(r.list, i); break end
+      end
+    end
     inbox.changed(e)
+    wake_land(e.root)
     notify("took back: " .. e.title .. (#conflicts > 0 and "\nconflict markers in " .. table.concat(conflicts, ", ") or ""),
       #conflicts > 0 and WARN or vim.log.levels.INFO)
   end)
@@ -1336,6 +1648,7 @@ function M.drop_many(list)
         local wt = wtdir(e)
         if vim.uv.fs_stat(wt) then git.remove_worktree(e.root, wt) end
         dropped[#dropped + 1] = e
+        state[e.id] = nil
         if e.task:find(M.PASTES, 1, true) then for p in e.task:gmatch(pastes) do os.remove(p) end end
         inbox.remove(e)
       end
@@ -1346,7 +1659,10 @@ function M.drop_many(list)
     by_root[e.root] = by_root[e.root] or {}
     table.insert(by_root[e.root], "refs/sepal/" .. e.id)
   end
-  for root, prefixes in pairs(by_root) do git.delete_refs_bg(root, prefixes) end
+  for root, prefixes in pairs(by_root) do
+    prune_landed(root)
+    git.delete_refs_bg(root, prefixes)
+  end
 end
 
 -- forget e: its commits, its chat, its pasted images and its line in the inbox
@@ -1430,8 +1746,10 @@ end
 
 -- a small buffer to write the reply in: <c-c><c-c> sends it (once its turn ends, while it runs), <c-c><c-k> discards it
 function M.reply(e)
-  -- a verify and a swarm's check end in a verdict, not in a turn to go on from
-  local function busy() return inbox.foreign(e) or M.running(e) and (e.verifying or e.kind == "orchestrate" and e.status == "checking") end
+  -- a verify, a post-land check and a swarm's check end in a verdict, not in a turn to go on from
+  local function busy()
+    return inbox.foreign(e) or M.running(e) and (e.verifying or jobs[e.id] and jobs[e.id].post_land or e.kind == "orchestrate" and e.status == "checking")
+  end
   if busy() then return notify("it's still running") end
   if not (M.running(e) or e.session or e.result or e.answer) then return notify("this task has no chat to continue") end
   local b = vim.api.nvim_create_buf(false, true)

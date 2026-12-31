@@ -111,6 +111,18 @@ function M.add_worktree(root, dir, commit, on_done)
     vim.schedule_wrap(function(r) on_done(r.code == 0, vim.trim(r.stderr or "")) end))
 end
 
+-- root's installed deps: ignored, so not in a fresh worktree; linked into dir when prepare isn't set.
+-- True if any was
+local DEPS = { "node_modules", ".venv", "venv", ".env" }
+function M.link_deps(root, dir)
+  local linked = false
+  for _, d in ipairs(DEPS) do
+    local src, dst = vim.fs.joinpath(root, d), vim.fs.joinpath(dir, d)
+    if vim.uv.fs_stat(src) and not vim.uv.fs_lstat(dst) then linked = vim.uv.fs_symlink(src, dst) or linked end
+  end
+  return linked
+end
+
 -- the path is free at once (renamed aside: a retry or reply reuses it) and git's record of it goes;
 -- deleting the checkout, slow in a big repo, happens in the background. Not `git worktree prune`:
 -- it would delete the record of a worktree another `worktree add` is making right then
@@ -146,6 +158,38 @@ echo "$commit"]]
 -- background: add -A and the first write-tree of a big checkout take a while
 function M.result(_, wt, base, ref, exclude, on_done)
   script_bg(wt, RESULT, vim.list_extend({ base or "", ref }, exclude or {}), on_done)
+end
+
+-- $1: wt, $2: base, $3: ref, then (from, to) pairs of landed tasks to fold onto base
+local REBASE_BASE = [[
+wt=$1 base=$2 ref=$3; shift 3
+parent=$(git rev-parse -q --verify "$base^")
+cur=$base
+while [ $# -ge 2 ]; do
+  from=$1 to=$2; shift 2
+  if [ "$cur" = "$from" ]; then
+    cur=$to
+  else
+    tree=$(git merge-tree --write-tree --merge-base="$from" "$cur" "$to") || exit 1
+    cur=$(git commit-tree "$tree" -m sepal ${parent:+-p "$parent"}) || exit 1
+  fi
+done
+if [ "$cur" != "$base" ]; then
+  cur=$(git commit-tree "$cur^{tree}" -m sepal ${parent:+-p "$parent"}) || exit 1
+  git update-ref "$ref" "$cur" || exit 1
+fi
+git -C "$wt" reset -q "$cur" || exit 1
+echo "$cur"]]
+
+-- fold landed (from, to) deltas onto base into a commit at ref (keeping base's parent for
+-- branch_bg) and move wt's HEAD/index to it without touching wt's files; to cb(commit or nil)
+function M.rebase_base_bg(root, wt, base, ref, deltas, cb)
+  local args = { wt, base, ref }
+  for _, d in ipairs(deltas) do
+    args[#args + 1] = d.from
+    args[#args + 1] = d.to
+  end
+  script_bg(root, REBASE_BASE, args, cb)
 end
 
 -- the numstat of a -> b parsed: { files, add, del, list = { "path +1 −3", ... }, paths = { "path", ... } }

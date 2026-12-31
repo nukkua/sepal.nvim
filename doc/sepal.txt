@@ -516,10 +516,13 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                     q     close the panel
                                                                 *:Sepal-land*
 :Sepal land       Land the newest ready, needs-you, undone, check-failed,
-                  failed, interrupted or stopped task. Needs a saved result;
-                  does not rerun the check. Overlapping text edits can
-                  leave conflict markers;
-                  unsaved buffers must be saved first, even with L.
+                  failed, interrupted or stopped task that isn't landed yet.
+                  Needs a saved result; overlapping text edits can leave
+                  conflict markers, and unsaved buffers must be saved first,
+                  even with L. If the task passed its check, lands cleanly,
+                  and another task landed since it was checked, sepal runs a
+                  combined check in the background (a failure marks it needs
+                  you without undoing).
                                                                 *:Sepal-undo*
 :Sepal undo       Take the newest landed task back out (a merge too: your
                   edits since stay where they merge cleanly). Save affected
@@ -544,8 +547,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   ribbon means the check still passed, not that the change
                   is unnecessary. Requires a recent diff-ribbons.nvim
                   with Neovim's internal diff ('diffexpr' unset) and a
-                  passing baseline. Does not run prepare or change
-                  your worktree. Unsupported changes are skipped. Press
+                  passing baseline. Each run is set up like a task's
+                  worktree (`prepare`, or your repo's dependencies linked
+                  in). Does not change your worktree. Unsupported changes are skipped. Press
                   gW again to cancel; results are reused for that revision
                   in the same Neovim session.
 :Sepal stop       Stop every running or queued task.
@@ -603,10 +607,17 @@ through a temporary index; your index and branches aren't touched. The agent
 works in a worktree of it. It's told to make the smallest complete change
 following the codebase's conventions, test new non-trivial logic, and
 report unfinished work and decisions. sepal runs the full check and sends
-it failures; the agent is told to run only narrower tests. Landing applies
+it failures; the agent is told to run only narrower tests. When another task
+landed since a checked task started (or lands while it checks), sepal merges
+the landed changes into the task's worktree and checks them together (retrying
+if needed, without an extra worktree or check; tasks in a checked swarm are
+still checked once together when all land). Landing applies
 the change to your work tree, unstaged, with a three-way merge per file
 (git merge-file for overlapping text edits). In auto mode it waits as
-"needs you" if a change conflicts or an affected buffer is unsaved. Landing
+"needs you" if a change conflicts or an affected buffer is unsaved; when a
+checked task lands manually after another task landed, a combined check runs
+in the background (cancelling an earlier one if another task lands right
+after). Landing
 and undo handle executable bits and symlinks without merging through them.
 Where conflict markers aren't possible (e.g. binary, symlink or delete/modify
 conflicts), manual landing keeps your version. Results are kept as

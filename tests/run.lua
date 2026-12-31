@@ -406,6 +406,38 @@ git add a b; git -c user.name=t -c user.email=t@t commit -qm result; git rev-par
   package.loaded.diff_ribbons, sepal.progress = old_ribbons, old_progress
 end)
 
+test("weigh prepares its worktree for every check: deps linked in, or prepare run", function()
+  local root = vim.fs.joinpath(T, "weigh-deps")
+  vim.fn.mkdir(root, "p")
+  local function shell(cmd)
+    local r = vim.system({ "sh", "-ec", cmd }, { cwd = root, text = true }):wait()
+    eq(r.code, 0, r.stderr)
+    return vim.trim(r.stdout)
+  end
+  local base = shell([[git init -q; echo node_modules > .gitignore; echo old > a; echo old > b
+git add .; git -c user.name=t -c user.email=t@t commit -qm base; git rev-parse HEAD]])
+  local result = shell([[echo new > a; echo new > b
+git add .; git -c user.name=t -c user.email=t@t commit -qm result; git rev-parse HEAD
+mkdir node_modules; echo dep > node_modules/m]])
+  local function unneeded(check)
+    local n = "pending"
+    require("sepal.weigh").unneeded({ id = "weigh-deps", root = root, base = base, result = result,
+      check = check, stat = { paths = { "a", "b" } } }, function(c) n = c end)
+    assert(vim.wait(10000, function() return n ~= "pending" end, 10), "never weighed")
+    eq(#vim.split(shell("git worktree list"), "\n"), 1, "scratch worktree left behind")
+    eq(shell("cat node_modules/m"), "dep", "your deps were touched")
+    return n
+  end
+  -- only b's hunk isn't needed: without the deps the full result fails (nil), or every hunk seems needed (0)
+  eq(unneeded("grep -qx dep node_modules/m && grep -qx new a"), 1)
+  -- prepare sees the hunk taken back, and replaces the links
+  sepal.config().prepare = [[cp "$SEPAL_ROOT/node_modules/m" made && cat a >> made]]
+  eq(unneeded("test ! -e node_modules && grep -qx dep made && grep -qx new made"), 1)
+  sepal.config().prepare = "false"
+  eq(unneeded("true"), nil)
+  sepal.config().prepare = nil
+end)
+
 test("best of n: a test file's hunks aren't unneeded, nor changed lines that count against it", function()
   local root = vim.fs.joinpath(T, "weigh-tests")
   vim.fn.mkdir(root, "p")
@@ -4290,6 +4322,165 @@ test("a retry formats without checking again how its files were before the task"
   eq({ e.status, e.attempts, n_ }, { "ready", 1, 2 }, e.error) -- to the base and back, once
   eq(e.format_left, "format left 1 file alone: not formatted before the task")
   eq(git.run(work, { "show", e.result .. ":OK.txt" }).stdout, "ONE\nTWO\nTHREE\n")
+  clean()
+end)
+
+test("combined check: when A lands before B checks, B merges A into its worktree and checks once; retries rebase cleanly", function()
+  clean(); reset()
+  local git = require("sepal.git")
+  local add_wt, wts = git.add_worktree, 0
+  git.add_worktree = function(...) wts = wts + 1; return add_wt(...) end
+  os.remove(T .. "/checks")
+  local check = [[echo "$(basename "$PWD")" >> "$SEPAL_T/checks"; if [ -f foo.txt ] && [ -f bar.txt ]; then grep -q compat bar.txt; else true; fi]]
+  vim.env.SEPAL_HOLD = "1"
+  local a, b
+  local ok, err = pcall(function()
+    notified(function()
+      vim.env.SEPAL_EDIT = "echo a > foo.txt"
+      send({ "Goal: add foo", "Done when: " .. check })
+      a = newest()
+      assert(vim.wait(5000, function() return a.activity ~= nil end, 5), "A never started")
+      vim.env.SEPAL_EDIT = "echo raw > bar.txt"
+      send({ "Goal: add bar", "Done when: " .. check })
+      b = newest()
+      assert(vim.wait(5000, function() return b.activity ~= nil end, 5), "B never started")
+      go(a)
+      assert(vim.wait(10000, function() return a.status == "landed" end, 10), "A never landed")
+      vim.env.SEPAL_HOLD = nil
+      vim.env.SEPAL_FIX = "echo compat > bar.txt"
+      go(b)
+      idle()
+    end)
+  end)
+  git.add_worktree = add_wt
+  assert(ok, err)
+  eq({ a.status, b.status, b.attempts }, { "landed", "landed", 1 })
+  eq(wts, 2, "reused B's worktree without making a third")
+  -- 1 check for A, then 1 failed + 1 passed for B (never checked stale B alone)
+  local runs = vim.split(vim.trim(read(T .. "/checks") or ""), "\n")
+  eq(#runs, 3, vim.inspect(runs))
+  eq(b.stat.paths, { "bar.txt" }) -- rebased base keeps only B's changes in its diff
+  eq({ file("foo.txt"), file("bar.txt") }, { "a\n", "compat\n" })
+  assert(prompts():find("Another task landed while you worked", 1, true), prompts())
+  notified(function() agent.undo(b); settled() end)
+  eq({ file("foo.txt"), file("bar.txt") }, { "a\n", nil })
+  clean()
+end)
+
+test("combined check: when A lands while B is already checking, B re-checks in its open worktree and stops on failure", function()
+  clean(); reset()
+  sepal.setup({ retries = 0 })
+  local git = require("sepal.git")
+  local add_wt, wts = git.add_worktree, 0
+  git.add_worktree = function(...) wts = wts + 1; return add_wt(...) end
+  os.remove(T .. "/b-in-check"); os.remove(T .. "/go-check")
+  vim.env.SEPAL_HOLD = "1"
+  local a, b
+  local ok, err = pcall(function()
+    notified(function()
+      vim.env.SEPAL_EDIT = "mkdir -p out && echo a > out/a.txt"
+      send({ "Goal: task A", "Done when: test $(ls out | wc -l) -le 1" })
+      a = newest()
+      assert(vim.wait(5000, function() return a.activity ~= nil end, 5), "A never started")
+      vim.env.SEPAL_EDIT = "mkdir -p out && echo b > out/b.txt"
+      -- first run pauses in check so A can land meanwhile; second run (after A lands) sees both files and fails
+      local check_b = [[if [ ! -f "$SEPAL_T/b-in-check" ]; then touch "$SEPAL_T/b-in-check"; while [ ! -f "$SEPAL_T/go-check" ]; do sleep 0.02; done; fi; test $(ls out | wc -l) -le 1]]
+      send({ "Goal: task B", "Done when: " .. check_b })
+      b = newest()
+      assert(vim.wait(5000, function() return b.activity ~= nil end, 5), "B never started")
+      go(b)
+      assert(vim.wait(10000, function() return vim.uv.fs_stat(T .. "/b-in-check") ~= nil end, 10), "B never entered check")
+      go(a)
+      assert(vim.wait(10000, function() return a.status == "landed" end, 10), "A never landed")
+      put(T .. "/go-check", "1")
+      idle()
+    end)
+  end)
+  git.add_worktree = add_wt
+  assert(ok, err)
+  eq({ a.status, b.status, b.checked }, { "landed", "failed", false })
+  eq(wts, 2, "re-checked in B's existing worktree")
+  assert(b.why and b.why:find("other landed changes", 1, true), b.why)
+  eq(#vim.fn.readdir(vim.fs.joinpath(work, "out")), 1) -- broken B did not land
+  clean()
+end)
+
+test("combined check: different checks on A and B both run on A + B", function()
+  clean(); reset()
+  sepal.setup({ retries = 0 })
+  vim.env.SEPAL_HOLD = "1"
+  local a, b
+  notified(function()
+    vim.env.SEPAL_EDIT = "echo ok > flag_a"
+    send({ "Goal: add flag_a", "Done when: test -f flag_a && test ! -f bad_b" })
+    a = newest()
+    assert(vim.wait(5000, function() return a.activity ~= nil end, 5), "A never started")
+    vim.env.SEPAL_EDIT = "echo bad > bad_b"
+    send({ "Goal: add bad_b", "Done when: test -f bad_b" })
+    b = newest()
+    assert(vim.wait(5000, function() return b.activity ~= nil end, 5), "B never started")
+    go(a)
+    assert(vim.wait(10000, function() return a.status == "landed" end, 10), "A never landed")
+    go(b)
+    idle()
+  end)
+  eq({ a.status, b.status, b.checked }, { "landed", "failed", false })
+  assert(b.why and b.why:find("test -f flag_a && test ! -f bad_b", 1, true), b.why)
+  eq(file("bad_b"), nil) -- didn't land code that broke A's check
+  clean()
+end)
+
+test("combined check: manual landing runs a combined check in the background and U still undoes", function()
+  clean(); reset()
+  local check = [[test $(ls out | wc -l) -le 1]]
+  vim.env.SEPAL_HOLD = "1"
+  local a, b
+  notified(function()
+    vim.env.SEPAL_EDIT = "mkdir -p out && echo a > out/a.txt"
+    send({ "Goal: manual A", "Done when: " .. check }, "<c-c><c-w>")
+    a = newest()
+    assert(vim.wait(5000, function() return a.activity ~= nil end, 5), "A never started")
+    vim.env.SEPAL_EDIT = "mkdir -p out && echo b > out/b.txt"
+    send({ "Goal: manual B", "Done when: " .. check }, "<c-c><c-w>")
+    b = newest()
+    assert(vim.wait(5000, function() return b.activity ~= nil end, 5), "B never started")
+    go(a); go(b)
+    idle()
+  end)
+  eq({ a.status, b.status }, { "ready", "ready" })
+  -- landing A first needs no extra check
+  notified(function() agent.land(a); settled() end)
+  eq({ a.status, next(agent._t.jobs) }, { "landed", nil })
+  -- landing B triggers post-land combined check, which fails and marks B needs (still landed)
+  notified(function() agent.land(b); idle() end)
+  eq({ b.status, b.checked, b.landed ~= nil }, { "needs", false, true })
+  assert(b.why and b.why:find("other landed changes", 1, true), b.why)
+  assert(inbox.keys(b):find("U undo", 1, true) and not inbox.keys(b):find("L land", 1, true), inbox.keys(b))
+  -- :Sepal land skips already-landed B, and :Sepal undo takes B back out
+  eq(msgs(notified(function() sepal.land() end)), { "no task to land" })
+  notified(function() sepal.undo(); settled() end)
+  eq({ b.status, b.landed, #vim.fn.readdir(vim.fs.joinpath(work, "out")) }, { "undone", nil, 1 })
+  clean()
+end)
+
+test("combined check: sequential tasks add zero extra checks or rebases", function()
+  clean(); reset()
+  local git = require("sepal.git")
+  local rebase, rebases = git.rebase_base_bg, 0
+  git.rebase_base_bg = function(...) rebases = rebases + 1; return rebase(...) end
+  os.remove(T .. "/checks")
+  local check = [[echo run >> "$SEPAL_T/checks"; true]]
+  local ok, err = pcall(function()
+    vim.env.SEPAL_EDIT = "echo a > a1.txt"
+    run({ "Goal: first seq", "Done when: " .. check })
+    vim.env.SEPAL_EDIT = "echo b > b1.txt"
+    run({ "Goal: second seq", "Done when: " .. check })
+  end)
+  git.rebase_base_bg = rebase
+  assert(ok, err)
+  eq(rebases, 0)
+  local runs = vim.split(vim.trim(read(T .. "/checks") or ""), "\n")
+  eq(#runs, 2) -- once for A, once for B
   clean()
 end)
 

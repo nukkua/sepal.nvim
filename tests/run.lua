@@ -3455,6 +3455,32 @@ test("no new blocking git or :wait() outside the baseline (use the _bg versions)
   eq(got, BASELINE, "git.run(), M.run() and :wait() block the editor: use git's _bg functions")
 end)
 
+test("needs you says which case it is, in the inbox and the panel", function()
+  local L = { from = "a", to = "b" }
+  local cases = {
+    { "not landed: the old tests fail", { why = "it changed existing tests, and `x` fails", checked = true } },
+    { "not landed: overlaps your edits", { why = "it overlaps your edits in a.txt: L lands it" } },
+    { "not landed: you have unsaved files", { why = "unsaved changes in a.txt: save them" } },
+    { "verify rejected a task", { why = "verify: not ok: task 2", kind = "orchestrate" } },
+    { "landed, but its check fails", { why = "`x` fails on all its tasks together", kind = "orchestrate", checked = false } },
+    { "landed, but the check now fails", { why = "`x` fails with your other changes", landed = L, checked = false } },
+    { "landed, but not checked again", { why = "could not run the check: x", landed = L, checked = true } },
+  }
+  for i, c in ipairs(cases) do
+    inbox.add(vim.tbl_extend("force", { id = "needs-" .. i, root = work, status = "needs", task = "Goal: n" .. i, title = "n" .. i }, c[2]))
+  end
+  vim.cmd("Sepal panel")
+  local panel = table.concat(vim.api.nvim_buf_get_lines(vim.fn.bufnr("sepal://panel"), 0, -1, false), "\n")
+  vim.cmd("Sepal panel")
+  vim.cmd("Sepal inbox")
+  local list = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+  for _, c in ipairs(cases) do
+    assert(panel:find("needs you  " .. c[1], 1, true), c[1] .. "\n" .. panel)
+    assert(list:find(c[1], 1, true), c[1] .. "\n" .. list)
+  end
+  eq(inbox.needs({ status = "landed", landed = L }), nil)
+end)
+
 test("every status has its panel hint, its doc entry and its README label", function()
   local panel = require("sepal.panel")
   local doc, readme = read(REPO .. "/" .. "doc/sepal.txt"), read(REPO .. "/" .. "README.md")
@@ -4777,6 +4803,11 @@ test("evidence: a task that weakens, bypasses (+N -0) or deletes a test needs yo
     local e = newest()
     eq({ e.status, e.checked, e.attempts, file("a.txt") }, { "needs", true, 0, "one\ntwo\nthree\n" }, vim.inspect(got))
     assert(e.why:find("fails with them as they were (exit 1)", 1, true) and got[#got]:find(e.why, 1, true), vim.inspect(got))
+    vim.cmd("Sepal inbox")
+    local shown = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+    assert(shown:find("needs you [^\n]*not landed: the old tests fail") and shown:find("→ <CR> reads its test edits", 1, true)
+      and shown:find("✘ the same check with the old tests:", 1, true), shown)
+    vim.cmd.close()
     notified(function() agent.land(e); idle() end)
     eq({ e.status, file("a.txt") }, { "landed", "broken\n" })
     eq(file("tests/a_test.sh") ~= nil, not edit:find("^rm")) -- its version, not the one put back to check

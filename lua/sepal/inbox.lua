@@ -319,6 +319,24 @@ local STATUS = {
   swarmed = { "⇉", "swarmed", "SepalDim" }, -- an orchestrate whose tasks were made
 }
 M.STATUS = STATUS
+-- why a task needs you, in a few words, and the keys that settle it, by what its why starts with
+-- (saved with it: old inboxes have it too)
+local NEEDS = {
+  { "it changed existing tests", "not landed: the old tests fail", "<CR> reads its test edits · L lands it anyway · r tells it what to fix" },
+  { "it overlaps your edits", "not landed: overlaps your edits", "L lands it with conflict markers · r tells it what to do" },
+  { "unsaved changes in", "not landed: you have unsaved files", "save them, then L lands it" },
+  { "verify: not ok", "verify rejected a task", "<CR> reads what's wrong · v verifies again" },
+}
+-- both of them for e, nil when it doesn't need you
+function M.needs(e)
+  if e.status ~= "needs" then return end
+  for _, n in ipairs(NEEDS) do
+    if vim.startswith(e.why or "", n[1]) then return n[2], n[3] end
+  end
+  if e.kind == "orchestrate" then return "landed, but its check fails", "fix it in your work tree · v verifies its tasks" end
+  if e.landed and e.checked == false then return "landed, but the check now fails", "r tells it to fix it · U takes it back out" end
+  if e.landed then return "landed, but not checked again", "run the check yourself · U takes it back out" end
+end
 M.LIVE = { running = true, formatting = true, checking = true } -- these spin in the inbox and the panel
 local OVER = { landed = true, nochange = true, undone = true, swarmed = true } -- nothing left to do: dimmed
 local SPIN, frame, timer, ticks = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }, 1, nil, 0
@@ -435,7 +453,7 @@ local GAP = { "", "  ", " ", "  ", " ", " ", "  ", "  " }
 local AGE = 7 -- the age's column
 local function facts(e, now, C)
   local s = e.stat and e.stat.files > 0 and e.stat
-  local doing = M.foreign(e) and "in another Neovim" or e.status == "running" and e.activity or ""
+  local doing = M.foreign(e) and "in another Neovim" or e.status == "running" and e.activity or M.needs(e) or ""
   local logo, hl, name = require("sepal.panel").who(e, C)
   return { require("sepal").LABEL[e.kind or "implement"], logo, strwidth(name) > 24 and fit(name, 24) or name,
     s and "+" .. s.add or "", s and "−" .. s.del or "", e.checked == true and "✔" or e.checked == false and "✘" or "",
@@ -447,10 +465,13 @@ local function details(e)
   local d = {}
   if e.next_reply then d[#d + 1] = "↳ reply waiting for its turn to end: " .. e.next_reply:gsub("\n.*", "…") end
   if e.why then d[#d + 1] = e.why end
+  local _, next_ = M.needs(e)
+  if next_ then d[#d + 1] = "→ " .. next_ end
   if e.error then d[#d + 1] = e.error end
   if e.format_left then d[#d + 1] = "· " .. e.format_left end
   if e.check and e.checked ~= nil then d[#d + 1] = (e.checked and "✔ " or "✘ ") .. e.check end
   if (e.status == "failed" or e.status == "needs") and e.check_out then
+    if e.status == "needs" and e.checked then d[#d + 1] = "✘ the same check with the old tests:" end -- it passed with its own
     for _, l in ipairs(vim.list_slice(vim.split(vim.trim(e.check_out), "\n"), 1, 3)) do d[#d + 1] = "│ " .. l end
   end
   if e.status == "swarmed" then d[#d + 1] = ("→ swarmed into %d task%s, above in the inbox"):format(#(e.swarm or {}), #(e.swarm or {}) == 1 and "" or "s") end

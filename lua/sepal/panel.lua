@@ -238,7 +238,8 @@ local function card(e, w, now, C, sepal, agent)
   row({ l, hl }, { (inbox.fit(" " .. name, inner - dw(l)):gsub("%s+$", "")), "SepalDim" })
   -- status · try · check
   local meta = { { e.status == "swarmed" and "swarmer" or st[2], st[3], shimmer = live } }
-  local hint = agent.asking(e) and "waiting on you · o to answer" or inbox.foreign(e) and "in another Neovim" or HINT[e.status]
+  local needs, next_ = inbox.needs(e)
+  local hint = agent.asking(e) and "waiting on you · o to answer" or inbox.foreign(e) and "in another Neovim" or needs or HINT[e.status]
   if hint then meta[#meta + 1] = { "  " .. hint, "SepalDim" } end
   local function add(t, hl) meta[#meta + 1] = { " · ", "SepalDim" }; meta[#meta + 1] = { t, hl or "SepalDim" } end
   if (e.attempts or 0) > 0 then add(("try %d/%d"):format(e.attempts + 1, (C.retries or 0) + 1)) end
@@ -271,7 +272,8 @@ local function card(e, w, now, C, sepal, agent)
     end
   end
   if e.format_left then para(e.format_left, "SepalDim", "· ", 3) end
-  if e.why then para(e.why, "SepalWarn", "", 3) end
+  if e.why then para(e.why, "SepalWarn", "", 6) end
+  if next_ then para("in :Sepal inbox: " .. next_, "SepalDim", "→ ", 3) end
   if e.error then para(e.error, "SepalError", "", 3) end
   -- a plan is shown as its tasks: its reply's summary would repeat it (<CR> in the inbox reads it whole)
   if e.summary and not e.plan then para(e.summary, "Normal", "", 3)

@@ -666,7 +666,16 @@ ready (manual) or landed.
 No diff: nochange ("no changes"), without running the check;
 exhausted checks: failed ("check failed");
 agent/setup errors: error ("failed"); unsafe auto-landing, or a check that
-fails with the tests as they were: needs ("needs you").
+fails with the tests as they were: needs ("needs you"). The inbox line and
+the panel say which it is, and under it the keys that settle it:
+  not landed: the old tests fail       it edited tests; its check passes with
+                                       its version, not with yours
+  not landed: overlaps your edits      L leaves conflict markers
+  not landed: you have unsaved files   save them, then L
+  landed, but the check now fails      with your or other landed changes
+  landed, but not checked again        that check couldn't run
+  landed, but its check fails          a swarm's tasks, all together
+  verify rejected a task               a swarm's verdict: <CR> reads it
 Stopping gives stopped; undo gives undone. Ask finishes as answered;
 a swarm becomes swarmed when its tasks start.
 

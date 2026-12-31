@@ -91,7 +91,7 @@ starts for an ignored file, one outside the repo, or a buffer with no diagnostic
 | --- | --- |
 | `queued`, `running`, `formatting`, `checking` | Track progress in `:Sepal panel`. Up to `max_running` coding tasks run at once (3 by default). |
 | `ready`, `landed`, `undone`, `no changes` | Review the result with `<CR>` if there's a diff. |
-| `needs you`, `check failed`, `failed` | Expand with `za` to see why. Press `a` for a permission request or `o` for the chat. |
+| `needs you`, `check failed`, `failed` | `needs you` says why on its line (the old tests fail, it overlaps your edits…). Expand with `za` for the details and the keys that settle it. Press `a` for a permission request or `o` for the chat. |
 | `stopped`, `interrupted` | Press `c` to continue. |
 | `answered` | Press `<CR>` to read the answer. |
 | `planned`, `swarmed` | Expand with `za` to see the plan. Press `s` to start a pending one. Once started, follow its tasks in the inbox. |

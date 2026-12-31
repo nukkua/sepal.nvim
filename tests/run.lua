@@ -4742,6 +4742,73 @@ test("combined check: sequential tasks add zero extra checks or rebases", functi
   clean()
 end)
 
+-- a repo whose tests/a_test.sh wants "one" in a.txt, and a check that runs every test
+local function tested()
+  clean(); reset()
+  vim.fn.mkdir(work .. "/tests", "p")
+  put("tests/a_test.sh", "grep -qx one a.txt\n")
+  return { "Goal: tested", "Done when: for t in tests/*_test.sh; do sh $t || exit 1; done" }
+end
+local UNPROVEN = "the check also passes with only its tests, without the rest of its change"
+
+test("evidence: a task that weakens or deletes a test the old one fails with needs you; L lands it", function()
+  for _, edit in ipairs({ "echo true > tests/a_test.sh", "rm tests/a_test.sh; echo true > tests/b_test.sh" }) do
+    local task = tested()
+    vim.env.SEPAL_EDIT = "echo broken > a.txt; " .. edit
+    local got = run(task)
+    local e = newest()
+    eq({ e.status, e.checked, e.attempts, file("a.txt") }, { "needs", true, 0, "one\ntwo\nthree\n" }, vim.inspect(got))
+    assert(e.why:find("fails with them as they were (exit 1)", 1, true) and got[#got]:find(e.why, 1, true), vim.inspect(got))
+    notified(function() agent.land(e); idle() end)
+    eq({ e.status, file("a.txt") }, { "landed", "broken\n" })
+    eq(file("tests/a_test.sh"), edit:find("^echo") and "true\n" or nil) -- its version, not the one put back to check
+  end
+  clean()
+end)
+
+test("evidence: a test edited but still true to the old one lands", function()
+  local task = tested()
+  vim.env.SEPAL_EDIT = "echo four >> a.txt; echo 'grep -qx one a.txt && grep -qx four a.txt' > tests/a_test.sh"
+  run(task)
+  local e = newest()
+  eq({ e.status, e.why, vim.tbl_contains(e.assumptions, UNPROVEN) }, { "landed", nil, false })
+  eq(file("tests/a_test.sh"), "grep -qx one a.txt && grep -qx four a.txt\n")
+  clean()
+end)
+
+test("evidence: new tests that pass without the change are said so, and it lands; a reply that fixes them clears it", function()
+  local task = tested()
+  vim.env.SEPAL_EDIT = "echo four >> a.txt; echo true > tests/b_test.sh"
+  run(task)
+  local e = newest()
+  eq({ e.status, e.assumptions[#e.assumptions] }, { "landed", UNPROVEN })
+  eq(file("a.txt"), "one\ntwo\nthree\nfour\n")
+  vim.env.SEPAL_EDIT = "echo five >> a.txt; echo 'grep -qx five a.txt' > tests/c_test.sh"
+  vim.env.SEPAL_FIX = vim.env.SEPAL_EDIT
+  notified(function() agent.continue(e, "test it"); idle() end)
+  eq({ e.status, vim.tbl_contains(e.assumptions, UNPROVEN) }, { "landed", false })
+  clean()
+end)
+
+test("evidence: the tests as they were have your edits to the same file made while it ran", function()
+  tested()
+  put("tests/a_test.sh", "true\n#\n#\n#\ngrep -qx one a.txt\n")
+  vim.env.SEPAL_HOLD = "1"
+  vim.env.SEPAL_EDIT = "echo four >> a.txt; sed -i.bak '5s/one/four/' tests/a_test.sh; rm tests/a_test.sh.bak"
+  local e
+  notified(function()
+    send({ "Goal: both", "Done when: sh tests/a_test.sh && { test ! -f sig.txt || grep -q mine tests/a_test.sh; }" })
+    e = newest()
+    assert(vim.wait(5000, function() return e.activity ~= nil end, 5), "never started")
+    put("tests/a_test.sh", "true # mine\n#\n#\n#\ngrep -qx one a.txt\n")
+    put("sig.txt", "new\n")
+    go(e)
+    idle()
+  end)
+  eq({ e.status, e.why, file("tests/a_test.sh") }, { "landed", nil, "true # mine\n#\n#\n#\ngrep -qx four a.txt\n" })
+  clean()
+end)
+
 print(("%d/%d passed"):format(n - fails, n))
 if vim.env.SEPAL_PROFILE then require("jit.p").stop() end
 vim.fn.delete(T, "rf")

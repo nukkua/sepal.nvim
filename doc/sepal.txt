@@ -617,7 +617,21 @@ it failures; the agent is told to run only narrower tests. When your files
 changed or another task landed since a checked task started, sepal merges
 those changes into the task's worktree and checks them together (retrying
 if needed, without an extra worktree or check; tasks in a checked swarm are
-still checked once together when all land). Landing applies
+still checked once together when all land).
+
+A check that passes is run again when the task touched test files (in test/,
+tests/, spec/, specs/ or __tests__/, or named like test_*, *_test.*, *.spec.*):
+- It edited or deleted lines of existing ones: with the test files as they were
+  before the task. If that fails the task doesn't land, it waits as "needs
+  you" with the output: `L` lands it if the change is intended, `r` asks for
+  another.
+- It added lines to them: with only its test files, without the rest of its
+  change. If that passes, "the check also passes with only its tests" is
+  listed with its decisions, and it lands all the same (a refactor's tests do
+  pass before it). Not done when the check takes over a minute.
+Tests inside a source file aren't seen.
+
+Landing applies
 the change to your work tree, unstaged, with a three-way merge per file
 (git merge-file for overlapping text edits). In auto mode, if a
 change conflicts, the agent redoes it once on your work tree as it is then,
@@ -647,7 +661,8 @@ Lifecycle: queued -> running -> formatting (with a formatter) -> checking ->
 ready (manual) or landed.
 No diff: nochange ("no changes"), without running the check;
 exhausted checks: failed ("check failed");
-agent/setup errors: error ("failed"); unsafe auto-landing: needs ("needs you").
+agent/setup errors: error ("failed"); unsafe auto-landing, or a check that
+fails with the tests as they were: needs ("needs you").
 Stopping gives stopped; undo gives undone. Ask finishes as answered;
 a swarm becomes swarmed when its tasks start.
 

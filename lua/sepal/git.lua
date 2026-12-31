@@ -277,10 +277,11 @@ function M.changed_bg(root, a, b, cb)
   end)
 end
 
--- paths as they are in commit, written in worktree wt (its index stays), to cb(ok)
-function M.restore_bg(wt, commit, paths, cb)
-  bg(wt, { "--literal-pathspecs", "restore", "--source=" .. commit, "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul" },
-    { stdin = table.concat(paths, "\0") }, function(r) cb(r.code == 0) end)
+-- paths as they are in commit, written in worktree wt, to cb(ok). Its index stays, unless index: then paths
+-- can be ones that commit doesn't have (deleted), and going back finds those the other one doesn't
+function M.restore_bg(wt, commit, paths, cb, index)
+  bg(wt, { "--literal-pathspecs", "restore", "--source=" .. commit, "--worktree", index and "--staged" or "--no-staged",
+    "--pathspec-from-file=-", "--pathspec-file-nul" }, { stdin = table.concat(paths, "\0") }, function(r) cb(r.code == 0) end)
 end
 
 -- the tracked paths that differ in worktree wt from commit, to cb({ [path] = true }), nil if git failed

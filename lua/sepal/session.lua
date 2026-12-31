@@ -442,12 +442,84 @@ local function second_look(e)
   if e.verify_model or (C().models or {}).verify then swarm().verify(e) end
 end
 
+-- f, unless x stopped e meanwhile
+local function stepper(e, wt)
+  return function(f)
+    return function(...)
+      if not jobs[e.id] or jobs[e.id].stopped then return finish(e, wt, "stopped") end
+      f(...)
+    end
+  end
+end
+
+-- e's check passed: when it touched test files, what that proves, by running it again in wt. With the tests as
+-- they were, when it edited or deleted lines of them: a failure is j.weakened, it needs you. With only its tests,
+-- not the rest of its change, when it added to them: a pass is said beside its decisions, it stops nothing.
+-- Then cb(), wt as it was
+local UNPROVEN = "the check also passes with only its tests, without the rest of its change"
+local SLOW = 60000 -- ms: a check that takes longer isn't run again just for UNPROVEN
+local function prove(e, wt, cb)
+  local j, test_file, step = jobs[e.id], require("sepal.weigh").test_file, stepper(e, wt)
+  j.weakened = nil
+  e.assumptions = e.assumptions and vim.tbl_filter(function(a) return a ~= UNPROVEN end, e.assumptions)
+  if not vim.iter(e.stat and e.stat.paths or {}):any(test_file) then return cb() end
+  local function fail(what) finish(e, wt, "error", { error = ("could not check its tests: %s failed (its result is kept)"):format(what) }) end
+  -- shortcut: in a checked swarm, what another task landed in the same test file isn't in base; tell them apart if that stops good tasks
+  local base = j.synced_to or e.base
+  git.result(e.root, wt, base, ref(e, "tested"), e.exclude, step(function(full)
+    if not full then return fail("git add / write-tree") end
+    git.stat_bg(e.root, base, full, step(function(st)
+      local tests, code, edited, added = {}, {}, false, false
+      for i, p in ipairs(st.paths) do
+        local add, del = st.list[i]:match(" %+(%d+) −(%d+)$") -- binary: none, it counts as both
+        local own = vim.tbl_contains(e.stat.paths, p) -- not what the check left there
+        if own and not test_file(p) then code[#code + 1] = p
+        elseif own then
+          edited, added = edited or del ~= "0", added or add ~= "0"
+          if del ~= "0" or not e.check:find(p, 1, true) then tests[#tests + 1] = p end -- a new one the check names has to be there
+        end
+      end
+      local function over() if not resend(e, wt) then cb() end end
+      local function without(paths, next) -- the check with paths as in base, to next(out) once they're back
+        git.restore_bg(wt, base, paths, step(function(ok)
+          if not ok then return fail("git restore") end
+          local ran, job = shell(e.check, { cwd = wt }, step(function(out)
+            git.restore_bg(wt, full, paths, step(function(back)
+              if not back then return fail("git restore") end
+              next(out)
+            end), true)
+          end))
+          if not ran then return fail("the check") end
+          jobs[e.id].job = job
+        end), true)
+      end
+      local function alone()
+        if not added or #code == 0 or j.took > SLOW then return over() end
+        without(code, function(out)
+          if out.code == 0 then
+            e.assumptions = e.assumptions or {}
+            table.insert(e.assumptions, UNPROVEN)
+          end
+          over()
+        end)
+      end
+      if not edited then return alone() end
+      without(tests, function(out)
+        if out.code == 0 then return alone() end
+        j.weakened = { check_out = (tail((out.stdout or "") .. "\n" .. (out.stderr or ""), 40)),
+          why = ("it changed existing tests, and `%s` fails with them as they were (exit %d): L lands it if that's intended"):format(e.check, out.code) }
+        over()
+      end)
+    end))
+  end))
+end
+
 local check -- below
 
 -- run checks[i..#checks] in wt, one after another
 local function run_checks(e, wt, checks, i)
   i = i or 1
-  local cmd = checks[i]
+  local cmd, t0 = checks[i], vim.uv.now()
   local ok, job = shell(cmd, { cwd = wt }, function(out)
     local j = jobs[e.id]
     if not j or j.stopped then
@@ -483,6 +555,7 @@ local function run_checks(e, wt, checks, i)
     end
     if resend(e, wt) then return end -- checked again after it
     if out.code == 0 then
+      if i == 1 then j.took = vim.uv.now() - t0 end -- e.check's
       if i < #checks then return run_checks(e, wt, checks, i + 1) end
       local function after_land()
         local j2 = jobs[e.id]
@@ -496,15 +569,21 @@ local function run_checks(e, wt, checks, i)
         s.checked_seq = j2.synced_seq or 0
         s.checked_ids = j2.synced_ids and vim.deepcopy(j2.synced_ids) or nil
         state[e.id] = s
+        if j2.weakened then
+          if not e.bout then notify(("▲ not landed: %s: %s · :Sepal inbox"):format(e.title, j2.weakened.why), WARN) end
+          return finish(e, wt, "needs", j2.weakened)
+        end
         return done(e, wt)
       end
-      local auto = not e.bout and (e.land or C().land) == "auto"
-      if auto and root_landing(e.root) then
-        land_wait[e.root] = land_wait[e.root] or {}
-        table.insert(land_wait[e.root], after_land)
-        return
-      end
-      return after_land()
+      return prove(e, wt, function()
+        local auto = not e.bout and (e.land or C().land) == "auto"
+        if auto and root_landing(e.root) then
+          land_wait[e.root] = land_wait[e.root] or {}
+          table.insert(land_wait[e.root], after_land)
+          return
+        end
+        return after_land()
+      end)
     end
     e.in_check, e.checked = nil, false
     local raw = (out.stdout or "") .. "\n" .. (out.stderr or "")
@@ -630,12 +709,7 @@ local function format(e, wt)
   if #tools == 0 then return settle(e, wt) end
   e.status, e.activity, e.in_check = "formatting", nil, "formatting"
   inbox.changed(e)
-  local function step(f) -- f, unless x stopped it meanwhile
-    return function(...)
-      if not jobs[e.id] or jobs[e.id].stopped then return finish(e, wt, "stopped") end
-      f(...)
-    end
-  end
+  local step = stepper(e, wt)
   local function over() e.in_check = nil; settle(e, wt) end
   local function tool(paths, cb, i, bad) -- each formatter on its files of paths, one after the other, to cb(those that can't run)
     i, bad = i or 1, bad or {}

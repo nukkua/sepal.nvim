@@ -245,7 +245,7 @@ local function card(e, w, now, C, sepal, agent)
   local function add(t, hl) meta[#meta + 1] = { " · ", "SepalDim" }; meta[#meta + 1] = { t, hl or "SepalDim" } end
   if (e.attempts or 0) > 0 then add(("try %d/%d"):format(e.attempts + 1, (C.retries or 0) + 1)) end
   if e.check then
-    add(e.check .. (e.checked == true and " ✔" or e.checked == false and " ✘" or ""),
+    add(e.check:gsub("\n", " ") .. (e.checked == true and " ✔" or e.checked == false and " ✘" or ""),
       e.checked == true and "SepalOk" or e.checked == false and "SepalError" or "SepalDim")
   end
   if e.cost then add(("$%.2f"):format(e.cost)) end -- only what the agent reported
@@ -368,8 +368,14 @@ function M.render()
     and { { " ", "Normal" }, { title, "SepalTitle" }, { string.rep(" ", gap), "Normal" }, { repo, "SepalDim" } }
     or { { " ", "Normal" }, { title, "SepalTitle" }, { " · " .. repo, "SepalDim" } } }
   local counts = { { " ", "Normal" } }
-  local by = {}
-  for _, e in ipairs(list) do by[e.status] = (by[e.status] or 0) + 1 end
+  local groups = inbox.trees(list)
+  local shown = vim.tbl_filter(function(t) return not t[1].news end, groups[1])
+  vim.list_extend(shown, groups[2])
+  vim.list_extend(shown, vim.tbl_filter(function(t) return t[1].news end, groups[1])) -- just ended: last
+  local by = {} -- of the tasks below: one that's only in the inbox would be a count with no card
+  for _, tree in ipairs(shown) do
+    for _, t in ipairs(tree) do if t.e then by[t.e.status] = (by[t.e.status] or 0) + 1 end end
+  end
   for _, c in ipairs(COUNTS) do
     local k = 0
     for st in pairs(c[2]) do k = k + (by[st] or 0) end
@@ -411,17 +417,13 @@ function M.render()
   local all_rows = {}
   for i, r in ipairs(header) do all_rows[i] = bake(r) end
   local new_rows, cards = {}, {} -- keep just this draw's cards, independent of the text cache limit
-  local groups = inbox.trees(list)
-  if #groups[1] + #groups[2] == 0 then -- the empty state: centered under the divider, saying where to go
+  if #shown == 0 then -- the empty state: centered under the divider, saying where to go
     all_rows[#all_rows + 1] = EMPTY_ROW
     for _, l in ipairs({ { "◇", "SepalDim" }, {}, { #list == 0 and "no tasks yet" or "nothing waits for you", "SepalPanelTitle" },
       { #list == 0 and "start one with :Sepal task" or "what's done is in :Sepal inbox", "SepalDim" } }) do
       all_rows[#all_rows + 1] = l[1] and bake({ { string.rep(" ", math.max(0, math.floor((width - dw(l[1])) / 2))) .. l[1], l[2] } }) or EMPTY_ROW
     end
   end
-  local shown = vim.tbl_filter(function(t) return not t[1].news end, groups[1])
-  vim.list_extend(shown, groups[2])
-  vim.list_extend(shown, vim.tbl_filter(function(t) return t[1].news end, groups[1])) -- just ended: last
   for _, tree in ipairs(shown) do
     for i, t in ipairs(tree) do
       local e, baked = t.e, nil
@@ -437,6 +439,7 @@ function M.render()
       end
     end
   end
+  local old = rows
   rows = new_rows
   local cur_spin = inbox.spin()
   local lines, spins = {}, {}
@@ -460,6 +463,9 @@ function M.render()
     return #spins > 0
   end
   drawn = true
+  local pos = vim.api.nvim_win_get_cursor(w) -- on a task's card it moves with it: the keys act on what's under it
+  local cur, off = old[pos[1]], 0
+  while cur and old[pos[1] - off - 1] == cur do off = off + 1 end
   local mopts = {}
   local function set_row_marks(i, r)
     for _, m in ipairs(r.marks) do
@@ -500,6 +506,13 @@ function M.render()
     vim.bo[b].modifiable, vim.bo[b].modified = false, false
     vim.api.nvim_buf_clear_namespace(b, NS, 0, -1)
     for i, r in ipairs(all_rows) do set_row_marks(i, r) end
+  end
+  for i = 1, cur and #lines or 0 do
+    if rows[i] == cur then
+      while off > 0 and rows[i + off] ~= cur do off = off - 1 end -- it has fewer rows now
+      vim.api.nvim_win_set_cursor(w, { i + off, pos[2] })
+      break
+    end
   end
   prev = { buf = b, win = w, root = root, cards = cards, lines = lines, rows = all_rows, task_rows = rows, width = width, spin = cur_spin }
   if #shines > 0 or anim_lit then animate(b) end -- the lines changed, so its marks may have moved
@@ -556,6 +569,8 @@ function M.toggle(root)
       local pw = win()
       if pw and vim.api.nvim_win_get_width(pw) - 1 ~= (prev and prev.width) then M.render() end
     end })
+    -- in a tab you left it isn't drawn: what it missed, and its spinner again
+    vim.api.nvim_create_autocmd("TabEnter", { group = g, callback = function() if win() then inbox.render() end end })
     vim.api.nvim_create_autocmd("VimResized", { group = g, callback = function() -- "30%" follows the editor's width
       local pw = win()
       if pw then vim.api.nvim_win_set_width(pw, M.width()) end

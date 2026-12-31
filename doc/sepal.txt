@@ -552,8 +552,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   its logo, model with thinking level and state, then why
                   it needs you or its files; one that waits for others says
                   after which.
-                  It redraws with the inbox and keeps your cursor where it
-                  is. Again: hides it. In it:
+                  Its header counts the tasks it shows. It redraws with the
+                  inbox and keeps your cursor on its task. Again: hides it.
+                  In it:
                     <CR> L U B r c o x a s S v
                           act on the task under the cursor, as in the inbox
                     q     close the panel

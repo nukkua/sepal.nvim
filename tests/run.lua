@@ -4374,6 +4374,53 @@ test("a task that ended a while ago leaves the panel; a just ended one is still 
   vim.cmd("Sepal panel")
 end)
 
+test("the panel stays live: idle ages, back in its tab, a killed nvim's task; its header counts what it shows", function()
+  clean(); reset()
+  local function text() return table.concat(vim.api.nvim_buf_get_lines(vim.fn.bufnr("sepal://panel"), 0, -1, false), "\n") end
+  local function soon(s, msg) assert(vim.wait(5000, function() return text():find(s) ~= nil end, 20), msg .. "\n" .. text()) end
+  inbox.add({ id = "live-old", root = work, title = "old", task = "old", status = "landed", time = os.time() - 3600 })
+  inbox.add({ id = "live-idle", root = work, title = "idle", task = "idle", status = "ready", time = os.time() - 58, check = "one\ntwo" })
+  vim.cmd("Sepal panel")
+  assert(text():find("1 ready", 1, true) and not text():find("landed", 1, true), text()) -- old is only in the inbox
+  soon("idle%s+1m", "nothing runs: its age stopped")
+  local e = { id = "live-run", root = work, title = "runs", task = "runs", status = "running", activity = "Edit a", time = os.time() }
+  inbox.add(e)
+  vim.cmd.tabnew()
+  e.activity = "Edit b"
+  inbox.render()
+  vim.cmd.tabclose()
+  soon("Edit b", "back in its tab it shows what it did before")
+  local spin = inbox.spin()
+  assert(vim.wait(2000, function() return inbox.spin() ~= spin end, 20), "back in its tab it doesn't spin")
+  local p = vim.system({ "sleep", "60" })
+  local stat = read("/proc/" .. p.pid .. "/stat")
+  e.activity, e.owner = nil, p.pid .. ":" .. (stat and vim.split(stat:match(".*%) (.*)"), " ")[20] or "")
+  inbox.changed(e)
+  soon("in another Neovim", "not shown as another's")
+  vim.wait(1500, function() return e.status ~= "running" end) -- its file's watcher has seen that save
+  p:kill(9); p:wait()
+  soon("interrupted", "its nvim was killed and it still runs")
+  vim.cmd("Sepal panel")
+end)
+
+test("the panel's cursor stays on its task when the cards move", function()
+  clean(); reset()
+  for _, id in ipairs({ "move-a", "move-b" }) do
+    inbox.add({ id = id, root = work, title = id, task = id, status = "queued", time = os.time() })
+  end
+  vim.cmd("Sepal panel")
+  local b = vim.fn.bufnr("sepal://panel")
+  local w = vim.fn.bufwinid(b)
+  local function under() return vim.api.nvim_buf_get_lines(b, vim.api.nvim_win_get_cursor(w)[1] - 1, -1, false)[1] end
+  vim.api.nvim_win_set_cursor(w, { 5, 0 })
+  assert(under():find("move-b", 1, true), under())
+  local e = inbox.find(work, "move-b")
+  e.status = "nochange"
+  inbox.changed(e) -- just ended: below the other
+  assert(under():find("move-b", 1, true), under())
+  vim.cmd("Sepal panel")
+end)
+
 test("the panel's tree: a swarm that needs you keeps its tasks, those that wait and a swarm's in it", function()
   clean(); reset()
   inbox.batch(function()

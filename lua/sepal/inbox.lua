@@ -134,19 +134,21 @@ function M.list(root)
   return list
 end
 
+-- whether a nvim that ran one of list's tasks quit without saving it
+local function orphaned(list)
+  for _, e in ipairs(list) do
+    if e.owner ~= nil and e.owner ~= ME and not alive(e.owner) then return true end
+  end
+  return false
+end
+
 -- take in what another nvim saved since: its new entries, those it dropped, those it changed and
 -- this one didn't (in place: a run holds on to its entry). True when something changed
 local function merge(root)
   local path, list, base = file(root), cache[root], bases[root]
   local st = stamp(path)
   -- the same file still has news when the nvim running a task in it died
-  if st == stamps[root] then
-    local dead = false
-    for _, e in ipairs(list) do
-      if e.owner ~= nil and e.owner ~= ME and not alive(e.owner) then dead = true; break end
-    end
-    if not dead then return false end
-  end
+  if st == stamps[root] and not orphaned(list) then return false end
   local disk = read(path)
   if not disk then return false end
   stamps[root] = st
@@ -543,7 +545,7 @@ end
 
 local opened = {} -- task id -> whether its fold was open at the last redraw: tasks start folded
 local drawn -- true once drawn: the timer may move its spinners
-local next_age, last_now = math.huge, 0 -- when the first shown age rolls over, and when the draw happened
+local next_age, last_now = math.huge, 0 -- when the first shown age rolls over (a minute at most), and when the draw happened
 local spun = {} -- the rows drawn with a spinner
 local prev_inbox -- the last draw's rows, for patching only those that changed
 local inbox_buf -- kept, not searched for: render runs on every tool call of every running task
@@ -584,6 +586,16 @@ local function same_marks(a, b)
   return true
 end
 
+local wake = assert(vim.uv.new_timer()) -- nothing runs: the next redraw of what's shown, or its ages would stop
+-- the file's watcher says nothing of a nvim that was killed: look for its tasks, then redraw if it's time to
+local function refresh()
+  local moved, n = false, os.time()
+  for root, list in pairs(cache) do
+    if orphaned(list) then moved = merge(root) or moved end
+  end
+  if moved or n < last_now or n >= next_age then render(); return true end
+end
+
 draw = function()
   local now = os.time()
   last_now = now
@@ -596,8 +608,9 @@ draw = function()
   for _, e in ipairs(list) do
     if M.LIVE[e.status] then live = true break end
   end
-  next_age = math.huge
-  if live then -- integer arithmetic over the cache: any age either view shows rolls over on time
+  next_age = now + 60 -- at least once a minute: a task stops being news and a plan's limit resets with no event
+  local shown = live or w or panel and panel.shown()
+  if shown then -- integer arithmetic over the cache: any age either view shows rolls over on time
     for _, l in pairs(cache) do
       for _, e in ipairs(l) do
         local n = next_age_change(e.time, now)
@@ -612,10 +625,7 @@ draw = function()
       frame, ticks = frame % #SPIN + 1, ticks + 1
       -- every change redraws at once, so a tick only moves the spinners; once a turn (1s) a whole
       -- redraw moves the ages — only when one actually rolled over since the last draw
-      if frame == 1 then
-        local n = os.time()
-        if n < last_now or n >= next_age then return render() end
-      end
+      if frame == 1 and refresh() then return end
       if package.loaded["sepal.panel"] then package.loaded["sepal.panel"].spin() end
       local b = buf()
       if drawn and b and vim.fn.win_findbuf(b)[1] and not vim.bo[b].modified then spin(b) end
@@ -623,6 +633,8 @@ draw = function()
   elseif not live and timer then
     timer:stop(); timer:close(); timer = nil
   end
+  wake:stop()
+  if shown and not live then wake:start((next_age - now) * 1000, 0, vim.schedule_wrap(function() if not refresh() then render() end end)) end
   -- hidden, it stays loaded: skip it (every tool call of every task redraws); M.open redraws when shown
   if not w then drawn, prev_inbox = nil, nil; return end -- what it showed is stale now: no tick may touch it
   if vim.bo[b].modified then prev_inbox = nil; return end -- your edits wait for :w (or u): a redraw would throw them away

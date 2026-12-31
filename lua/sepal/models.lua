@@ -62,7 +62,7 @@ local TRANSPORTS = { acp = true, term = true }
 
 -- :w: parse every line back into an agent; on any error nothing is saved and the buffer
 -- stays modified, so u brings the old lines back
-function M.write(b)
+local function write(b)
   local sepal, rows = require("sepal"), {}
   for n, l in ipairs(vim.api.nvim_buf_get_lines(b, 0, -1, false)) do
     if vim.trim(l) ~= "" then
@@ -120,7 +120,7 @@ function M.open()
     vim.bo[b].bufhidden = "hide"
     vim.bo[b].filetype, vim.bo[b].buftype = "sepal-models", "acwrite"
     vim.api.nvim_buf_set_name(b, "sepal://models")
-    vim.api.nvim_create_autocmd("BufWriteCmd", { buffer = b, callback = function() M.write(b) end })
+    vim.api.nvim_create_autocmd("BufWriteCmd", { buffer = b, callback = function() write(b) end })
     vim.keymap.set("n", "q", function() require("sepal").close() end, { buffer = b, nowait = true, desc = "Close the models" })
   end
   if not vim.bo[b].modified then render(b) end

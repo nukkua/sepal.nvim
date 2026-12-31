@@ -8,8 +8,8 @@ local M = {}
 M.DIR = ".sepal"
 local function sepal() return require("sepal") end
 
--- a btw (a question), a guide and an orchestrate (a swarm) read your repo and change nothing
-function M.readonly(kind) return kind == "btw" or kind == "guide" or kind == "orchestrate" end
+-- an ask (a question) and an orchestrate (a swarm) read your repo and change nothing
+function M.readonly(kind) return kind == "ask" or kind == "orchestrate" end
 -- the first non-empty line of s, cut to n characters
 local function first(s, n)
   local l
@@ -146,48 +146,6 @@ function M.notes_for(kind)
     .. " In the same command as your last edit or check, not a turn of its own; don't read it back." -- its fallback: the last notes
 end
 
--- a guide's notes: the guideme skill, so the human writes the code from its answer
-local GUIDE = [[
-
----
-How to answer this (from sepal, not part of the request): produce an implementation guide, not an
-implementation. The human writes the code; you draw the map and explain the terrain, as a well-written
-onboarding ticket for a senior engineer new to this codebase, not a tutorial.
-
-]] .. SOLO .. [[ Don't create, edit or write code, config or tests.
-Anchor every point to the real code (path +
-function, lines when stable); explain architecture, intent, trade-offs and coupling, not syntax. If the
-request is too vague to scope, ask up to 3 sharp questions and stop.
-
-Answer in exactly this form (markdown):
-# Guide: <short title of the change>
-## TL;DR
-<one sentence: what changes and why; one: the core approach>
-## Mental model
-<the minimum about how this part works today: the flow, the convention to follow, the constraint that matters>
-## Change plan
-### Step N — <imperative summary>
-- **Where:** `path/to/file` → `function` (lines ~A–B)
-- **What:** change behavior from **X** to **Y**
-- **Why:** what it enables or prevents, the trade-off chosen
-- **Watch out:** non-obvious coupling, edge case, what silently breaks
-(steps ordered so the code stays coherent; name the load-bearing step vs the mechanical follow-ons)
-## Verification
-- <tests to run or add, manual checks, what done looks like>
-## Open decisions
-- **<decision>:** <options> — *Recommended: X, because <reason>.*]]
-
--- an ACP agent has sepal's MCP tools (sepal.transport.mcp); unasked, it never calls them (haiku, 2026-12).
--- Inline parameter shapes keep agy from spending an entire turn reading its lazy schema .json files.
-local function tools(e)
-  local session, acp, ro = require("sepal.session"), require("sepal.transport.acp"), M.readonly(e.kind)
-  if session.transport(e) ~= "acp" or acp.bare(e.agent or {}, ro, session.model_name(e)) then return "" end
-  local direct = acp.is_agy(e.agent or {}) and "call directly, skip schema files; " or ""
-  return " Prefer the sepal tools (" .. direct .. "batch space-separated names/paths) to grep and reading whole files:"
-    .. " get_definition({name,path?,callers?}) reads source+callers (no search first), find_symbol({name,path?,code?}) lists uses,"
-    .. " search_code({pattern,path?,code?,context?}) greps with fn, outline_file({path}) maps dir/file or file:a-b."
-end
-
 local function left_note(e)
   local session, acp = require("sepal.session"), require("sepal.transport.acp")
   if session.transport(e) ~= "acp" or not acp.counted(e.agent) then return nil end
@@ -195,26 +153,21 @@ local function left_note(e)
 end
 
 -- what sepal tells the agent besides the task; again: its chat already has them (a reply, a resume)
-function M.notes(e, again, no_mcp)
+function M.notes(e, again)
   if again then return "\n---\n(from sepal: same rules as before, and end the same way)" end
   local ln = left_note(e)
-  if e.kind == "btw" then
+  if e.kind == "ask" then
     local n = { "", "---", "How to answer this (from sepal, not part of the question):",
-      "- " .. SOLO .. " A question, not a change: answer from the code as it is now. Read what you need; don't edit files or ask to." .. (no_mcp and "" or tools(e)) }
+      "- " .. SOLO .. " A question, not a change: answer from the code as it is now. Read what you need; don't edit files or ask to." }
     if ln then n[#n + 1] = "- " .. ln end
     return table.concat(n, "\n")
-  end
-  if e.kind == "guide" then
-    local t = not no_mcp and tools(e) or ""
-    local out = t ~= "" and GUIDE .. "\n" .. vim.trim(t) or GUIDE
-    return ln and out .. "\n" .. ln or out
   end
   if e.kind == "orchestrate" then
     local models = sepal().plan_models()
     local n = { "", "---", "How to plan this (from sepal, not part of the task):",
       "- " .. SOLO .. " Sepal runs the plan. Change nothing: read only what you need to plan (search before you open files: each task's agent reads its own"
         .. " details) and plan the work as tasks for other agents. Each runs alone in its own git worktree, in parallel,"
-        .. " blind to the others' changes: each must stand on its own." .. tools(e),
+        .. " blind to the others' changes: each must stand on its own.",
       "- As few tasks as the work needs, separable ones: split only into independent parts (other files or areas) that"
         .. " run side by side. Try hard to keep them separable: give one task both halves of a change rather than chaining"
         .. " two. Only a task that can't do without another's changes (an API it adds) lists it in \"after\": it starts"
@@ -236,24 +189,15 @@ function M.notes(e, again, no_mcp)
     return table.concat(n, "\n")
   end
   local n = { "", "---", "How to work on this (from sepal, not part of the task):",
+    "- " .. SOLO,
     "- You're in a git worktree: edit here, decide instead of asking. Don't commit, push or switch branches.",
     "- Your shell starts in the worktree: never `cd` to its path.",
     "- Read only what the task needs: search before you open files, open the parts you need, don't reread what you've seen."
-      .. " A Context: section's lines are already found: read them, don't search for them again." .. tools(e),
+      .. " A Context: section's lines are already found: read them, don't search for them again.",
     "- Every turn sends the whole chat again: make calls that don't need each other's answers in one turn.",
     "- The same edit in several places: one sed over the files, not a read and an edit each.",
     "- Match the codebase: its structure, conventions and comment density. The smallest change that fully does the task:"
       .. " no option, abstraction or \"for later\" code nobody asked for. Other work you notice: list it at the end, leave it alone." }
-  if require("sepal.session").delegates(e) then
-    -- measured in Go, Python and JavaScript repos (tests/split_tasks.lua, 2026-12): what pays for a subagent's start is the reading
-    -- it keeps out of your context, which every later call pays for again. Not how many parts there are, nor how much there is to write
-    table.insert(n, 4, "- Never launch your own subagents. Work alone unless you'd have to read about 10,000 lines or more and that reading splits into"
-      .. " 2 to 4 independent shares. If it may be that much, count first (wc -l), don't guess. Then use only sepal's delegate MCP tool (mcp__sepal__delegate) before"
-      .. " reading them: one tasks array, small parts grouped into shares of similar size, each self-contained, with edit: true for changes and its difficulty; other files in each."
-      .. " Review the diff, don't read it all again. If delegate is unavailable or fails, do the remaining work yourself.")
-  else
-    table.insert(n, 4, "- " .. SOLO)
-  end
   n[#n + 1] = M.notes_for()
   if e.format then n[#n + 1] = ("- sepal runs `%s` on the files you changed when you end: don't format them yourself."):format(e.format) end
   if e.check then n[#n + 1] = ("- Done when `%s` passes. sepal runs it when you end and sends you its failures:"

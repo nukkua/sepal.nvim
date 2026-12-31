@@ -79,9 +79,9 @@ local function stamp(path)
 end
 -- what's saved of e
 local function plain(e)
-  if e.activity == nil and e.subagents == nil then return e end
+  if e.activity == nil then return e end
   local c = {}
-  for k, v in pairs(e) do if k ~= "activity" and k ~= "subagents" then c[k] = v end end
+  for k, v in pairs(e) do if k ~= "activity" then c[k] = v end end
   return c
 end
 
@@ -104,10 +104,14 @@ local function read(path, legacy)
     if BUSY[e.status] and not (e.owner and alive(e.owner)) then e.status, e.owner = "interrupted", nil end
     e.task, e.spec, e.reply = e.task or e.spec or "", nil, nil -- older inboxes saved the task as spec, and its reply
     if e.status == "split" then e.status, e.swarm, e.split = "swarmed", e.split, nil end -- older inboxes: split was renamed swarmed
+    if e.kind == "btw" or e.kind == "guide" then e.kind = "ask"
+    elseif e.kind == "auto" then e.kind = nil end
     if type(e.agent) == "table" then e.agent = require("sepal")._migrate(e.agent) end -- saved before transports: claude/pi run as their ACP adapters
   end
   return list
 end
+
+local watch -- below
 
 function M.list(root)
   if cache[root] then return cache[root] end
@@ -127,7 +131,7 @@ function M.list(root)
   end
   cache[root] = list
   roots_version = roots_version + 1
-  M._watch(root, path)
+  watch(root, path)
   return list
 end
 
@@ -313,7 +317,7 @@ local STATUS = {
   stopped = { "◌", "stopped", "SepalWarn" },
   interrupted = { "◌", "interrupted", "SepalWarn" },
   undone = { "↺", "undone", "SepalRemoved" },
-  answered = { "◆", "answered", "SepalReady" }, -- a btw
+  answered = { "◆", "answered", "SepalReady" }, -- an ask
   planned = { "◇", "planned", "SepalReady" }, -- an orchestrate: its plan waits for s
   swarmed = { "⇉", "swarmed", "SepalDim" }, -- an orchestrate whose tasks were made
 }
@@ -332,7 +336,7 @@ function M.keys(e)
   if M.foreign(e) then return "runs in another Neovim  g? all keys" end
   local agent, k = require("sepal.agent"), {}
   local function add(on, key) if on then k[#k + 1] = key end end
-  local live, ro = agent.running(e) or e.status == "queued", e.kind == "btw" or e.kind == "guide" or e.kind == "orchestrate"
+  local live, ro = agent.running(e) or e.status == "queued", e.kind == "ask" or e.kind == "orchestrate"
   add(agent.asking(e), "a answer")
   add(not live and (ro and e.answer or not ro and e.result), ro and "<CR> read" or "<CR> diff")
   add(e.kind == "orchestrate" and e.status == "planned", "s swarm")
@@ -702,7 +706,7 @@ function M.sync(root)
   if cache[root] and merge(root) then render() end
 end
 local polls = {} -- path -> its watcher: a stat a second, off the main loop
-function M._watch(root, path)
+watch = function(root, path)
   if polls[path] then return end
   polls[path] = assert(vim.uv.new_fs_poll())
   polls[path]:start(path, 1000, vim.schedule_wrap(function() M.sync(root) end))
@@ -740,7 +744,7 @@ function M.current()
 end
 
 -- the copies of a :w, in order, as drafts one at a time (sepal.task holds one): the next opens
--- once the open draft (also one you had before the :w) is sent or discarded. An answered btw
+-- once the open draft (also one you had before the :w) is sent or discarded. An answered ask
 -- copies into an implement draft, its question and answer as context
 local function drafts(queue)
   local d = require("sepal").draft()
@@ -751,15 +755,15 @@ local function drafts(queue)
   local e = table.remove(queue, 1)
   if not e then return end
   local sepal = require("sepal")
-  if e.kind == "btw" and e.answer then sepal.implement(e) else sepal.task(nil, vim.split(e.task, "\n"), e.kind, e.agent) end
+  if e.kind == "ask" and e.answer then sepal.implement(e) else sepal.task(nil, vim.split(e.task, "\n"), e.kind, e.agent) end
   if queue[1] then drafts(queue) end
 end
 
 -- :w in the inbox: a task whose line is gone is dropped, a line put twice (yyp) opens a new task
--- with that task's text, to add to and send (an answered btw: an implement draft, see sepal.implement). Under a planned orchestrate, its plan is what its
+-- with that task's text, to add to and send (an answered ask: an implement draft, see sepal.implement). Under a planned orchestrate, its plan is what its
 -- plan lines say now: the [model] in each, their order, and a deleted line drops that task. An
 -- edited · decision (as many as before, some text changed) goes to the task's chat to redo
-function M.write(b)
+local function write(b)
   local root, seen, copies = vim.b[b].sepal_inbox, {}, {}
   M.sync(root)
   local cur, plans, decs = nil, {}, {} -- the task the lines are under; id -> { { item, model } } read under it; id -> its · texts
@@ -838,7 +842,7 @@ end
 
 -- m: on a planned orchestrate, the model of the plan item under the cursor (on its own line: of all
 -- of them); on any other task, the model its next run uses (a queued one starts on it)
-function M.pick_model()
+local function pick_model()
   local b, e = vim.api.nvim_get_current_buf(), M.current()
   local notify = require("sepal").notify
   if not e then return end
@@ -897,7 +901,7 @@ function M.open(root)
     vim.bo[b].bufhidden = "hide"
     vim.bo[b].filetype, vim.bo[b].buftype = "sepal-inbox", "acwrite"
     vim.api.nvim_buf_set_name(b, "sepal://inbox")
-    vim.api.nvim_create_autocmd("BufWriteCmd", { buffer = b, callback = function() M.write(b) end })
+    vim.api.nvim_create_autocmd("BufWriteCmd", { buffer = b, callback = function() write(b) end })
     vim.api.nvim_create_autocmd({ "CursorMoved", "TextChanged" }, { buffer = b, callback = function() keys_hint(b, vim.api.nvim_get_current_win()) end })
     local agent = require("sepal.agent")
     local function on(f)
@@ -920,7 +924,7 @@ function M.open(root)
     vim.keymap.set("n", "a", on(agent.answer), o("Answer what the agent asks permission for"))
     vim.keymap.set("n", "s", on(agent.swarm), o("Swarm a plan into its tasks"))
     vim.keymap.set("n", "v", on(agent.verify), o("Verify a ready or landed task, or a swarm's tasks"))
-    vim.keymap.set("n", "m", M.pick_model, o("Pick the model of the task's next run"))
+    vim.keymap.set("n", "m", pick_model, o("Pick the model of the task's next run"))
     vim.keymap.set("n", "M", function() require("sepal").models() end, o("Edit the agents"))
     vim.keymap.set("n", "C", function() require("sepal").clean() end, o("Drop the tasks that are over"))
     vim.keymap.set("n", "q", function() require("sepal").close() end, o("Close the inbox"))

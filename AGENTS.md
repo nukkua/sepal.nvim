@@ -8,9 +8,7 @@ A Neovim 0.12+ plugin: you write a task, an agent works on it alone in a git wor
 - With a Git config that uses `diff3` or `zdiff3`, the conflict-marker test needs `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=merge.conflictStyle GIT_CONFIG_VALUE_0=merge` in front.
 - Lint: `selene lua plugin tests` (CI runs it); not on PATH: `nix run nixpkgs#selene -- lua plugin tests`.
 - Format files: `nix run nixpkgs#stylua --` (sepal runs it on what a feat changed; a file that was not formatted before is left as it is).
-- Measure before optimizing: process spawns are the main loop's cost, a parse and a git grep the MCP's. `SEPAL_PROFILE=<file>` on the test command samples the main loop; `SEPAL_MCP_PROFILE=<file>` in nvim's environment logs each MCP call of a real session; `nvim -l tests/mcp_bench.lua [repo] [files]` finds the MCP tools' errors, oversized answers and slow calls: run it before and after changing them, on repos in other languages too.
-- Any change to the MCP tools, their descriptions or what contract.lua says of them is measured with real agents: `nvim -l tests/mcp_agents.lua [model] [runs] [arms] [tasks]` (it spends tokens). Keep it when `now` costs less than `HEAD` and is right as often; read a miss's log (`SEPAL_AGENTS_LOG=<dir>`) before blaming the agent. Compare tokens, not cost: the prompt cache moves it. `SEPAL_AGENTS_TASKS=<file>` measures another repo: this one alone hid that Vue files had no outline.
-- When a task is worth delegating (the rule in contract.lua) is measured with `SEPAL_SPLIT_REPO=<clone> SEPAL_AGENTS_TASKS=tests/split_tasks.lua nvim -l tests/mcp_agents.lua haiku 1 solo,split`, on repos in several languages: `now` should do what the cheaper of the two does. Here compare cost, not tokens: the subagents' aren't in them.
+- Measure before optimizing: process spawns are the main loop's cost. `SEPAL_PROFILE=<file>` on the test command samples the main loop.
 - What Claude is told it has left (transport/acp.lua) is measured with `nvim -l tests/left_agents.lua [model] [runs] [tasks]` (it spends tokens too).
 
 ## Where things go
@@ -20,8 +18,7 @@ Every module opens with a comment saying what it's for: read that first. What it
 - `require("sepal")` is init.lua (config, colors, notify); any other field loads task.lua, which defines the commands and the draft on the same table.
 - agent.lua is only a facade over session.lua (a task's life), swarm.lua and contract.lua: put code in those.
 - session.lua reads normalized transport events (listed in transport/init.lua) and `.sepal/` contract files, never anything specific to one agent: that belongs in its transport.
-- transport/mcp.lua is its own process, so it may block. The rest of lua/ runs in the user's editor.
-- Kinds are `implement`/`auto`/`btw`/`guide`/`orchestrate` in code, feat/auto/btw/guide/swarm in the UI. A saved feat has no `kind`; only `auto` can delegate and it shares `models.implement` with feat; `verify` is a model override, not a kind.
+- Kinds are `implement`/`ask`/`orchestrate` in code, feat/ask/swarm in the UI. A saved feat has no `kind`; `verify` is a model override, not a kind.
 
 ## Rules
 
@@ -37,7 +34,6 @@ Every module opens with a comment saying what it's for: read that first. What it
 - Anything a user sees (keys, commands, options, defaults, statuses): README.md and doc/sepal.txt together. A test compares the options, in order; nothing checks the rest.
 - A status: `STATUS` and `COUNTS` in inbox.lua, `HINT` and `COUNTS` in panel.lua, the lists in task.lua's `land` and `clean`, the docs. Tests catch a missing hint or doc entry, not a missing count or list.
 - A `.sepal/` file or its format: contract.lua's prompt, its reader and the prose fallback for agents that don't write the file, plus tests/fixtures/fake_acp.lua.
-- An MCP tool: a strict schema (no additional properties) and a call in the `mcp tools/list` test, which covers every listed tool.
 
 ## Tests
 

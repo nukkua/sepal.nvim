@@ -1,7 +1,7 @@
 -- sepal.transport.acp — any agent with an Agent Client Protocol adapter (agentclientprotocol.com,
 -- protocol version 1, checked 2026-12). sepal advertises no fs or terminal capability (neither
--- claude-agent-acp nor pi-acp would use them): the agent works in the worktree with its own tools,
--- and sepal's MCP server's (M.servers). A session per run; resume loads the old one when the
+-- claude-agent-acp nor pi-acp would use them): the agent works in the worktree with its own tools.
+-- A session per run; resume loads the old one when the
 -- agent can (agentCapabilities.loadSession), else a new one starts. A model is set through the
 -- session's "model" config option (session/set_config_option), else the unstable session/set_model.
 -- Started warm (no o.cwd), the process and initialize run while its worktree is made, and its
@@ -38,38 +38,13 @@ local function paths(locs)
   return out
 end
 
--- sepal's own MCP server (sepal.transport.mcp) for a session in cwd: its tools save the agent reads
+-- pi-acp spawns $PI_ACP_PI_COMMAND as pi: run pi through pi/pi, a wrapper loading sepal's
+-- extension, which reports $SEPAL_LEFT on top-level tool results.
 local DIR = vim.fs.dirname(debug.getinfo(1, "S").source:sub(2))
-local MCP = vim.fs.joinpath(DIR, "mcp.lua")
--- bare: without the repo tools, only delegate if it has it; left_file: remaining tokens file for adapters without a native hook
-function M.servers(cwd, delegate, bare, left_file)
-  if bare and not delegate then return {} end
-  local vars = { { name = "SEPAL_RTP", value = vim.o.runtimepath } }
-  if delegate then vars[#vars + 1] = { name = "SEPAL_DELEGATE", value = delegate } end
-  if bare then vars[#vars + 1] = { name = "SEPAL_MCP_TOOLS", value = "delegate" } end
-  if left_file then vars[#vars + 1] = { name = "SEPAL_LEFT", value = left_file } end
-  return { { name = "sepal", command = vim.v.progpath, args = { "--clean", "-l", MCP, cwd }, env = vars } }
-end
--- Every model measured (Claude, Pi DeepSeek/Astra, Agy Helium) edits on fewer tokens with its own tools
--- (tests/mcp_cost.md): skip search tools on edits unless $SEPAL_MCP_TOOLS names them; keep them for read-only runs.
-function M.bare(agent, readonly)
-  if readonly or vim.env.SEPAL_MCP_TOOLS or (agent.env or {}).SEPAL_MCP_TOOLS then return false end
-  return true
-end
-function M.is_agy(agent)
-  local argv = require("sepal.transport").argv(agent and agent.cmd)
-  return vim.fs.basename(argv[1] or "") == "agy"
-end
--- agy's lazy MCP schemas cost ~500 tokens/turn, while dropping MCP on a lookup forces 800-line
--- built-in File reads on follow-ups (tests/mcp_cost.md): keep the server attached for agy.
-function M.keep_mcp(agent) return M.is_agy(agent) end
--- pi-acp passes mcpServers on to pi untouched (it reads only its mcp.json, 2026-12): run pi through
--- pi/pi, a wrapper loading sepal's extension, which registers the server from $SEPAL_MCP. The
--- process starts before its session's cwd is known, so the cwd goes last (pi/sepal.ts appends it)
 local WRAPPER = vim.fs.joinpath(DIR, "../../../pi/pi")
 -- Agents are told what they have left (context window and, when known, plan quota): kept in a temp file
--- read by Claude's PostToolBatch hook, pi's tool_result extension, or MCP tool footers for other adapters,
--- and appended to subsequent session/prompt calls between turns. Opt out with SEPAL_TOKENS_LEFT=off (or
+-- read by Claude's PostToolBatch hook or pi's tool_result extension, and appended to subsequent
+-- session/prompt calls between turns for other adapters. Opt out with SEPAL_TOKENS_LEFT=off (or
 -- Claude Code's $CLAUDE_CODE_TOTAL_TOKENS_REMINDER for Claude, whose built-in counter starts at 15M and
 -- stays at 0 after compaction).
 local LEFT_ENV = "SEPAL_TOKENS_LEFT"
@@ -133,40 +108,26 @@ local function limits(quota)
   end
   return ev
 end
-local function env(agent, delegate, no_mcp, file)
+local function env(agent, file)
   if claude(agent) then
     return M.counted(agent) and vim.tbl_extend("force", { [OWN] = "off" }, agent.env or {}) or agent.env
   end
-  if not is_pi(agent) then return agent.env end
+  if not is_pi(agent) or not file then return agent.env end
   return vim.tbl_extend("force", {
     PI_ACP_PI_COMMAND = WRAPPER,
     SEPAL_PI = vim.env.SEPAL_PI or vim.env.PI_ACP_PI_COMMAND or "pi", -- a nested sepal mustn't wrap itself
-    SEPAL_MCP = no_mcp and not delegate and "" or vim.json.encode({ command = vim.v.progpath, args = { "--clean", "-l", MCP },
-      env = { SEPAL_RTP = vim.o.runtimepath, SEPAL_DELEGATE = delegate, SEPAL_MCP_TOOLS = no_mcp and "delegate" or nil } }),
-    SEPAL_LEFT = file or nil,
+    SEPAL_LEFT = file,
   }, agent.env or {})
-end
--- a call of its tools (titled "sepal: outline_file" by claude-agent-acp, mcp__sepal__outline_file by its
--- name): a search of the worktree, except delegate which can edit it
--- agy names no server ("MCP Tool outline_file"): only our tools' names count there
-local MINE = { outline_file = true, find_symbol = true, get_definition = true, search_code = true }
-local function ours(title)
-  if type(title) ~= "string" then return end
-  local name = title:match("^sepal: ([%w_]+)$") or title:match("^mcp__sepal__([%w_]+)$") or title:match("^MCP Tool ([%w_]+)$")
-  if name == "delegate" then return "edit" end
-  if MINE[name] then return "search" end
 end
 
 function M.start(o)
   local emit, agent = o.on_event, o.agent
-  local bare = M.bare(agent, o.readonly, o.model)
   local sid, ready, queued, loading, resumed, tools, pending = nil, false, {}, false, false, {}, {}
   local turns, cancelled = 0, false -- text outside a turn (an adapter's banner) is no reply
   local settle -- after a new session: called on each update until the adapter's startup ones stop
   local rpc, why
-  local is_claude, pi_agent, is_counted = claude(agent), is_pi(agent), M.counted(agent)
+  local is_claude, is_counted = claude(agent), M.counted(agent)
   local file, usage, quota, last_left = is_counted and vim.fn.tempname() or nil, nil, nil, nil
-  local mcp_left = file and not is_claude and not pi_agent and file or nil
   -- Only sepal can account for the workers it starts. Task is the old name of Claude's Agent tool. The others do nothing
   -- in a session that ends with its turn, works alone and shows no findings list: their schemas were 3200 tokens a turn (2026-12)
   local meta = is_claude and { claudeCode = { options = {
@@ -180,11 +141,10 @@ function M.start(o)
     local body = is_claude and vim.json.encode({ hookSpecificOutput = { hookEventName = "PostToolBatch", additionalContext = s } }) or s
     pcall(vim.fn.writefile, { body }, file)
   end
-  local cwd, no_mcp, opened, opener = o.cwd, o.no_mcp -- the session's cwd: open() gives it on a warm start (o.spawn, o.cwd nil)
+  local cwd, opened, opener = o.cwd -- the session's cwd: open() gives it on a warm start (o.spawn, o.cwd nil)
   -- session/new or session/load on a cwd, once there is one and initialize is answered
-  local function open(at, skip_mcp)
+  local function open(at)
     cwd = at or cwd
-    if skip_mcp ~= nil then no_mcp = skip_mcp end
     if opened or not cwd or not opener then return end
     opened = true
     opener()
@@ -211,8 +171,6 @@ function M.start(o)
     tools[u.toolCallId] = t
     for _, k in ipairs({ "title", "kind", "status" }) do if type(u[k]) == "string" then t[k] = u[k] end end
     if u.locations then t.paths = paths(u.locations) end
-    local kind = ours(t.title)
-    if kind then t.kind, t.paths = kind, { cwd } end
     emit({ type = "tool", id = t.id, title = t.title or "tool", kind = t.kind or "other", status = t.status, paths = t.paths or {} })
   end
   local function update(u)
@@ -253,9 +211,8 @@ function M.start(o)
       end
       pending[reply] = true -- kept till answered: a cancel answers the asks it leaves (ACP spec)
       local title = tc.title or known.title
-      local kind = ours(title)
-      emit({ type = "permission", title = title or "a tool", kind = kind or tc.kind or known.kind or "other",
-        paths = kind and { cwd } or tc.locations and paths(tc.locations) or known.paths or {}, options = opts,
+      emit({ type = "permission", title = title or "a tool", kind = tc.kind or known.kind or "other",
+        paths = tc.locations and paths(tc.locations) or known.paths or {}, options = opts,
         respond = function(id) -- nil: cancelled
           pending[reply] = nil
           reply({ outcome = id and { outcome = "selected", optionId = id } or { outcome = "cancelled" } })
@@ -265,7 +222,7 @@ function M.start(o)
       if file then os.remove(file) end
       emit({ type = "exit", code = code, stderr = stderr })
     end,
-  }, env(agent, o.delegate, o.no_mcp or bare, file))
+  }, env(agent, file))
   if not rpc then return nil, "could not run " .. tostring((agent.cmd or {})[1] or agent.cmd) .. ": " .. tostring(why) end
   local function session(r)
     if type(r) == "table" and r.sessionId then sid = r.sessionId end
@@ -441,7 +398,7 @@ function M.start(o)
     end
     local caps = type(init.agentCapabilities) == "table" and init.agentCapabilities or {}
     local function fresh()
-      rpc.request("session/new", { cwd = cwd, mcpServers = M.servers(cwd, o.delegate, no_mcp or bare, mcp_left), _meta = meta }, function(r, e)
+      rpc.request("session/new", { cwd = cwd, mcpServers = {}, _meta = meta }, function(r, e)
         if e or type(r) ~= "table" or not r.sessionId then return fail("no session: " .. tostring(e and e.message)) end
         session(r)
       end)
@@ -449,7 +406,7 @@ function M.start(o)
     opener = function()
       if o.resume and caps.loadSession then
         sid, loading = o.resume, true
-        return rpc.request("session/load", { sessionId = o.resume, cwd = cwd, mcpServers = M.servers(cwd, o.delegate, no_mcp or bare, mcp_left), _meta = meta }, function(r, e)
+        return rpc.request("session/load", { sessionId = o.resume, cwd = cwd, mcpServers = {}, _meta = meta }, function(r, e)
           loading = false
           -- a session it can't load is gone on its side: start over (the task is sent again)
           if e then sid = nil; return fresh() end

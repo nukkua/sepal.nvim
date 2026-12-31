@@ -63,7 +63,7 @@ function M.file_bg(cwd, name, cb)
 end
 
 -- each of refs pointing at commit, in one git process off the main loop, to cb(ok)
-function M.update_refs_bg(root, refs, commit, cb)
+local function update_refs_bg(root, refs, commit, cb)
   if #refs == 0 then return vim.schedule(function() cb(true) end) end
   local stdin = table.concat(vim.tbl_map(function(r) return ("update %s %s\n"):format(r, commit) end, refs))
   bg(root, { "update-ref", "--stdin" }, { stdin = stdin }, function(r) cb(r.code == 0) end)
@@ -71,13 +71,13 @@ end
 
 -- a commit of tree (with parent, if any) kept at ref, to cb(commit or nil): git runs off the
 -- main loop — a finishing agent doesn't freeze the editor
-function M.commit_bg(root, tree, parent, ref, cb)
+local function commit_bg(root, tree, parent, ref, cb)
   local args = { "commit-tree", tree, "-m", "sepal" }
   if parent and parent ~= "" then vim.list_extend(args, { "-p", parent }) end
   bg(root, args, { env = ENV }, function(r)
     local c = r.code == 0 and vim.trim(r.stdout) or nil
     if not (c and ref) then return cb(c) end
-    if type(ref) == "table" then return M.update_refs_bg(root, ref, c, function(ok) cb(ok and c or nil) end) end
+    if type(ref) == "table" then return update_refs_bg(root, ref, c, function(ok) cb(ok and c or nil) end) end
     bg(root, { "update-ref", ref, c }, nil, function() cb(c) end)
   end)
 end
@@ -114,7 +114,7 @@ function M.snapshot(root, ref, on_done)
         step({ "write-tree" }, function(w)
           os.remove(idx)
           if w.code ~= 0 then return on_done(nil) end
-          M.commit_bg(root, vim.trim(w.stdout), head, ref, on_done)
+          commit_bg(root, vim.trim(w.stdout), head, ref, on_done)
         end)
       end)
     end
@@ -163,7 +163,7 @@ function M.result(root, wt, base, ref, exclude, on_done)
     local function tree()
       bg(wt, { "write-tree" }, nil, function(w)
         if w.code ~= 0 then return on_done(nil) end
-        M.commit_bg(root, vim.trim(w.stdout), base, ref, on_done)
+        commit_bg(root, vim.trim(w.stdout), base, ref, on_done)
       end)
     end
     if exclude and #exclude > 0 then bg(wt, vim.list_extend({ "reset", "-q", "--" }, exclude), nil, tree)
@@ -369,13 +369,8 @@ function M.files_wait(h)
   return batch_of(h and r.code == 0 and r.stdout or "", h and h.n or 0)
 end
 
--- the contents of many objects with one git process, in specs' order (specs: oids or names like
--- rev:path); nil where an object is missing or not a blob (a submodule's commit)
-function M.files(root, specs)
-  return M.files_wait(M.files_start(root, specs))
-end
-
--- M.files off the main loop, to cb(list) on it
+-- the contents of many objects with one git process off the main loop, in specs' order (specs:
+-- oids or names like rev:path), to cb(list) on it; nil where missing or not a blob
 function M.files_bg(root, specs, cb)
   bg(root, { "cat-file", "--batch", "-Z" }, { binary = true, stdin = table.concat(specs, "\0") .. "\0" }, function(r)
     cb(batch_of(r.code == 0 and r.stdout or "", #specs))

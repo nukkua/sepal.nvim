@@ -4,7 +4,7 @@
 -- on a fixed commit of this repo, through sepal's own transport, with the line ("on") and without it ("off"), in turns.
 -- Prints what each arm gets right, its cost, its context at the end and its time. Short tasks only show what the line costs:
 -- to see a gain, give it ones that fill the window. $SEPAL_AGENTS_TASKS: a Lua file returning { repo = path,
--- commit = ref (nil: HEAD), tasks = { { name, edit = task, check = shell command }, … } }, as in tests/mcp_agents.lua.
+-- commit = ref (nil: HEAD), tasks = { { name, edit = task, check = shell command }, … } }.
 local model, runs, only = arg[1] or "opus", tonumber(arg[2]) or 3, arg[3] and vim.split(arg[3], ",")
 vim.opt.rtp:prepend(vim.uv.cwd())
 local set = vim.env.SEPAL_AGENTS_TASKS and dofile(vim.env.SEPAL_AGENTS_TASKS) or { repo = vim.uv.cwd(), commit = "28a8eac", tasks = {

@@ -21,7 +21,7 @@ local C = {
   max_running = 3,     -- tasks running at once, the rest wait in a queue; nil: no limit
   timeout = nil,       -- minutes an agent's turn may run before sepal stops it (what it did is kept); a feat's agent is told; nil: no limit
   budget = nil,        -- US dollars an agent's turn may spend before sepal stops it (when it reports its cost); nil: no limit
-  models = {},         -- task kind -> its model id: implement (nil: the agent's default), btw, guide, orchestrate (the swarm planner), verify (v on a swarm, by itself once it lands; nil: only on v, the planner's; v on a ready or landed task uses it, nil: asks)
+  models = {},         -- task kind -> its model id: implement (nil: the agent's default), ask, orchestrate (the swarm planner), verify (v on a swarm, by itself once it lands; nil: only on v, the planner's; v on a ready or landed task uses it, nil: asks)
   agents = nil,        -- the agents :Sepal task asks you to pick from, { cmd = { "pi-acp" }, model = "devin/fusion", name = "pi", key = "p" }; nil: cmd.
                        -- transport = "acp" (default: any ACP adapter) or "term" (any CLI in a terminal), see sepal.transport
   permissions = "worktree", -- an ACP agent's permission requests: "worktree" allows those inside the task's worktree, asks the rest; "ask"; "allow"
@@ -32,7 +32,7 @@ local C = {
   icons = {},          -- inbox status -> icon: { landed = "✔", running = "~" }
   skills = {},         -- name -> a SKILL.md path or its text, over ~/.claude/skills and ~/.pi/agent/skills; /name in a task makes the agent use it: { how = "~/.claude/skills/how/SKILL.md" }
 }
-local MODELS = { btw = "sonnet" } -- a question needs no top-tier model
+local MODELS = { ask = "sonnet" } -- a question needs no top-tier model
 C.models = vim.tbl_extend("force", {}, MODELS)
 local highlight -- below
 -- a config from before transports ran claude and pi in a terminal, with their own flags: now
@@ -66,7 +66,7 @@ end
 function M.setup(opts)
   local sakura, hl = C.sakura, C.highlights
   C = vim.tbl_extend("force", C, opts or {})
-  C.models = vim.tbl_extend("force", MODELS, (opts or {}).models or {}) -- models = { implement = "opus" } keeps btw's
+  C.models = vim.tbl_extend("force", MODELS, (opts or {}).models or {}) -- models = { implement = "opus" } keeps ask's
   -- agents.json (:Sepal models saved it) wins over the agents option; delete it to go back
   local aj = io.open(vim.fs.joinpath(C.worktrees, "agents.json"))
   if aj then
@@ -143,7 +143,7 @@ function M.icon(status, def) return (C.icons or {})[status] or def end
 -- none. Cheap, it reads what's loaded; User SepalChanged fires (and the statusline redraws) when it moves
 local loading = {} -- cwd -> true: its inbox is being loaded, once
 local status_cwd, status_ver = {}, nil
-local STATUS_PARTS = { { "running", "~" }, { "ready", "●" }, { "needs", "▲" } }
+local STATUS_PARTS = { { "ready", "●" }, { "needs", "▲" } }
 local function status_root(cwd, inbox) -- the repo cwd is in, from what's loaded
   local ver = inbox and inbox.roots_ver()
   if status_ver ~= ver then status_cwd, status_ver = {}, ver end
@@ -196,8 +196,8 @@ function M.status()
     end
   end
   for i, l in ipairs(out) do out[i] = l .. by[l] end
-  for i = 2, 3 do
-    local n = i == 2 and n2 or n3
+  for i = 1, 2 do
+    local n = i == 1 and n2 or n3
     if n > 0 then out[#out + 1] = M.icon(STATUS_PARTS[i][1], STATUS_PARTS[i][2]) .. n end
   end
   return table.concat(out, " ")

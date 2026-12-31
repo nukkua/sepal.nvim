@@ -86,10 +86,10 @@ end
 local function acp() return read(T .. "/acp") or "" end
 local function prompts() return read(T .. "/prompts") or "" end
 local function reset()
-  for _, f in ipairs({ "acp", "prompts", "cwd", "outcomes", "startup", "pid", "mcp", "mcp_left", "pi", "left", "countdown", "meta", "cost", "delegated" }) do os.remove(T .. "/" .. f) end
+  for _, f in ipairs({ "acp", "prompts", "cwd", "outcomes", "startup", "pid", "pi", "left", "countdown", "meta", "cost" }) do os.remove(T .. "/" .. f) end
   for _, f in ipairs(vim.fn.glob(T .. "/go-*", false, true)) do os.remove(f) end
   for _, k in ipairs({ "SEPAL_EDIT", "SEPAL_FIX", "SEPAL_HOLD", "SEPAL_FAIL", "SEPAL_ASK", "SEPAL_REPLY", "SEPAL_USAGE", "SEPAL_QUOTA",
-    "SEPAL_ACP_ASK", "SEPAL_ACP_TOOL", "SEPAL_ACP_DELEGATE", "SEPAL_ACP_SAY", "SEPAL_ACP_ROGUE", "SEPAL_ACP_RESULT", "SEPAL_ACP_PLAN", "SEPAL_ACP_VERDICT", "SEPAL_ACP_NOLOAD",
+    "SEPAL_ACP_ASK", "SEPAL_ACP_ROGUE", "SEPAL_ACP_RESULT", "SEPAL_ACP_PLAN", "SEPAL_ACP_VERDICT", "SEPAL_ACP_NOLOAD",
     "SEPAL_ACP_VERSION", "SEPAL_ACP_NOMODELS", "SEPAL_ACP_LOADFAIL", "SEPAL_ACP_REFUSE", "SEPAL_COST" }) do vim.env[k] = nil end
   local last = require("sepal")._last
   last.kind, last.agent, last.draft = nil, nil, nil
@@ -191,23 +191,6 @@ function isolate()
   for k, v in pairs(vim.deepcopy(defaults)) do C[k] = v end
   clean(); reset()
 end
-
--- the slowest one goes first: last, the other nvims would wait for it
-test("mcp: every function this repo's outlines list is found by get_definition at its line", function()
-  local mcp = require("sepal.transport.mcp")
-  local cwd, short = mcp.cwd, mcp.SHORT
-  mcp.cwd, mcp.SHORT = REPO, 0
-  local missed, n = {}, 0
-  for _, f in ipairs(vim.fn.glob(REPO .. "/lua/sepal/**/*.lua", false, true)) do
-    local rel = f:sub(#REPO + 2)
-    for row, name in (mcp.outline(rel) or ""):gmatch("\n(%d+)[%d-]*: [%a ]-function ([%a_][%w_.:]*)%(") do
-      n = n + 1
-      if not (mcp.definition(name, { path = rel }) or ""):find(("%s:%d-"):format(rel, row), 1, true) then missed[#missed + 1] = ("%s %s:%s"):format(name, rel, row) end
-    end
-  end
-  mcp.cwd, mcp.SHORT = cwd, short
-  eq({ missed, n > 100 }, { {}, true })
-end)
 
 test("a repo root ending in whitespace still starts tasks", function()
   reset()
@@ -604,9 +587,9 @@ test("review preserves non-ASCII and escaped filenames and their first changed l
   for _, path in ipairs(paths) do
     assert(vim.tbl_contains(st.paths, path), "quoted path in review: " .. vim.inspect(st.paths))
     eq(first[path], 2)
-    eq(git.files(work, { result .. ":" .. path })[1], after[path])
+    eq(git.files_wait(git.files_start(work, { result .. ":" .. path }))[1], after[path])
   end
-  local contents = git.files(work, { result .. ":missing\nfile", result .. ":" .. paths[4], result .. ":" .. paths[1] })
+  local contents = git.files_wait(git.files_start(work, { result .. ":missing\nfile", result .. ":" .. paths[4], result .. ":" .. paths[1] }))
   eq(contents[1], nil)
   eq(contents[2], after[paths[4]])
   eq(contents[3], after[paths[1]])
@@ -2630,58 +2613,38 @@ test("c starts over a task that never got its agent going; x keeps what the agen
   eq({ e.status, e.stat and e.stat.list }, { "stopped", { "d.txt +1 −0" } })
 end)
 
-test(":Sepal task g: a guide runs read-only in a throwaway worktree and answers with a guide, no check", function()
-  clean(); reset()
-  key("g")
-  sepal.pick()
-  local b = task_buf()
-  eq(vim.b[b].sepal_kind, "guide")
-  vim.api.nvim_buf_set_lines(b, 0, -1, false, { "add a new task kind" })
-  vim.api.nvim_feedkeys(vim.keycode("<c-c><c-c>"), "tx", false)
-  idle()
-  local e = newest()
-  eq({ e.kind, e.status, e.check }, { "guide", "answered", nil })
-  local cwd = vim.trim(read(T .. "/cwd"))
-  assert(cwd ~= work and vim.startswith(cwd, vim.fs.joinpath(T, "state")) and not vim.uv.fs_stat(cwd), cwd)
-  assert(prompts():find("an implementation guide, not an", 1, true), prompts())
-  require("sepal.agent").open(e)
-  local gchat = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
-  assert(gchat:find("› add a new task kind", 1, true) and not gchat:find("● Edit a.txt", 1, true) and gchat:find("Did it.", 1, true), gchat)
-  sepal.close()
-end)
-
-test(":Sepal task picks the kind: b asks a btw read-only, with its model; f implements", function()
+test(":Sepal task picks the kind: a asks a question read-only, with its model; f implements", function()
   clean(); reset()
   sepal.setup({ max_running = 1 })
   vim.env.SEPAL_HOLD = "1" -- keep both agents pending until each is released
-  send({ "Goal: hogs the slot" }) -- a btw doesn't wait for it
+  send({ "Goal: hogs the slot" }) -- an ask doesn't wait for it
   local hog = newest()
   local got = msgs(notified(function()
-    key("b")
+    key("a")
     sepal.pick()
     local b = task_buf()
-    eq(vim.b[b].sepal_kind, "btw")
+    eq(vim.b[b].sepal_kind, "ask")
     vim.api.nvim_buf_set_lines(b, 0, -1, false, { "how does landing work?" })
     vim.api.nvim_feedkeys(vim.keycode("<c-c><c-c>"), "tx", false)
-    local btw = newest()
-    assert(vim.wait(5000, function() return hog.activity and btw.activity end, 5), "both agents did not start")
-    go(btw)
-    assert(vim.wait(5000, function() return btw.status == "answered" end, 5), "the btw did not answer")
-    eq(hog.status, "running", "the btw release also released the feat")
+    local ask = newest()
+    assert(vim.wait(5000, function() return hog.activity and ask.activity end, 5), "both agents did not start")
+    go(ask)
+    assert(vim.wait(5000, function() return ask.status == "answered" end, 5), "the ask did not answer")
+    eq(hog.status, "running", "the ask release also released the feat")
     go(hog)
     idle()
   end))
   local e = newest()
-  eq({ e.kind, e.status, e.answer, e.check }, { "btw", "answered", "Did it.\n\nAssumptions:\n- kept the old API\n- no new deps", nil })
+  eq({ e.kind, e.status, e.answer, e.check }, { "ask", "answered", "Did it.\n\nAssumptions:\n- kept the old API\n- no new deps", nil })
   eq(got[1], "asking: how does landing work? · :Sepal open watches")
   require("sepal.agent").open(e)
-  local bchat = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
-  assert(bchat:find("› how does landing work?", 1, true) and not bchat:find("● Edit a.txt", 1, true) and bchat:find("Did it.", 1, true), bchat)
+  local achat = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+  assert(achat:find("› how does landing work?", 1, true) and not achat:find("● Edit a.txt", 1, true) and achat:find("Did it.", 1, true), achat)
   sepal.close()
   require("sepal.chat").forget(e.id) -- after restart: its chat is its question and its answer
   require("sepal.agent").open(e)
-  bchat = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
-  assert(bchat:find("› how does landing work?", 1, true) and bchat:find("Did it.", 1, true), bchat)
+  achat = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+  assert(achat:find("› how does landing work?", 1, true) and achat:find("Did it.", 1, true), achat)
   sepal.close()
   assert(vim.tbl_contains(got, "● how does landing work?: Did it. · <CR> in :Sepal inbox reads it"), vim.inspect(got))
   assert(acp():find("session/set_config_option sonnet", 1, true), acp())
@@ -2721,7 +2684,7 @@ test(":Sepal task picks the kind: b asks a btw read-only, with its model; f impl
   vim.api.nvim_buf_delete(task_buf(), { force = true })
   clean(); reset()
   sepal.setup({ models = { implement = "opus" } })
-  eq(sepal.config().models.btw, "sonnet") -- setting one keeps the other's default
+  eq(sepal.config().models.ask, "sonnet") -- setting one keeps the other's default
   vim.env.SEPAL_EDIT = [[echo x > a.txt]]
   notified(function()
     key("f")
@@ -2861,14 +2824,14 @@ test("s (swarm) orchestrates: the agent plans the tasks and their models; edit t
   -- each change is in the prompt already
   for i = 1, 2 do assert(pr:find("$ git diff " .. l[i].base0 .. " " .. l[i].result .. "\ndiff --git ", 1, true), pr) end
   assert(e.verdict:find("Did it.", 1, true), e.verdict)
-  -- v on a landed task: a btw on the model picked reviews its diff in a chat of its own; it stays landed
+  -- v on a landed task: an ask on the model picked reviews its diff in a chat of its own; it stays landed
   reset()
   local t, pick = l[1], sepal.pick_model
   sepal.pick_model = function(_, _, set) set("opus") end
   got = msgs(notified(function() agent.verify(t); idle() end))
   sepal.pick_model = pick
   local v = inbox.list(work)[1]
-  eq({ t.status, t.verify_model, v.kind, v.title, v.status }, { "landed", "opus", "btw", "verify upper case line two", "answered" })
+  eq({ t.status, t.verify_model, v.kind, v.title, v.status }, { "landed", "opus", "ask", "verify upper case line two", "answered" })
   assert(acp():find("session/set_config_option opus", 1, true), acp())
   assert(prompts():find("git diff " .. t.base0 .. " " .. t.result, 1, true), prompts())
   assert(prompts():find("$ git diff " .. t.base0 .. " " .. t.result .. "\ndiff --git ", 1, true), prompts())
@@ -3100,20 +3063,18 @@ test(":Sepal task shows who works on it: each kind's or agent's provider logo an
     return { l[1][1], l[1][2], l[2][1] }
   end
   sepal.setup({ models = { implement = "claude-opus-5-5" } })
-  local shots = picker_shots({ "b" })
+  local shots = picker_shots({ "a" })
   sepal.pick()
-  local btw = draft()
+  local ask = draft()
   eq(#shots, 1)
   eq(shots[1].lines, { "  f  feat   ✻ opus 5.5  one agent, no delegation",
-    "  n  auto   ✻ opus 5.5  can delegate through sepal, one result",
     "  s  swarm  ◇ nvim      plans separate tasks for you to review",
-    "  b  btw    ✻ sonnet    answers a question, nothing changes",
-    "  g  guide  ◇ nvim      writes a step-by-step guide, you write the code" }) -- no model: the cmd's name
+    "  a  ask    ✻ sonnet    answers a question, nothing changes" }) -- no model: the cmd's name
   eq({ shots[1].title, shots[1].config.relative }, { "sepal", "" })
   eq(shots[1].wrap, false)
   eq(vim.tbl_contains(marked_texts(shots[1], 0, "SepalAccent"), "f"), true)
   eq(vim.tbl_contains(marked_texts(shots[1], 0, "SepalClaude"), "✻"), true)
-  eq(vim.tbl_contains(marked_texts(shots[1], 2, "SepalDim"), "plans separate tasks for you to review"), true)
+  eq(vim.tbl_contains(marked_texts(shots[1], 1, "SepalDim"), "plans separate tasks for you to review"), true)
   picker_closed(shots[1])
   sepal.setup({ agents = { { cmd = "claude", name = "claude" },
     { cmd = "pi", model = "devin/fusion", name = "fusion review" }, { cmd = "pi", model = "devin/fusion:high" },
@@ -3121,7 +3082,7 @@ test(":Sepal task shows who works on it: each kind's or agent's provider logo an
     { cmd = "pi", model = "devin/claude-opus-5-5", name = "opus" } } })
   local columns = vim.o.columns
   vim.o.columns = 40 -- long rows are cut, never wrapped
-  shots = picker_shots({ "n", "t" })
+  shots = picker_shots({ "f", "t" })
   local ok, err = pcall(sepal.pick)
   vim.o.columns = columns
   if not ok then error(err, 0) end
@@ -3129,14 +3090,12 @@ test(":Sepal task shows who works on it: each kind's or agent's provider logo an
   sepal.setup({ models = {} }); sepal.config().agents = nil
   eq(#shots, 2)
   eq(shots[1].lines, { "  f  feat   one agent, no delegation",
-    "  n  auto   can delegate through sepal, one result",
     "  s  swarm  plans separate tasks for you to review",
-    "  b  btw    answers a question, nothing changes  ●",
-    "  g  guide  writes a step-by-step guide, you write the code" }) -- b, picked above
+    "  a  ask    answers a question, nothing changes  ●" }) -- a, picked above
   eq(shots[2].lines, { "  1  ✻ claude", "  2  ❖ fusion review  fusion",
     "  3  ❖ pi-acp" .. (" "):rep(9) .. "fusion high", "  t  ֎ pi-acp" .. (" "):rep(9) .. "gpt 5",
     "  5  π pi-acp", "  6  ✻ opus" .. (" "):rep(11) .. "opus 5.5" })
-  eq(shots[2].title, "sepal · auto")
+  eq(shots[2].title, "sepal · feat")
   eq({ shots[2].width, shots[2].height, shots[2].wrap }, { 40, 8, false })
   local function detail_col(line, detail)
     return vim.fn.strdisplaywidth(line:sub(1, assert(line:find(detail, 1, true)) - 1))
@@ -3145,19 +3104,19 @@ test(":Sepal task shows who works on it: each kind's or agent's provider logo an
   eq(shots[2].lines[6]:find("opus  opus", 1, true), nil) -- a custom name equal to the model isn't repeated
   eq(vim.tbl_contains(marked_texts(shots[2], 1, "SepalDim"), "fusion"), true)
   picker_closed(shots[2])
-  eq({ btw, gpt }, { { "✻", "SepalClaude", " sonnet" }, { "֎", "SepalOpenai", " gpt 5" } })
+  eq({ ask, gpt }, { { "✻", "SepalClaude", " sonnet" }, { "֎", "SepalOpenai", " gpt 5" } })
 end)
 
 test(":Sepal task's kind picker says what each kind does", function()
   clean(); reset()
   sepal.setup()
-  local shots = picker_shots({ "b" })
+  local shots = picker_shots({ "a" })
   sepal.pick()
   if task_buf() then vim.api.nvim_buf_delete(task_buf(), { force = true }) end
   eq(#shots, 1)
   local text = table.concat(shots[1].lines, "\n")
-  for _, d in ipairs({ "one agent, no delegation", "can delegate through sepal, one result", "plans separate tasks for you to review",
-    "answers a question, nothing changes", "writes a step-by-step guide, you write the code" }) do
+  for _, d in ipairs({ "one agent, no delegation", "plans separate tasks for you to review",
+    "answers a question, nothing changes" }) do
     assert(text:find(d, 1, true), d)
   end
 end)
@@ -3408,14 +3367,18 @@ test("setup() migrates old claude/pi agents to their ACP adapters, and leaves a 
   eq(sepal._migrate(agy_s), agy_s) -- keeps extra adapter flags
 end)
 
-test("an inbox entry saved before transports is migrated to its ACP adapter on load", function()
+test("an inbox entry saved before transports or kind renames is migrated on load", function()
   local file = vim.fs.joinpath(sepal.config().worktrees, inbox.key(work) .. ".json")
   vim.fn.mkdir(sepal.config().worktrees, "p")
   local saved = read(file)
-  put(file, vim.json.encode({ { id = "old1", root = work, title = "old", task = "Goal: old",
-    status = "ready", time = 1, agent = { cmd = "claude", args = { "--x" } } } }))
+  put(file, vim.json.encode({
+    { id = "old1", root = work, title = "old", task = "Goal: old", status = "ready", time = 1, kind = "auto", agent = { cmd = "claude", args = { "--x" } } },
+    { id = "old2", root = work, title = "q", task = "q", status = "answered", time = 1, kind = "btw" },
+    { id = "old3", root = work, title = "g", task = "g", status = "answered", time = 1, kind = "guide" },
+  }))
   inbox._t.reset() -- read back as if nvim restarted
-  eq(inbox.list(work)[1].agent, { cmd = { "claude-agent-acp" } })
+  local l = inbox.list(work)
+  eq({ l[1].agent, l[1].kind, l[2].kind, l[3].kind }, { { cmd = { "claude-agent-acp" } }, nil, "ask", "ask" })
   if saved then put(file, saved) else os.remove(file) end
   inbox._t.reset()
 end)
@@ -3458,7 +3421,7 @@ test("a verify's prompt leaves out a diff that is too big or isn't UTF-8", funct
   local c = commit("head -c 40000 /dev/zero | tr '\\0' x > big.txt")
   local d = commit("echo tiny > tiny.txt")
   reset()
-  agent.start(("Goal: x\ngit diff %s %s\ngit diff %s %s\ngit diff %s %s"):format(a, b, b, c, c, d), work, nil, nil, "btw")
+  agent.start(("Goal: x\ngit diff %s %s\ngit diff %s %s\ngit diff %s %s"):format(a, b, b, c, c, d), work, nil, nil, "ask")
   idle()
   local pr = prompts()
   assert(pr:find("$ git diff " .. c .. " " .. d .. "\ndiff --git a/tiny.txt", 1, true) and pr:find("+tiny", 1, true), pr)
@@ -3723,53 +3686,10 @@ test("an ACP run whose session fails to load starts a new one with the task agai
   clean()
 end)
 
-test("a fresh ACP btw gets a short symbol lookup instead of the server, otherwise the normal tools", function()
-  clean(); reset()
-  local context = require("sepal.context")
-  eq(context.name("Who uses lib/a_file.lua?"), nil)
-  eq(context.name("Where is fooBar used?"), "fooBar")
-  eq(context.name("Where is mod.load_item()?\nContext: already found"), nil)
-  local question = "Who calls load_item?"
-  put("src.lua", "local function load_item() end\nlocal function caller() load_item() end\n")
-  put("large.txt", ("filler\n"):rep(24000))
-  local e = start(question, "btw")
-  eq({ e.status, e.task, read(T .. "/mcp"), vim.trim(read(T .. "/startup") or "") }, { "answered", question, nil, work }, prompts()) -- warm-started while lookup ran, still no MCP
-  assert(prompts():find("Context: find_symbol load_item", 1, true) and prompts():find("src.lua:2", 1, true), prompts())
-  eq(prompts():find("Prefer the sepal tools", 1, true), nil)
-  -- a single short multi-line definition is included alongside its uses so behavior questions need no read turn
-  put("multi.lua", "local function check_tries(n)\n  if n >= 2 then return nil end\n  return n + 1\nend\nlocal x = check_tries(0)\n")
-  local ctx = context.find(work, "check_tries") or ""
-  assert(ctx:find("defined:\nmulti.lua:1:", 1, true) and ctx:find("if n >= 2 then return nil end", 1, true), ctx)
-  -- too long only because of the docs: without them, saying so
-  put("doc.md", ("check_tries is said here, on a long line of a doc\n"):rep(80))
-  ctx = context.find(work, "check_tries") or ""
-  eq({ ctx:find("check_tries without its uses in docs", 1, true) ~= nil, ctx:find("multi.lua:5", 1, true) ~= nil, ctx:find("doc.md", 1, true) }, { true, true, nil }, ctx)
-  os.remove(work .. "/doc.md")
-  -- agy keeps sepal's MCP server alongside the lookup (cheap lazy schemas; without it, follow-ups read 800-line chunks)
-  reset()
-  local bin = T .. "/bin"
-  put(bin .. "/agy", "#!/bin/sh\nexec " .. vim.v.progpath .. " --clean -l " .. FIXTURES .. "/fake_acp.lua\n")
-  vim.uv.fs_chmod(bin .. "/agy", 493)
-  start(question, "btw", { cmd = { bin .. "/agy", "acp" }, transport = "acp" })
-  eq({ vim.trim(read(T .. "/mcp") or ""), prompts():find("Context: find_symbol load_item", 1, true) ~= nil, prompts():find("Prefer the sepal tools", 1, true) ~= nil },
-    { "sepal", true, true })
-  reset()
-  start(question, "btw", vim.tbl_extend("force", ACP, { env = { SEPAL_MCP_TOOLS = "search_code" } }))
-  eq({ vim.trim(read(T .. "/mcp") or ""), prompts():find("Context: find_symbol", 1, true) }, { "sepal", nil })
-  reset()
-  put("src.lua", ("load_item() -- a long line in a long list of matches\n"):rep(80))
-  start(question, "btw")
-  eq({ vim.trim(read(T .. "/mcp") or ""), prompts():find("Context: find_symbol", 1, true) }, { "sepal", nil })
-  reset()
-  start("Who calls not_here?", "btw")
-  eq(vim.trim(read(T .. "/mcp") or ""), "sepal")
-  clean()
-end)
-
 test("a read-only ACP run is in a throwaway worktree: denied writes, and a rogue write doesn't touch your repo", function()
   reset()
   vim.env.SEPAL_ACP_ASK, vim.env.SEPAL_ACP_ROGUE = "b.txt", "c.txt"
-  local e = start("how does a.txt load?", "btw", vim.tbl_extend("force", ACP, { readonly_mode = "plan" }))
+  local e = start("how does a.txt load?", "ask", vim.tbl_extend("force", ACP, { readonly_mode = "plan" }))
   eq(e.status, "answered", e.error)
   eq(vim.trim(read(T .. "/outcomes")), "no")
   eq({ file("b.txt"), file("c.txt") }, { nil, nil })
@@ -3785,13 +3705,13 @@ test("a read-only run's other asks (a shell command) follow `permissions` like a
   reset()
   vim.env.SEPAL_ASK = "1" -- asks "Bash: curl example.com", kind execute: allowed under "allow"…
   sepal.setup({ permissions = "allow" })
-  local e = start("what does a.txt do?", "btw")
+  local e = start("what does a.txt do?", "ask")
   eq({ e.status, vim.trim(read(T .. "/outcomes")) }, { "answered", "ok" })
   reset()
   os.remove(T .. "/outcomes")
   vim.env.SEPAL_ASK = "1" -- …but asked about under "worktree" (the default)
   sepal.setup({ permissions = "worktree" })
-  e = assert(agent.start("what does a.txt do?", work, "manual", function(why) error(why) end, "btw", ACP))
+  e = assert(agent.start("what does a.txt do?", work, "manual", function(why) error(why) end, "ask", ACP))
   assert(vim.wait(10000, function() return agent.asking(e) end, 10), "it never asked")
   agent.stop(e)
   idle()
@@ -3914,7 +3834,7 @@ test("an ACP agent on its \"default\" model shows the model it names, the status
   clean()
 end)
 
-test("an ACP agent's mode: mode for a feat, readonly_mode for a btw; one it doesn't have warns", function()
+test("an ACP agent's mode: mode for a feat, readonly_mode for an ask; one it doesn't have warns", function()
   reset()
   local a = vim.tbl_extend("force", ACP, { mode = "acceptEdits", readonly_mode = "plan" })
   vim.env.SEPAL_EDIT = "echo m > a.txt"
@@ -3922,8 +3842,8 @@ test("an ACP agent's mode: mode for a feat, readonly_mode for a btw; one it does
   eq(e.status, "ready", e.error)
   eq(acp(), "initialize\nsession/new\nsession/set_mode acceptEdits\nsession/prompt\n")
   reset()
-  start("what is a.txt?", "btw", a)
-  eq(acp(), "initialize\nsession/new\nsession/set_config_option sonnet\nsession/set_mode plan\nsession/prompt\n") -- btw's model too
+  start("what is a.txt?", "ask", a)
+  eq(acp(), "initialize\nsession/new\nsession/set_config_option sonnet\nsession/set_mode plan\nsession/prompt\n") -- ask's model too
   reset()
   vim.env.SEPAL_EDIT = "echo n > a.txt"
   local got = msgs(notified(function() e = start("Goal: in yolo", nil, vim.tbl_extend("force", ACP, { mode = "yolo" })) end))
@@ -4285,7 +4205,7 @@ test("x while it formats keeps the agent's work; c formats and checks it, no age
   sepal.config().format = nil
   os.remove(gate)
   -- no format, no check: only the stages it has; a question ends answered
-  e = { id = "g", root = work, title = "g", status = "answered", kind = "btw" }
+  e = { id = "g", root = work, title = "g", status = "answered", kind = "ask" }
   b = agent.graph(e)
   text = graph()
   assert(text:find("├─▶ ✔ ran ", 1, true) and text:find("╰─▶ ◆ answered", 1, true) and not text:find("check", 1, true), text)
@@ -4396,48 +4316,6 @@ test("README and doc/sepal.txt list every option with its default", function()
   end
 end)
 
-test("mcp outline: caps long files and maps docs without definitions", function()
-  local mcp = require("sepal.transport.mcp")
-  local lua = "outline250.lua"
-  mcp.cwd = work
-  local ls = {}
-  for i = 1, 250 do ls[i] = ("local function f%d() return %d end"):format(i, i) end
-  vim.fn.writefile(ls, work .. "/" .. lua)
-  local out = mcp.outline(work .. "/" .. lua) -- answered by its short path
-  eq(out:find(lua .. ": 250 lines\n", 1, true), 1)
-  eq(out:find("\n200: local function f200() return 200 end\n", 1, true) ~= nil, true)
-  eq(out:find("\n201: ", 1, true), nil)
-  eq(out:find("\n… 50 more definitions: outline_file " .. lua .. ":201 for them", 1, true) ~= nil, true)
-  local rest = mcp.outline(lua .. ":201")
-  eq(rest:find(lua .. ": 250 lines\n201: local function f201() return 201 end\n", 1, true), 1)
-  eq(rest:find("\n250: local function f250() return 250 end", 1, true) ~= nil, true)
-  eq(rest:find("\n1: local function f1()", 1, true), nil)
-  eq(rest:find("more definitions", 1, true), nil)
-  local bytes = mcp.BYTES
-  mcp.BYTES = 2 * #lua + 450
-  local page = mcp.outline(lua)
-  mcp.BYTES = bytes
-  local nextrow = tonumber(page:match(":(%d+) for them$"))
-  eq(page:find("\n" .. (nextrow - 1) .. ": local function", 1, true) ~= nil, true)
-  eq(mcp.outline(lua .. ":" .. nextrow):match("\n(%d+):"), tostring(nextrow))
-  local md = "outline130.md"
-  local ms = { "# Title", "text", "```", "# x", "```" }
-  for i = 6, 129 do ms[i] = "line " .. i end
-  ms[130] = "## Later"
-  vim.fn.writefile(ms, work .. "/" .. md)
-  local mo = mcp.outline(md)
-  eq(mo:find(md .. ": 130 lines\n1: # Title\n", 1, true), 1)
-  eq(mo:find("\n130: ## Later", 1, true) ~= nil, true)
-  eq(mo:find("\n4: # x", 1, true), nil)
-  local txt = "outline125.txt"
-  local ts = {}
-  for i = 1, 125 do ts[i] = "text" end
-  ts[3], ts[100] = "3. SETUP   *sepal-setup*", "*sepal-top* something"
-  vim.fn.writefile(ts, work .. "/" .. txt)
-  eq(mcp.outline(txt), txt .. ": 125 lines\n3: 3. SETUP   *sepal-setup*\n100: *sepal-top* something")
-  for _, p in ipairs({ lua, md, txt }) do vim.fn.delete(work .. "/" .. p) end
-end)
-
 test("a feat's notes say how much to test and how long it has", function()
   local notes = require("sepal.contract").notes
   local function has(e, s) return notes(e):find(s, 1, true) ~= nil end
@@ -4449,858 +4327,26 @@ test("a feat's notes say how much to test and how long it has", function()
   eq(ok, true)
 end)
 
-test("edits skip search tools and their prompt, read-only runs keep them, unless $SEPAL_MCP_TOOLS names them", function()
-  local acp, notes = require("sepal.transport.acp"), require("sepal.contract").notes
-  local function told(kind, model, env, cmd)
-    return notes({ kind = kind, agent = { cmd = cmd or { "claude-agent-acp" }, model = model, env = env } }):find("Prefer the sepal tools", 1, true) ~= nil
-  end
-  eq({ told(nil, "opus"), told("auto", "anthropic/Claude-Opus-5-6:high"), told(nil, "fable"), told("auto", "helium:low"), told(nil) },
-    { false, false, false, false, false })
-  eq({ told("btw", "opus"), told("guide", "sonnet"), told("orchestrate"), told(nil, "opus", { SEPAL_MCP_TOOLS = "search_code" }) },
-    { true, true, true, true })
-  assert(notes({ kind = "btw", agent = { cmd = { "agy", "acp" } } }):find("skip schema files", 1, true))
-  eq(acp.servers(work, nil, true), {})
-  eq(acp.servers(work, "/s", true)[1].env[3], { name = "SEPAL_MCP_TOOLS", value = "delegate" })
-  eq(acp.servers(work, nil, false, "/tmp/left")[1].env[2], { name = "SEPAL_LEFT", value = "/tmp/left" })
-  clean(); reset()
-  start("Goal: anything", nil, vim.tbl_extend("force", ACP, { model = "deepseek" }))
-  eq(read(T .. "/mcp"), nil)
-  eq(prompts():find("Prefer the sepal tools", 1, true), nil)
-  reset()
-  start("Goal: anything", nil, vim.tbl_extend("force", ACP, { env = { SEPAL_MCP_TOOLS = "search_code" } }))
-  eq(vim.trim(read(T .. "/mcp") or ""), "sepal")
-  assert(prompts():find("Prefer the sepal tools", 1, true))
-  clean(); reset()
-end)
-
-test("mcp delegate: only n auto gets the tool, not f feat, regardless of landing mode", function()
-  for _, k in ipairs({ "f", "n" }) do
-    clean(); reset()
-    vim.env.SEPAL_ACP_DELEGATE = '{"task":"look around"}'
-    key(k)
-    sepal.pick()
-    eq(vim.b[task_buf()].sepal_kind, k == "n" and "auto" or "implement")
-    run({ "Goal: test delegation" }, k == "n" and "<c-c><c-w>" or "<c-c><c-c>")
-    eq(newest().kind, k == "n" and "auto" or nil)
-    eq(read(T .. "/delegated") ~= nil, k == "n", prompts())
-  end
-  clean(); reset()
-end)
-
-test("mcp delegate: fresh context, current files, only requested edits join the parent's check and land", function()
-  for _, edit in ipairs({ false, true }) do
-    clean(); reset()
-    vim.env.SEPAL_ACP_DELEGATE = vim.json.encode({ task = "look at parent", edit = edit or nil })
-    vim.env.SEPAL_EDIT = "if test -f parent; then cp parent child; else echo hello > parent; fi"
-    vim.env.SEPAL_USAGE = '{"used":100,"cost":{"amount":0.25,"currency":"USD"}}'
-    local check = edit and "grep -q hello child" or "test ! -e child"
-    local e = start("Goal: private goal\nDone when: " .. check, "auto")
-    local result = vim.json.decode(assert(read(T .. "/delegated"))).result
-    eq(result.isError, false, vim.inspect(result))
-    eq(result.content[1].text:find("Did it.", 1, true) ~= nil, true)
-    eq({ e.status, e.checked, e.cost, e.stat.files, #inbox.list(work) }, { "ready", true, 0.5, edit and 2 or 1, 1 })
-    eq({ file("child"), file("parent") }, {})
-    local child = assert(prompts():match("\n%-%-\n(look at parent.*)"), prompts())
-    eq(child:find("private goal", 1, true), nil)
-    assert(child:find("No delegation", 1, true), child)
-    eq(#vim.split(vim.trim(read(T .. "/cwd")), "\n"), 2)
-    notified(function() agent.land(e); settled() end)
-    eq({ file("parent"), file("child") }, { "hello\n", edit and "hello\n" or nil })
-  end
-  clean(); reset()
-  vim.env.SEPAL_ACP_DELEGATE = '{"task":"no recursion"}'
-  start("a question", "btw")
-  eq(read(T .. "/delegated"), nil)
-  clean(); reset()
-end)
-
-test("mcp swarm: three agents by difficulty, hard sees both parallel edits, one check", function()
-  clean(); reset()
+test("models.delegate routes a swarm planner's difficulty ratings to configured agents", function()
   local c = sepal.config()
-  local agents, max = c.agents, c.max_running
+  local agents = c.agents
   c.models.delegate = { easy = "d", medium = "s", hard = "o" }
   c.agents = {
-    { cmd = FAKE, model = "haiku", key = "d", env = { SEPAL_HOLD = "1", SEPAL_EDIT = "echo easy > one.part" } },
-    { cmd = FAKE, model = "sonnet", key = "s", env = { SEPAL_HOLD = "1", SEPAL_EDIT = "echo medium > two.part" } },
-    { cmd = FAKE, model = "opus", key = "o", env = { SEPAL_EDIT = "cat *.part > combined" } },
+    { cmd = FAKE, model = "haiku", key = "d" },
+    { cmd = FAKE, model = "sonnet", key = "s" },
+    { cmd = FAKE, model = "opus", key = "o" },
   }
-  c.max_running = 2
-  vim.env.SEPAL_ACP_DELEGATE = vim.json.encode({ tasks = {
-    { task = "one", difficulty = "easy", edit = true }, { task = "two", difficulty = "medium", edit = true },
-    { task = "join", difficulty = "hard", after = { 1, 2 }, edit = true },
-  } })
-  local e = assert(agent.start("Goal: split it\nDone when: grep -qx easy combined && grep -qx medium combined", work, "manual", error, "auto", ACP))
-  local dirs, board, after
-  local parallel = vim.wait(5000, function()
-    dirs = vim.split(vim.trim(read(T .. "/cwd") or ""), "\n")
-    return #dirs == 3
-  end, 10)
-  if parallel then
-    vim.cmd("Sepal panel")
-    board = table.concat(panel_lines(), "\n")
-    for i = 2, 3 do go({ id = vim.fs.basename(dirs[i]), title = "part" }) end
-  else agent.stop(e) end
-  idle()
-  if parallel then
-    vim.wait(5000, function() return e.subagents[1].stat and e.subagents[2].stat and e.subagents[3].stat ~= nil end, 10)
-    inbox.render()
-    after = table.concat(panel_lines(), "\n")
-    vim.cmd("Sepal panel")
-  end
   local plan = agent.plan("Plan:\n1. [easy] one\n2. [medium] two\n3. [hard] three")
-  agent.known_models(plan)
-  c.agents, c.max_running, c.models.delegate = agents, max, nil
-  eq(parallel, true, prompts())
+  eq(agent.known_models(plan), {})
   eq({ plan[1].model, plan[2].model, plan[3].model }, { "haiku", "sonnet", "opus" })
-  -- the panel nests the parts under the task: who works on each, and which go together or wait
-  assert(board:find("├ 1 %S+ ✻ haiku%s+running\n[^\n]*│   in parallel · one\n[^\n]*├ 2 %S+ ✻ sonnet%s+running\n[^\n]*in parallel · two\n"
-    .. "[^\n]*└ 3 %S+ ✻ opus%s+queued\n[^\n]*after 1, 2 · join"), board)
-  assert(after:find("├ 1 %S+ ✻ haiku%s+done\n[^\n]*in parallel · one%.part %+1 −0\n[^\n]*├ 2 %S+ ✻ sonnet%s+done\n[^\n]*in parallel · two%.part %+1 −0\n"
-    .. "[^\n]*└ 3 %S+ ✻ opus%s+done\n[^\n]*after 1, 2 · combined %+2 −0"), after)
-  eq({ e.status, e.checked, e.stat.files, #inbox.list(work) }, { "ready", true, 3, 1 }, read(T .. "/delegated"))
-  eq(select(2, acp():gsub("set_config_option haiku", "")), 1)
-  eq(select(2, acp():gsub("set_config_option sonnet", "")), 1)
-  eq(select(2, acp():gsub("set_config_option opus", "")), 1)
-  local result = vim.json.decode(read(T .. "/delegated")).result
-  eq({ result.isError, select(2, result.content[1].text:gsub("Applied changes", "")) }, { false, 3 })
-  eq(file("combined"), nil)
-  clean(); reset()
-end)
-
-test("mcp swarm: a part starts when what it needs ends, not when the others do; only final answers come back", function()
-  clean(); reset()
-  local c = sepal.config()
-  local agents, max = c.agents, c.max_running
-  c.max_running, c.models.delegate = 2, { easy = "d", hard = "o" }
-  c.agents = { { cmd = FAKE, key = "d" }, { cmd = FAKE, key = "o", env = { SEPAL_HOLD = "1" } } }
-  vim.env.SEPAL_ACP_SAY = ("narration "):rep(500)
-  vim.env.SEPAL_ACP_DELEGATE = '{"tasks":[{"task":"quick"},{"task":"slow","difficulty":"hard"},{"task":"next","after":[1]}]}'
-  local e = assert(agent.start("Goal: roll", work, "manual", error, "auto", vim.tbl_extend("force", ACP, { model = "opus" })))
-  local rolled = vim.wait(5000, function() return prompts():find("\nnext\n", 1, true) ~= nil end, 10)
-  local slow = prompts():find("\nslow\n", 1, true) ~= nil
-  if rolled and slow then
-    for _, dir in ipairs(vim.split(vim.trim(read(T .. "/cwd")), "\n")) do
-      if dir:find("-sub-", 1, true) then io.open(T .. "/go-" .. vim.fs.basename(dir), "w"):close() end
-    end
-  else agent.stop(e) end
-  idle()
-  c.agents, c.max_running, c.models.delegate = agents, max, nil
-  eq({ rolled, slow }, { true, true }, prompts())
-  local r = vim.json.decode(read(T .. "/delegated")).result
-  eq(r.isError, false, vim.inspect(r))
-  eq(select(2, r.content[1].text:gsub("Did it%.", "")), 3)
-  eq(r.content[1].text:find("narration", 1, true), nil)
-  eq(select(2, acp():gsub("set_config_option opus", "")), 1) -- the parent's model isn't forced on a mapped agent
-  clean(); reset()
-end)
-
-test("a swarm's task isn't told to delegate nor given the tool", function()
   local notes = require("sepal.contract").notes
-  local parent = notes({ kind = "auto", agent = ACP })
-  for _, rule in ipairs({ "Never launch your own subagents", "mcp__sepal__delegate", "If delegate is unavailable or fails" }) do
-    assert(parent:find(rule, 1, true), parent)
+  for _, e in ipairs({ {}, { kind = "implement" }, { kind = "orchestrate" }, { kind = "ask" } }) do
+    assert(notes(e):find("Do not launch subagents", 1, true), notes(e))
   end
-  for _, e in ipairs({ {}, { kind = "implement" }, { kind = "orchestrate" }, { kind = "btw" }, { kind = "guide" },
-    { kind = "auto", agent = { cmd = "pi", transport = "term" } } }) do
-    local prompt = notes(e)
-    assert(prompt:find("Do not launch subagents", 1, true) and not prompt:find("mcp__sepal__delegate", 1, true), prompt)
-  end
-  clean(); reset()
-  vim.env.SEPAL_ACP_DELEGATE = '{"task":"split again"}'
-  local e = agent._entry("Do two things", work, "manual", "orchestrate", ACP)
-  e.plan, e.status = { { title = "one", task = "Goal: one" }, { title = "two", task = "Goal: two" } }, "planned"
-  agent.swarm(e)
-  idle()
-  eq(#e.swarm, 2)
-  for _, id in ipairs(e.swarm) do eq(inbox.find(work, id).kind, nil) end
-  eq(read(T .. "/delegated"), nil)
-  eq(prompts():find("sepal's delegate", 1, true), nil)
-  clean(); reset()
+  c.agents, c.models.delegate = agents, nil
 end)
 
-test("worktrees a crash left behind for subagents go when their task is dropped or continued", function()
-  local git = require("sepal.git")
-  for _, how in ipairs({ "drop", "continue" }) do
-    clean(); reset()
-    vim.env.SEPAL_EDIT = "echo x > left"
-    local e = start("Goal: crashed")
-    local dir = vim.fs.joinpath(sepal.config().worktrees, inbox.key(work), e.id)
-    local sub, other = dir .. "-sub-1", dir .. "0-sub-1"
-    for _, d in ipairs({ sub, other }) do assert(git.run(work, { "worktree", "add", "--detach", d, e.base }).code == 0) end
-    if how == "drop" then agent.drop_many({ e }) else agent.continue(e, "go on") end
-    idle()
-    eq({ vim.uv.fs_stat(sub), vim.uv.fs_stat(other) ~= nil }, { nil, true })
-    eq(git.run(work, { "worktree", "list" }).stdout:find(sub .. " ", 1, true), nil)
-    git.remove_worktree(work, other)
-  end
-  clean(); reset()
-end)
-
-test("mcp swarm: invalid dependencies start nothing, failures skip dependents without blocking other work", function()
-  clean(); reset()
-  vim.env.SEPAL_ACP_DELEGATE = '{"tasks":[{"task":"one"},{"task":"two","after":[2]}]}'
-  start("Goal: invalid", "auto")
-  local r = vim.json.decode(read(T .. "/delegated")).result
-  eq({ r.isError, r.content[1].text, select(2, acp():gsub("session/new", "")) },
-    { true, "task 2 can only follow earlier tasks", 1 })
-  clean(); reset()
-  local c = sepal.config()
-  local agents, max = c.agents, c.max_running
-  c.max_running, c.models.delegate = 1, { easy = "d", hard = "o" }
-  c.agents = { { cmd = FAKE, key = "d", env = { SEPAL_FAIL = "quit" } },
-    { cmd = FAKE, key = "o", env = { SEPAL_EDIT = "echo ok > other" } } }
-  vim.env.SEPAL_ACP_DELEGATE = '{"tasks":[{"task":"failed"},{"task":"skipped","after":[1]},{"task":"independent","difficulty":"hard","edit":true}]}'
-  local e = start("Goal: partial\nDone when: test -f other", "auto")
-  c.agents, c.max_running, c.models.delegate = agents, max, nil
-  r = vim.json.decode(read(T .. "/delegated")).result
-  eq({ r.isError, e.checked, select(2, acp():gsub("session/new", "")) }, { true, true, 3 })
-  eq(vim.tbl_map(function(s) return s.status end, e.subagents), { "error", "skipped", "done" })
-  assert(r.content[1].text:find("skipped: task 1 failed", 1, true), r.content[1].text)
-  clean(); reset()
-end)
-
-test("mcp delegate rejects overlapping edits without applying the rest", function()
-  clean(); reset()
-  vim.env.SEPAL_ACP_DELEGATE = '{"task":"edit both files","edit":true}'
-  vim.env.SEPAL_EDIT = [[if test -f parent; then
-    echo child > parent; echo child > extra; echo concurrent > "$(head -1 "$SEPAL_T/cwd")/parent"
-  else echo base > parent; fi]]
-  local e = start("Goal: concurrent edit\nDone when: grep -q concurrent parent && test ! -e extra", "auto")
-  local result = vim.json.decode(assert(read(T .. "/delegated"))).result
-  eq({ result.isError, result.content[1].text, e.checked }, { true, "overlap in parent: nothing applied", true })
-  clean(); reset()
-end)
-
-test("a read-only ACP session gets sepal's MCP server: outline and symbols", function()
-  clean(); reset()
-  vim.env.SEPAL_ACP_TOOL = "sepal: outline_file" -- no paths, kind other: still allowed, a search of its worktree
-  start("what is here?", "btw")
-  eq(vim.trim(read(T .. "/mcp") or ""), "sepal")
-  eq(vim.trim(read(T .. "/outcomes") or ""), "ok")
-  clean(); reset()
-  vim.env.SEPAL_ACP_TOOL = "MCP Tool outline_file" -- agy's title: no server named
-  start("what is here?", "btw")
-  eq(vim.trim(read(T .. "/outcomes") or ""), "ok")
-  local notes = require("sepal.contract").notes
-  eq(notes({ kind = "btw", agent = { cmd = { "claude-agent-acp" } } }):find("outline", 1, true) ~= nil, true)
-  eq(notes({ kind = "btw", agent = { cmd = { "pi-acp" } } }):find("definition", 1, true) ~= nil, true) -- pi/pi wires it
-  eq(notes({ kind = "btw", agent = { cmd = { "pi" }, transport = "term" } }):find("outline", 1, true), nil) -- a terminal: no tools
-  sh("printf 'local M = {}\\nfunction M.greet(name)\\n  return name\\nend\\nlocal x = M.greet(1)\\nreturn M\\n' > g.lua && git add g.lua")
-  local s = require("sepal.transport.acp").servers(work)[1]
-  local msgs = {
-    { jsonrpc = "2.0", id = 1, method = "initialize", params = { protocolVersion = "2025-06-18" } },
-    { jsonrpc = "2.0", method = "notifications/initialized" },
-    { jsonrpc = "2.0", id = 2, method = "tools/call", params = { name = "outline_file", arguments = { path = "g.lua" } } },
-    { jsonrpc = "2.0", id = 3, method = "tools/call", params = { name = "find_symbol", arguments = { name = "greet" } } },
-    { jsonrpc = "2.0", id = 4, method = "tools/call", params = { name = "outline_file", arguments = { path = "nope.lua" } } },
-    { jsonrpc = "2.0", id = 5, method = "tools/call", params = { name = "get_definition", arguments = { name = "greet" } } },
-    { jsonrpc = "2.0", id = 6, method = "tools/call", params = { name = "get_definition", arguments = { name = "greet", path = "nope.lua" } } },
-    { jsonrpc = "2.0", id = 7, method = "tools/call", params = { name = "find_symbol", arguments = { name = "M.nope M" } } }, -- several at once
-  }
-  local out = vim.system({ s.command, unpack(s.args) }, { stdin = table.concat(vim.tbl_map(vim.json.encode, msgs), "\n") .. "\n", text = true }):wait()
-  local got = {}
-  for l in out.stdout:gmatch("[^\n]+") do
-    local m = vim.json.decode(l)
-    got[m.id] = m.result.content and m.result.content[1].text or m.result.serverInfo.name
-  end
-  local mcp = require("sepal.transport.mcp")
-  local short, was = mcp.outline(work .. "/g.lua"), mcp.SHORT
-  mcp.SHORT = 0 -- past it: the outline, of the file as it is now (its cache follows its edits)
-  local long = mcp.outline(work .. "/g.lua")
-  sh("printf 'local M = {}\\nlocal function hi()\\nend\\n' > g.lua")
-  local edited = mcp.outline(work .. "/g.lua")
-  mcp.SHORT = was
-  sh("git rm -qf g.lua")
-  eq({ short:match("^[^\n]*\n[^\n]*\n[^\n]*"), long, edited }, { "g.lua: 6 lines, short: all of it\n1: local M = {}\n2: function M.greet(name)",
-    "g.lua: 6 lines\n2-4: function M.greet(name)", "g.lua: 3 lines\n2-3: local function hi()" })
-  eq(got, { "sepal", "g.lua: 6 lines, short: all of it\n1: local M = {}\n2: function M.greet(name)\n3:   return name\n4: end\n5: local x = M.greet(1)\n6: return M",
-    "defined:\ng.lua:2: function M.greet(name)\nused (1):\ng.lua:5: local x = M.greet(1)", "no such file: nope.lua",
-    "g.lua:2-4\nfunction M.greet(name)\n  return name\nend", "greet: no such file: nope.lua; defined at: g.lua:2\ng.lua:2-4\nfunction M.greet(name)\n  return name\nend",
-    "nope: not found in the repo\n\nM:\ndefined:\ng.lua:\n  1: local M = {}\n  2: function M.greet(name)\nused (2):\ng.lua:\n  5: local x = M.greet(1)\n  6: return M" })
-end)
-
-test("mcp definition: a node that starts on the line, misses, a call's cap", function()
-  clean(); reset()
-  local mcp = require("sepal.transport.mcp")
-  mcp.cwd = work
-  sh("printf 'local function outer()\n  local status = 1\nend\nfunction M.status()\n  return 1\nend\n' > d.lua && git add d.lua")
-  sh("printf 'local M = {}\nreturn { greet = function(name)\n  return name\nend }\n' > j.lua && git add j.lua")
-  eq(mcp.definition("status"), "d.lua:4-6\nfunction M.status()\n  return 1\nend\n1 assignment (path picks one):\nd.lua:2 in outer (1-3): local status = 1")
-  eq(mcp.definition("status", { path = "d.lua:2-2" }), "d.lua:2-2\n  local status = 1")
-  eq(mcp.definition("greet"), "j.lua:2-4\nreturn { greet = function(name)\n  return name\nend }")
-  local was = mcp.TOTAL
-  mcp.TOTAL = 7
-  local r = mcp.handle({ id = 1, method = "tools/call", params = { name = "get_definition", arguments = { name = "status greet" } } }).result.content[1].text
-  mcp.TOTAL = was
-  eq(r:match("([^\n]+)$"), "… the answer is full: ask again for: greet")
-  eq(r:find("function M.status()", 1, true) ~= nil, true)
-  -- a small repo gets no tools, and nothing about them
-  eq({ mcp.handle({ id = 2, method = "tools/list" }).result.tools, mcp.instructions() }, { {}, nil })
-  local small = mcp.SMALL
-  mcp.SMALL = 0
-  local tools = mcp.handle({ id = 2, method = "tools/list" }).result.tools
-  mcp.SMALL = small
-  eq(#tools, 4)
-  -- always loaded: Claude Code doesn't hide them behind a ToolSearch turn
-  for _, t in ipairs(tools) do eq(t._meta["anthropic/alwaysLoad"], true) end
-  sh("git rm -qf d.lua j.lua")
-end)
-
-test("mcp ambiguous symbols: functions separated from assignments and table keys", function()
-  clean(); reset()
-  local mcp = require("sepal.transport.mcp")
-  local cwd = mcp.cwd
-  mcp.cwd = work
-  put("a_keys.lua", table.concat({
-    "local STATUS = {",
-    '  running = { "⋯", "running" },',
-    '  nochange = "done",',
-    "}",
-    "local function counts()",
-    "  return { running = 1 }",
-    "end",
-    "local function one()",
-    "  local running = 0",
-    "  if running == 1 then return running end",
-    "  running:stop()",
-    "end",
-    "M.running = { helper = function() end }",
-    "function M.other() local running = 1 end",
-    "local function call(a) return a.running(1) end",
-    "return { STATUS, counts, one, call }",
-  }, "\n") .. "\n")
-  put("z_fn.lua", "local M = {}\nfunction M.running(e)\n  return e\nend\nreturn M\n")
-  put("README.md", "  running = 1\n")
-  -- get_definition shows only the function in full, lists assignments compactly, drops table keys & docs,
-  -- skips table-key callers (`counts`), and puts member callers (`call`) before bare local uses (`one`)
-  local def = mcp.definition("running")
-  eq(def, table.concat({
-    "z_fn.lua:2-4",
-    "function M.running(e)",
-    "  return e",
-    "end",
-    "3 assignments (path picks one):",
-    "a_keys.lua:",
-    "  13: M.running = { helper = function() end }",
-    "  9 in one (8-12): local running = 0",
-    "  14: function M.other() local running = 1 end",
-    "used in: call (a_keys.lua:15), one (a_keys.lua:10,11)",
-  }, "\n"))
-  -- find_symbol keeps table keys, method calls, comparisons and docs out of defined: when a real definition exists
-  local sym = mcp.symbols("running")
-  assert(sym:find("^defined:\na_keys.lua:", 1) and sym:find("z_fn.lua:2: function M.running%(e%)"), sym)
-  assert(not sym:match("^(.-)\nused %("):find('running = { "⋯"', 1, true), sym)
-  assert(not sym:match("^(.-)\nused %("):find("running:stop", 1, true), sym)
-  assert(not sym:match("^(.-)\nused %("):find("README.md", 1, true), sym)
-  -- narrowing to a table-key line or asking for a key-only symbol still returns it
-  eq(mcp.definition("running", { path = "a_keys.lua:2-2" }), 'a_keys.lua:2-2\n  running = { "⋯", "running" },\nused in: counts (a_keys.lua:6), one (a_keys.lua:10,11), call (a_keys.lua:15)')
-  eq(mcp.definition("nochange"), 'a_keys.lua:3-3\n  nochange = "done",')
-  -- a function past >40 earlier assignments is still found, and a table-member function beats a local assignment
-  local many = {}
-  for i = 1, 45 do many[i] = "  e.ambig = " .. i end
-  put("a_many.lua", "local function f(e)\n" .. table.concat(many, "\n") .. "\nend\nlocal greet = 1\n")
-  put("z_many.lua", "function M.ambig()\n  return 1\nend\nreturn { greet = function(x)\n  return x\nend }\n")
-  eq(mcp.definition("ambig"):match("^[^\n]+\n[^\n]+"), "z_many.lua:1-3\nfunction M.ambig()")
-  eq(mcp.definition("greet"), "z_many.lua:4-6\nreturn { greet = function(x)\n  return x\nend }\n1 assignment (path picks one):\na_many.lua:48: local greet = 1")
-  for _, p in ipairs({ "a_keys.lua", "z_fn.lua", "README.md", "a_many.lua", "z_many.lua" }) do os.remove(work .. "/" .. p) end
-  -- in this repo, get_definition("running") returns session.lua's function alone (no inbox/panel table keys)
-  mcp.cwd = REPO
-  local real = mcp.definition("running")
-  mcp.cwd = cwd
-  assert(real:find("^lua/sepal/session.lua:%d+%-%d+\nfunction M%.running%(e%)"), real)
-  eq({ real:find("lua/sepal/inbox.lua:%d+%-%d+", 1), real:find("lua/sepal/panel.lua:%d+%-%d+", 1) }, { nil, nil })
-end)
-
-test("mcp: definitions name where they're used, capped lists rank", function()
-  clean(); reset()
-  local mcp = require("sepal.transport.mcp")
-  mcp.cwd = work
-  sh("printf 'local function helper()\\n  return helper\\nend\\nlocal function user()\\n  return helper()\\nend\\nlocal y = helper\\nlocal function other()\\n  return \"helper\" -- helper\\nend\\n' > c.lua && git add c.lua")
-  sh("mkdir -p doc src && echo zed > doc/z.md && echo 'zed()' > src/z.lua && git add doc src")
-  -- itself (recursion), a top-level use, a string and a comment aren't callers
-  eq(mcp.definition("helper"), "c.lua:1-3\nlocal function helper()\n  return helper\nend\nused in: user (c.lua:5)")
-  local max = mcp.MAX
-  mcp.MAX = 1
-  local ranked, fits = mcp.search("zed", {}), (function() mcp.MAX = max; return mcp.symbols("zed") end)()
-  eq({ ranked:match("^[^\n]*\n[^\n]*"), fits }, { "src/z.lua:1: zed()\n… more (path:<line> goes on from it): doc/z.md:1 (1)", "used (2):\ndoc/z.md:1: zed\nsrc/z.lua:1: zed()" })
-  sh("git rm -qrf c.lua doc src")
-end)
-
-test("mcp across languages: ranges, signatures, C by its tree, no parser by keywords and indentation, a directory's map", function()
-  clean(); reset()
-  local mcp = require("sepal.transport.mcp")
-  mcp.cwd = work
-  local short = mcp.SHORT
-  mcp.SHORT = 0
-  put("m.lua", table.concat({ "local M = {}", "function M.run(a,", "    b)", "  vim.schedule(function()", "    return a", "  end)",
-    "  local function inner() return b end", '  vim.keymap.set("n", "q", function() end)', "  return inner", "end", "M.stop = function() end", "return M", "" }, "\n"))
-  put("m.c", "struct item { struct item *next; };\nstatic int add(int a,\n               int b)\n{\n  return a + b;\n}\nint main(void) { return add(1, 2); }\n")
-  put("m.zzz", "class A:\n    def m(self,\n          x):\n        return x\n\ndef f(x):\n    return x\n")
-  sh("mkdir -p sub/deep && echo x > sub/deep/x.txt && echo y > sub/y.txt && git add m.lua m.c m.zzz sub")
-  -- a signature over lines is one; a callback inside a function isn't listed, one a string tells apart is
-  eq(mcp.outline("m.lua"), 'm.lua: 12 lines\n2-10: function M.run(a, b)\n  7: local function inner() return b end\n  8: vim.keymap.set("n", "q", function() end)\n11: M.stop = function() end')
-  -- C: the function, not its declarator; a field's struct type isn't a definition
-  eq(mcp.outline("m.c"), "m.c: 7 lines\n1: struct item { struct item *next; };\n2-6: static int add(int a, int b)\n7: int main(void) { return add(1, 2); }")
-  eq(mcp.definition("add"), "m.c:2-6\nstatic int add(int a,\n               int b)\n{\n  return a + b;\n}\nused in: main (m.c:7)")
-  -- no parser for it: keywords and indentation
-  eq(mcp.outline("m.zzz"), "m.zzz: 7 lines\n1-4: class A:\n  2-4: def m(self, x):\n6-7: def f(x):")
-  eq(mcp.definition("f"), "m.zzz:6-7\ndef f(x):\n    return x")
-  mcp.SHORT = short
-  -- a directory: its directories' file counts, its files' lines and top-level names
-  eq(mcp.outline("."), "./ (file lines: top-level names)\nsub/ 2 files: deep/x.txt y.txt\na.txt 3\nm.c 7: item add main\nm.lua 12: M.run M.stop\nm.zzz 7: A f")
-  eq(mcp.outline("sub/"), "sub/ (file lines: top-level names)\ndeep/ 1 file: x.txt\ny.txt 1")
-  local dir = T .. "/plain"
-  vim.fn.mkdir(dir .. "/d", "p")
-  put(dir .. "/p.lua", "local function p() end\n")
-  eq(mcp.outline(dir), dir .. "/ (file lines: top-level names)\nd/\np.lua 1: p")
-  local longname = "M." .. ("x"):rep(90)
-  put(dir .. "/p.lua", "function " .. longname .. "()\n  local s = 'text' .. table.concat(vim.tbl_map(function(x) return x end, xs))\nend\nfunction M.another() end\n" .. ("print(1)\n"):rep(120))
-  eq(mcp.outline(dir), dir .. "/ (file lines: top-level names)\nd/\np.lua 124: " .. longname .. " …")
-  eq(mcp.outline(dir .. "/p.lua"), dir .. "/p.lua: 124 lines\n1-3: function " .. longname .. "()\n4: function M.another() end\nno definition starts in the last 120 lines, to read them: outline_file " .. dir .. "/p.lua:5-")
-  put(dir .. "/p.lua", "function M.outer()\n  local function inner() end\n" .. ("  print(1)\n"):rep(120) .. "end\n")
-  eq(mcp.outline(dir .. "/p.lua"), dir .. "/p.lua: 123 lines\n1-123: function M.outer()\n  2: local function inner() end") -- outer's lines aren't left over
-  -- a miss says what to ask next
-  eq({ mcp.outline("lua/m.lua") }, { nil, "no such file: lua/m.lua; there is: m.lua" })
-  put("b.bin", "a\0b")
-  eq(mcp.outline("b.bin"), "b.bin: binary, 1 KB")
-  os.remove(work .. "/b.bin")
-  eq(mcp.symbols("inne"), "inne: not found in the repo; near it: inner")
-  eq({ mcp.symbols("-") }, { nil, "a name: letters, digits, _ . : $ - (one identifier, not a pattern)" })
-  eq(mcp.definition("schedule"), "schedule: no definition found, 1 lines with it: find_symbol schedule") -- a call with a callback isn't one
-  -- A Go method after too many uses to parse: don't send the agent back to grep.
-  put("server.go", "package server\n" .. ("// See Server.Serve\n"):rep(41) .. "func (s *Server) Serve() {}\n")
-  eq(mcp.definition("Serve", { path = "server.go" }):match("^[^\n]+"), "server.go:43-43")
-  os.remove(work .. "/server.go")
-  -- a long definition made of definitions: their signatures; one inside one shown in full: not again; past 5: by their place
-  local big = { "local function big()" }
-  for _, n in ipairs({ "one", "two" }) do
-    big[#big + 1] = "  local function " .. n .. "()"
-    for i = 1, 33 do big[#big + 1] = "    print(" .. i .. ")" end
-    big[#big + 1] = "  end"
-  end
-  big[#big + 1] = "end"
-  put("big.lua", table.concat(big, "\n") .. "\nfunction M.same()\n  local same = 1\nend\n")
-  local dup = {}
-  for i = 1, 7 do dup[i] = "local function dup() return " .. i .. " end" end
-  put("dup.lua", table.concat(dup, "\n") .. "\n")
-  sh("git add big.lua dup.lua")
-  eq(mcp.definition("big"), "big.lua:1-72: 72 lines, its definitions (get_definition one, or read its lines)\nlocal function big()\n  2-36: local function one()\n  37-71: local function two()")
-  eq(mcp.definition("same"), "big.lua:73-75\nfunction M.same()\n  local same = 1\nend")
-  eq(mcp.definition("dup"):match("\n(4 more.*)$"), "4 more (path picks one):\ndup.lua:\n  4: local function dup() return 4 end\n  5: local function dup() return 5 end\n"
-    .. "  6: local function dup() return 6 end\n  7: local function dup() return 7 end")
-  -- a file that isn't UTF-8 reads as latin1 (the answer's JSON stays valid); a long line is cut around the name, at whole characters
-  put("l1.lua", "local function latin() return '\233' end\n")
-  put("wide.lua", "local wide = { " .. ("é"):rep(150) .. ", needle }\n")
-  sh("git add l1.lua wide.lua")
-  eq(mcp.symbols("latin"), "defined:\nl1.lua:1: local function latin() return 'é' end")
-  local wide = mcp.symbols("needle")
-  eq({ wide:match("^used %(1%):\nwide.lua:1: …é") ~= nil, wide:match(", needle }$") ~= nil, #wide < 160, wide:gsub("…", ""):gsub("é", ""):find("[\128-\255]") }, { true, true, true, nil })
-  sh("git rm -qrf m.lua m.c m.zzz sub big.lua dup.lua l1.lua wide.lua")
-end)
-
-test("mcp: new files are seen, ignored ones aren't; callers: true adds their source; a long function comes whole", function()
-  local mcp = require("sepal.transport.mcp")
-  local was, max = mcp.cwd, mcp.MAX
-  local dir = vim.fs.joinpath(T, "mcpnew")
-  vim.fn.mkdir(dir, "p")
-  vim.system({ "git", "init", "-q" }, { cwd = dir }):wait()
-  local function write(p, s) local f = assert(io.open(dir .. "/" .. p, "w")); f:write(s); f:close() end
-  mcp.cwd = dir
-  write(".gitignore", "out.lua\n")
-  write("out.lua", "local function made() end\n")
-  write("a.lua", "local function made()\n  return 1\nend\nlocal function uses()\n  local x = 2\n  return made() + x\nend\n")
-  eq(mcp.symbols("made"), "defined:\na.lua:1: local function made()\nused (1):\na.lua:6 in uses (4-7): return made() + x")
-  eq(mcp.symbols("made"):find("out.lua", 1, true), nil)
-  local plain = "a.lua:1-3\nlocal function made()\n  return 1\nend\nused in: uses (a.lua:6)"
-  eq(mcp.definition("made"), plain)
-  local callers, all = plain .. "\na.lua:4-7\nlocal function uses()\n  local x = 2\n  return made() + x\nend", "\nThat is every line with made in the repo, docs and tests too: no search needed."
-  eq(mcp.definition("made", { callers = true }), callers .. all)
-  write("n.md", "call made\n")
-  write("top.lua", "local y = made()\nprint('pre-made')\n") -- a doc, no function around it, a string: said too, or it searches again
-  eq(mcp.definition("made", { callers = true }), callers .. "\nits other uses:\nn.md:1: call made\ntop.lua:\n  1: local y = made()\n  2: print('pre-made')" .. all)
-  eq(mcp.definition("made", { callers = true, path = "a.lua" }):find("That is every", 1, true), nil)
-  os.remove(dir .. "/n.md")
-  os.remove(dir .. "/top.lua")
-  local body = mcp.BODY
-  mcp.MAX, mcp.BODY = 2, 2
-  write("a.lua", "local function made()\n  return 1\n    + made()\nend\n") -- a use in what a long one's cut leaves out
-  eq(mcp.definition("made", { callers = true }):match("its other uses:\n([^\n]+)"), "a.lua:3 in made (1-4): + made()")
-  mcp.MAX, mcp.BODY = max, body
-  write("a.lua", "local function made()\n  return 1\nend\nlocal function uses()\n  local x = 2\n  return made() + x\nend\n")
-  local l = { "local function long()" }
-  for i = 1, 98 do l[#l + 1] = "  made(" .. i .. ")" end
-  l[#l + 1] = "end"
-  write("b.lua", table.concat(l, "\n") .. "\n")
-  eq(mcp.definition("long"), "b.lua:1-100\n" .. table.concat(l, "\n"))
-  local caller = mcp.CALLER
-  mcp.CALLER = 20
-  local cut = mcp.definition("made", { callers = true })
-  mcp.CALLER, mcp.cwd = caller, was
-  eq(cut:find("b.lua:1-7\nlocal function long()", 1, true) ~= nil, true) -- around the use, not all 100
-  mcp.cwd = dir
-  write("b.lua", "x = made()\ny = made()\n" .. ("-- filler\n"):rep(11000)) -- too big to parse: where, at least
-  eq(mcp.definition("made"), plain .. ", b.lua:1 and 1 more there")
-  mcp.cwd = was
-end)
-
-test("mcp: search_code says where a match is, full answers name what was left out", function()
-  local mcp = require("sepal.transport.mcp")
-  local was, max = mcp.cwd, mcp.MAX
-  local dir = vim.fs.joinpath(T, "mcpreview")
-  vim.fn.mkdir(dir .. "/.sepal", "p")
-  local function write(p, s) local f = assert(io.open(dir .. "/" .. p, "w")); f:write(s); f:close() end
-  local function git(...)
-    local r = vim.system({ "git", "-c", "user.name=t", "-c", "user.email=t@t", ... }, { cwd = dir, text = true }):wait()
-    assert(r.code == 0, r.stderr)
-  end
-  local function call(name, args) return mcp.handle({ id = 1, method = "tools/call", params = { name = name, arguments = args } }).result end
-  local function text(name, args) return call(name, args).content[1].text end
-  git("init", "-q")
-  git("config", "color.ui", "always"); git("config", "grep.column", "true") -- a config of yours that changes git's output
-  mcp.cwd = dir
-  local body = ("  print('a line of the body, long enough to be worth a diff')\n"):rep(6)
-  write("m.lua", "local M = {}\nfunction M.run(a, b)\n" .. body .. "  return a + b\nend\nfunction M.gone()\nend\nfunction M.same()\n  return 1\nend\nlocal function mine() end\nmine()\nreturn M\n")
-  write("u.lua", "local M = require('m')\nlocal function user()\n  M.gone()\n  return M.run(1, 2)\nend\nlocal run = 1\nlocal mine = 2\nreturn user\n")
-  write("n.md", "# One\ntext\n## Two\nM.run here\n")
-  git("add", "."); git("commit", "-qm", "x")
-  -- several matches in one definition name it once; a doc's section; a broken regex is text
-  eq(text("search_code", { pattern = "M\\.(run|gone)\\(" }), "m.lua:\n  2: function M.run(a, b)\n  11: function M.gone()\nu.lua:\n  3 in user (2-5): M.gone()\n  4 in user: return M.run(1, 2)")
-  eq(text("search_code", { pattern = "run here", path = "*.md" }), "n.md:4 in ## Two (3): M.run here")
-  eq(text("search_code", { pattern = "gone(", path = "u.lua" }), "not a regex, searched as text\nu.lua:3 in user (2-5): M.gone()")
-  eq({ text("search_code", { pattern = "nowhere" }), text("search_code", { pattern = "x", path = "lua/u.lua" }) }, { "no line matches", "no such file: lua/u.lua; there is: u.lua" })
-  -- another dialect's escapes, a call's text: said, not a bare miss
-  eq({ text("search_code", { pattern = "M%.nowhere" }), text("search_code", { pattern = "nowhere\\|never" }) },
-    { "no line matches; it's a Perl regex: \\ escapes, not %", "no line matches; it's a Perl regex: | is or, \\b a word's edge (\\| \\< \\> are plain characters)" })
-  eq(text("search_code", { pattern = "M.run(1, 2)" }), "no line matches the regex, searched as text\nu.lua:4 in user (2-5): return M.run(1, 2)")
-  -- M.run: not every run; a name without such uses keeps them all
-  eq(mcp.symbols("M.run"), "defined:\nm.lua:2: function M.run(a, b)\nused (2):\nn.md:4 in ## Two (3): M.run here\nu.lua:4 in user (2-5): return M.run(1, 2)")
-  write("w.lua", "run()\n")
-  eq(mcp.symbols("M.run"):match("[^\n]+$"), "not listed: 1 lines with run but no .run: find_symbol run")
-  eq(mcp.symbols("M.mine"):match("used.*$"), "used (1):\nm.lua:17: mine()")
-  os.remove(dir .. "/w.lua")
-  mcp.MAX = 1
-  eq(text("search_code", { pattern = "M\\.gone" }):match("[^\n]+$"), "… more (path:<line> goes on from it): u.lua:3 (1)")
-  mcp.MAX = max
-  -- one the full answer left out is named and comes when asked again
-  local total = mcp.TOTAL
-  mcp.TOTAL = 2
-  local cut = text("get_definition", { name = "M.run M.same" })
-  mcp.TOTAL = total
-  eq({ cut:match("[^\n]+$"), text("get_definition", { name = "M.same" }) }, { "… the answer is full: ask again for: M.same", "m.lua:13-15\nfunction M.same()\n  return 1\nend" })
-  mcp.cwd = was
-end)
-
-test("mcp: paths with spaces, batched names, qualified misses and a partial symbol search", function()
-  clean(); reset()
-  local mcp = require("sepal.transport.mcp")
-  local was, rows = mcp.cwd, mcp.ROWS
-  mcp.cwd = work
-  local function text(name, args) return mcp.handle({ id = 1, method = "tools/call", params = { name = name, arguments = args } }).result.content[1].text end
-  put("needle data.lua", "local function needle() end\n" .. ("otherName()\n"):rep(62))
-  eq(text("outline_file", { path = "needle data.lua:2-3,5" }), "needle data.lua:2-3\notherName()\notherName()\n\nneedle data.lua:5-5\notherName()")
-  eq(text("outline_file", { path = '"needle data.lua":1-1 a.txt:1-1' }):match("^.-a.txt:1%-1"), "needle data.lua:1-1\nlocal function needle() end\n\na.txt:1-1")
-  local def = "needle data.lua:1-1\nlocal function needle() end"
-  eq(text("get_definition", { name = "needle", path = "./needle data.lua" }), def)
-  eq(text("get_definition", { name = "M.needle", path = "needle data.lua" }), "no M.needle. Others named needle:\n" .. def)
-  local both = text("find_symbol", { name = "needle otherName" })
-  eq(both:match("^(.-)\n\n"), "needle:\n" .. text("find_symbol", { name = "needle" })) -- the path isn't a use
-  eq({ both:match("\n\n([^\n]+)"), both:match("[^\n]+$") }, { "otherName:", "… more (search_code path:<line>): needle data.lua:32 (32)" }) -- they share the lines
-  eq(text("search_code", { pattern = "otherName" }):match("[^\n]+$"), "… more (path:<line> goes on from it): needle data.lua:62 (2)")
-  eq(text("search_code", { pattern = "otherName", path = "needle data.lua:62" }), "needle data.lua:\n  62: otherName()\n  63: otherName()")
-  eq(text("search_code", { pattern = "otherName", path = "needle data.lua:61-62" }), "needle data.lua:\n  61: otherName()\n  62: otherName()")
-  -- a name with a qualifier and no definition; a path:line for a name
-  eq(text("find_symbol", { name = "x.otherName", path = "needle data.lua:61-61" }), "used (1):\nneedle data.lua:61: otherName()")
-  eq(text("find_symbol", { name = "a.txt:999999" }), "a.txt:999999: a line, not a name: outline_file path:<line> reads it")
-  put("early.txt", "needle\nneedle\n")
-  mcp.ROWS = 1
-  eq(text("find_symbol", { name = "x.otherName", code = true }), "used (1):\nneedle data.lua:2: otherName()\n… more: 61 matches not examined; narrow with search_code")
-  eq(text("find_symbol", { name = "otherName", path = '"needle data.lua":61-61' }), "used (1):\nneedle data.lua:61: otherName()")
-  eq(mcp.definition("needle", { path = "needle data.lua" }), def .. "\n… more: 2 matches not examined; narrow with search_code")
-  mcp.cwd, mcp.ROWS = was, rows
-end)
-
-test("mcp: ranges of lines, a cut search shows every file and goes on, near names", function()
-  local mcp = require("sepal.transport.mcp")
-  local was, max, total = mcp.cwd, mcp.MAX, mcp.TOTAL
-  local dir = vim.fs.joinpath(T, "mcpranges")
-  vim.fn.mkdir(dir, "p")
-  local function write(p, ...) local f = assert(io.open(dir .. "/" .. p, "w")); f:write(table.concat({ ... }, "\n"), "\n"); f:close() end
-  local function git(...) assert(vim.system({ "git", "-c", "user.name=t", "-c", "user.email=t@t", ... }, { cwd = dir }):wait().code == 0) end
-  local function text(name, args) return mcp.handle({ id = 1, method = "tools/call", params = { name = name, arguments = args } }).result.content[1].text end
-  git("init", "-q")
-  mcp.cwd = dir
-  write("a.lua", "hit 1", "hit 2", "hit 3", "hit 4", "hit 5")
-  write("b.lua", "x", "hit b")
-  -- several ranges of several files; one past the end, one too long
-  eq(text("outline_file", { path = "a.lua:1-2,4 b.lua:2-9" }), "a.lua:1-2\nhit 1\nhit 2\n\na.lua:4-4\nhit 4\n\nb.lua:2-2\nhit b")
-  eq({ mcp.outline("a.lua:9-12") }, { nil, "a.lua: no such lines, it has 5" })
-  mcp.TOTAL = 4
-  eq(mcp.outline("a.lua:2-"), "a.lua:2-3\nhit 2\nhit 3\n… 2 more lines: outline_file a.lua:4-5")
-  mcp.TOTAL, mcp.MAX = total, 3
-  eq(mcp.search("hit", {}), "a.lua (2 of 5):\n  1: hit 1\n  2: hit 2\nb.lua:2: hit b\n… more (path:<line> goes on from it): a.lua:3 (3)")
-  eq(mcp.search("hit", { path = "a.lua:3" }), "a.lua:\n  3: hit 3\n  4: hit 4\n  5: hit 5")
-  mcp.MAX = max
-  write("git.lua", "function M.stat_bg()", "end")
-  write("t.lua", "local function stat()", "end")
-  write("caller.lua", "local function caller()", "  git.stat_bg()", "end")
-  write("note.md", "git.stat_bg()")
-  eq(text("get_definition", { name = "git.stat_bg", callers = true }), "git.lua:1-2\nfunction M.stat_bg()\nend\nused in: caller (caller.lua:2)\ncaller.lua:1-3\nlocal function caller()\n  git.stat_bg()\nend\nits other uses:\nnote.md:1: git.stat_bg()")
-  local hits = "defined:\ngit.lua:1: function M.stat_bg()\nused (1):\ncaller.lua:2 in caller (1-3): git.stat_bg()"
-  eq(text("find_symbol", { name = "M.stat_bg git.stat_bg M.stat_bg", path = "*.lua" }), "M.stat_bg:\n" .. hits .. "\n\ngit.stat_bg: same as M.stat_bg")
-  write("other.lua", "function M.stat_bg() end")
-  eq(text("find_symbol", { name = "git.stat_bg", path = "*.lua" }), hits)
-  eq(mcp.definition("git.stat_bg"), "git.lua:1-2\nfunction M.stat_bg()\nend\nused in: caller (caller.lua:2)")
-  eq(mcp.definition("M.stat", { path = "git.lua" }), "stat: no definition in git.lua, near it there: M.stat_bg (1); defined at: t.lua:1")
-  eq(mcp.definition("M.stat"), "no M.stat; near it: M.stat_bg. Others named stat:\nt.lua:1-2\nlocal function stat()\nend")
-  mcp.cwd = was
-end)
-
-test("mcp: a file's definition gets its own callers, an alias or a test's stub is a use", function()
-  local mcp = require("sepal.transport.mcp")
-  local was = mcp.cwd
-  local dir = vim.fs.joinpath(T, "mcpowners")
-  vim.fn.mkdir(dir .. "/tests", "p")
-  local function write(p, s) local f = assert(io.open(dir .. "/" .. p, "w")); f:write(s); f:close() end
-  vim.system({ "git", "init", "-q" }, { cwd = dir }):wait()
-  mcp.cwd = dir
-  write("chat.lua", "function M.put(id) end\n")
-  write("box.lua", "function M.put(e) end\n")
-  write("git.lua", "local function stat()\n  local put = 0\n  return put\nend\n")
-  write("use.lua", "local function a()\n  chat.put(1)\nend\nlocal function b()\n  box.put(2)\nend\nlocal function c()\n  require('x.chat').put(3)\nend\n")
-  eq(mcp.definition("put", { path = "chat.lua" }), "chat.lua:1-1\nfunction M.put(id) end\nused in: a (use.lua:2), c (use.lua:8)")
-  -- no module to go by: the files that don't define it
-  write("p.py", "def pack(x):\n    return x\n")
-  write("q.py", "def pack(y):\n    return y\npack(1)\n")
-  write("r.py", "pack(2)\n")
-  eq(mcp.definition("pack", { path = "p.py", callers = true }):match("its other uses.*"), "its other uses:\nr.py:1: pack(2)\nnot listed: 1 lines with pack, other files define it too: find_symbol pack")
-  write("n.lua", "function M.tell(m) end\nlocal tell = require('n').tell\n")
-  write("tests/t.lua", "vim.tell = function() end\nvim.tell = tell\n")
-  eq(mcp.symbols("tell"), "defined:\nn.lua:1: function M.tell(m) end\nused (3):\nn.lua:2: local tell = require('n').tell\ntests/t.lua:\n  1: vim.tell = function() end\n  2: vim.tell = tell")
-  eq(mcp.symbols("vim.tell"):match("^defined:\ntests/t.lua:\n  1: ") ~= nil, true) -- asked for: all there is of it
-  mcp.cwd = was
-end)
-
-test("mcp: a Vue file's script, whose a nested use is, a C definition, data files last, an odd encoding", function()
-  local mcp = require("sepal.transport.mcp")
-  local was, short = mcp.cwd, mcp.SHORT
-  local dir = vim.fs.joinpath(T, "mcpvue")
-  vim.fn.mkdir(dir, "p")
-  local function write(p, s) local f = assert(io.open(dir .. "/" .. p, "w")); f:write(s); f:close() end
-  vim.system({ "git", "init", "-q" }, { cwd = dir }):wait()
-  mcp.cwd, mcp.SHORT = dir, 0
-  write("a.lua", "function M.acquire(cb)\n  local function done()\n    save()\n    cb()\n  end\n  done()\nend\nfunction save()\nend\n")
-  eq(mcp.symbols("save"), "defined:\na.lua:8: function save()\nused (1):\na.lua:3 in M.acquire > done (2-5): save()")
-  eq(mcp.definition("save"), "a.lua:8-9\nfunction save()\nend\nused in: M.acquire > done (a.lua:3)")
-  write("m.c", "void u_free(int *b)\n{\n}\nvoid all(int *b)\n{\n  u_free(b);\n}\n")
-  eq(mcp.symbols("u_free"), "defined:\nm.c:1: void u_free(int *b)\nused (1):\nm.c:6 in all (4-7): u_free(b);")
-  local po = { "# a comment, no section" }
-  for i = 1, 8 do po[i + 1] = 'msgid "E242: x' .. i .. '"' end
-  write("a.po", table.concat(po, "\n") .. "\n")
-  write("z.lua", "error('E242: x \\233\233')\nerror('E242: é')\n") -- its first line isn't UTF-8: only that one is converted
-  eq(mcp.search("E242", {}), "z.lua:\n  1: error('E242: x \\233é')\n  2: error('E242: é')\na.po (5 of 8):\n"
-    .. '  2: msgid "E242: x1"\n  3: msgid "E242: x2"\n  4: msgid "E242: x3"\n  5: msgid "E242: x4"\n  6: msgid "E242: x5"\n… more (path:<line> goes on from it): a.po:7 (3)')
-  -- its script's definitions at their lines in the file; a template's use is one too. CI has no TypeScript parser: keywords then
-  write("v.vue", '<template>\n  <b @click="pay(1)" />\n</template>\n<script>\nexport default {\n  methods: {\n    pay(n) {\n      return n\n    },\n  },\n}\n</script>\n')
-  if pcall(vim.treesitter.language.add, "javascript") and vim.treesitter.language.add("javascript") then
-    eq(mcp.outline("v.vue"), "v.vue: 12 lines\n7-9: pay(n) {")
-    eq(mcp.definition("pay"), "v.vue:7-9\n    pay(n) {\n      return n\n    },\nused in: v.vue:2")
-  end
-  mcp.cwd, mcp.SHORT = was, short
-end)
-
-test("mcp: paths and ranges in every tool, all callers, strings, Ruby names", function()
-  local mcp = require("sepal.transport.mcp")
-  local was, short = mcp.cwd, mcp.SHORT
-  local dir = vim.fs.joinpath(T, "mcpjourney")
-  vim.fn.mkdir(dir .. "/lib", "p")
-  local function write(p, s) local f = assert(io.open(dir .. "/" .. p, "w")); f:write(s); f:close() end
-  local function git(...)
-    local r = vim.system({ "git", "-c", "user.name=t", "-c", "user.email=t@t", ... }, { cwd = dir, text = true }):wait()
-    assert(r.code == 0, r.stderr)
-  end
-  local function call(name, args) return mcp.handle({ id = 1, method = "tools/call", params = { name = name, arguments = args } }).result end
-  local function text(name, args) return call(name, args).content[1].text end
-  git("init", "-q")
-  mcp.cwd = dir
-  write("a.lua", "hit 1\nhit 2\nhit 3\nhit 4\nhit 5\nhit 6\n")
-  write("lib/b.lua", "hit b\nno\n")
-  -- several ranges of a file, in both forms; a whole file or directory beside its range
-  local some = "a.lua:\n  1: hit 1\n  4: hit 4\n  5: hit 5"
-  eq({ text("search_code", { pattern = "hit", path = "a.lua:1-1 a.lua:4-5" }), text("search_code", { pattern = "hit", path = "a.lua:1-1,4-5" }) }, { some, some })
-  eq(text("find_symbol", { name = "hit", path = "a.lua:1-1,4-5" }), "used (3):\n" .. some)
-  for _, p in ipairs({ "a.lua a.lua:4-5", ". a.lua:4-5", "*.lua a.lua:4-5" }) do
-    eq(select(2, text("search_code", { pattern = "hit \\d", path = p }):gsub("hit", "")), 6, p)
-  end
-  -- what isn't there is said, beside an answer too; so is a backwards range
-  eq(text("search_code", { pattern = "hit", path = "lib/b.lua nope.lua" }), "lib/b.lua:1: hit b\nno such file: nope.lua")
-  eq(text("find_symbol", { name = "hit", path = "lib nope.lua" }), "used (1):\nlib/b.lua:1: hit b\nno such file: nope.lua")
-  for _, c in ipairs({ call("search_code", { pattern = "hit", path = "nope.lua" }), call("find_symbol", { name = "hit", path = "nope.lua" }) }) do
-    eq({ c.isError, c.content[1].text }, { true, "no such file: nope.lua" })
-  end
-  local back = "a.lua:5-1: a range goes from its first line to its last"
-  eq({ text("search_code", { pattern = "hit", path = "a.lua:5-1" }), text("outline_file", { path = "a.lua:5-1" }), text("get_definition", { name = "hit", path = "a.lua:5-1" }) }, { back, back, back })
-  eq(text("outline_file", { path = "a.lua:99" }), "a.lua: no such lines, it has 6")
-  eq({ text("outline_file", { path = "lib/*.lua" }), text("outline_file", { path = "*.zig" }) }, { "lib/*.lua (file lines: top-level names)\nlib/b.lua 2", "no such file: *.zig" })
-  -- lines around, once each
-  eq(text("search_code", { pattern = "hit [24]", path = "a.lua", context = 1 }), "a.lua:\n  1- hit 1\n  2: hit 2\n  3- hit 3\n  4: hit 4\n  5- hit 5")
-  eq(text("search_code", { pattern = "x", context = 1.5 }), "context: a whole number")
-  -- too many matches with context: the first have it, the rest are only their line; long lines come whole while there's room, then cut
-  write("far.txt", ("spot\n" .. ("-\n"):rep(9)):rep(40))
-  local spots = text("search_code", { pattern = "spot", context = 3 })
-  eq({ select(2, spots:gsub(": spot", "")), spots:find("\n  64- -\n", 1, true) ~= nil, spots:match("\n  71: spot\n(.*)"):find("%d%- ") }, { 40, true, nil })
-  local long = "wide = " .. ("x"):rep(1500)
-  write("far.txt", (long .. "\n"):rep(3))
-  local wide = vim.split(text("search_code", { pattern = "wide" }), "\n")
-  eq({ wide[2], wide[3], #wide[4] < 140 }, { "  1: " .. long, "  2: " .. long, true })
-  os.remove(dir .. "/far.txt")
-
-  -- callers after a page of docs; a definition's path: a directory, several files, a line
-  write("AAA.md", ("the target here, l.target()\n"):rep(25))
-  write("lib/t.lua", "local M = {}\nfunction M.target() end\nreturn M\n")
-  write("u.lua", "local l = require('lib.t')\nlocal function caller()\n  l.target()\nend\n")
-  local def = "lib/t.lua:2-2\nfunction M.target() end\nused in: caller (u.lua:3)"
-  eq(text("get_definition", { name = "M.target" }), def)
-  for _, p in ipairs({ "lib", "u.lua lib/t.lua", "lib/t.lua:2", "lib/*.lua" }) do eq(mcp.definition("target", { path = p }), def, p) end
-  eq(mcp.definition("target", { path = "lib/t.lua:3" }), "target: no definition in lib/t.lua:3; defined at: lib/t.lua:2\n" .. def)
-  eq(text("find_symbol", { name = "target", code = true }), "defined:\nlib/t.lua:2: function M.target() end\nused (1):\nu.lua:3 in caller (2-4): l.target()")
-  eq({ text("search_code", { pattern = "the target", code = true }), text("find_symbol", { name = "here", code = true }) }, { "no line matches, 25 in docs", "here: only in docs, 25 lines" })
-  eq(text("search_code", { pattern = "the target", code = true, path = "AAA.md:25" }), "AAA.md:25: the target here, l.target()") -- docs by path: asked for
-  eq(mcp.definition("target", { path = "u.lua" }), "target: no definition in u.lua; defined at: lib/t.lua:2\nused (1):\nu.lua:3 in caller (2-4): l.target()")
-  write("v.lua", "l.target()\n") -- its other uses: code before docs
-  eq(mcp.definition("target", { callers = true }):match("its other uses:\n([^\n]+)"), "v.lua:1: l.target()")
-  -- a caller inside another: its source once; C's ->
-  write("n.lua", "local function save() end\nlocal function outer()\n  local function inner()\n    save()\n  end\n  save()\nend\n")
-  eq(select(2, mcp.definition("save", { callers = true }):gsub("local function inner", "")), 1)
-  write("a.c", "int land(int a)\n{\n  return a;\n}\nint fly(struct ops *o)\n{\n  return o->land(3);\n}\n")
-  eq(mcp.definition("ops.land"):match("[^\n]+$"), "used in: fly (a.c:7)")
-  -- in a string, or declared ahead: uses
-  write("s.lua", "local go, stop -- below\nlocal text = 'function go() end'\nfunction go() end\nlocal solo\n")
-  eq(mcp.symbols("go"), "defined:\ns.lua:3: function go() end\nused (2):\ns.lua:\n  1: local go, stop -- below\n  2: local text = 'function go() end'")
-  write("q.lua", "local text = [[\nlocal function go() end\n]]\n")
-  eq(mcp.definition("go", { path = "q.lua" }):match("^[^\n]+"), "q.lua:2-3") -- all there is of it in that file
-  eq(mcp.definition("go"), "s.lua:3-3\nfunction go() end")
-  eq(mcp.symbols("solo"), "defined:\ns.lua:4: local solo") -- all there is of it
-  -- a Ruby name; near() matches substrings
-  write("r.rb", "def vacant?(a)\n  a\nend\nvacant?(1)\n")
-  eq(mcp.symbols("vac"), "vac: not found in the repo; near it: vacant")
-  eq({ mcp.symbols("vacant?"), text("find_symbol", { name = "vacant? go" }):match("^vacant%?:\ndefined:\nr.rb:1") }, { "defined:\nr.rb:1: def vacant?(a)\nused (1):\nr.rb:4: vacant?(1)", "vacant?:\ndefined:\nr.rb:1" })
-  mcp.cwd, mcp.SHORT = was, short
-end)
-
-test("mcp tools/list: every listed tool called, its filters, strict arguments, capped answers", function()
-  clean(); reset()
-  sh("printf 'local M = {}\\nfunction M.greet(name)\\n  return name\\nend\\nreturn M\\n' > g.lua && git add g.lua")
-  put("big.txt", ("filler\n"):rep(30000)) -- a small repo lists no tools
-  local s = require("sepal.transport.acp").servers(work)[1]
-  -- the server as an agent runs it, in cwd with env: its answers by id
-  local function serve(cwd, env, msgs)
-    table.insert(msgs, 1, { jsonrpc = "2.0", id = 0, method = "initialize", params = { protocolVersion = "2025-06-18" } })
-    table.insert(msgs, 2, { jsonrpc = "2.0", id = 1, method = "tools/list" })
-    local args = vim.list_slice(s.args, 1, #s.args - 1)
-    args[#args + 1] = cwd
-    local out = vim.system({ s.command, unpack(args) }, { env = env, text = true,
-      stdin = table.concat(vim.tbl_map(vim.json.encode, msgs), "\n") .. "\n" }):wait()
-    local got = {}
-    for l in out.stdout:gmatch("[^\n]+") do local m = vim.json.decode(l); got[m.id] = m end
-    return got, vim.tbl_map(function(t) return t.name end, got[1].result.tools)
-  end
-  local CASES = { -- a call per tool, and what its answer starts with
-    outline_file = { { path = "g.lua" }, "g.lua: 5 lines, short: all of it" },
-    find_symbol = { { name = "greet", path = "g.lua:2-4" }, "defined:\ng.lua:2: function M.greet(name)" },
-    get_definition = { { name = "greet", path = "g.lua" }, "g.lua:2-4\nfunction M.greet(name)" },
-    search_code = { { pattern = "return \\w+", path = "g.lua" }, "g.lua:\n  3 in M.greet (2-4): return name\n  5: return M" },
-  }
-  local function calls(names, extra)
-    local msgs = {}
-    for i, n in ipairs(names) do
-      msgs[#msgs + 1] = { jsonrpc = "2.0", id = 10 + i, method = "tools/call", params = { name = n, arguments = CASES[n] and CASES[n][1] } }
-      msgs[#msgs + 1] = { jsonrpc = "2.0", id = 20 + i, method = "tools/call",
-        params = { name = n, arguments = vim.tbl_extend("force", CASES[n] and CASES[n][1] or {}, extra) } }
-    end
-    return msgs
-  end
-  local _, listed = serve(work, nil, {})
-  local got
-  got, listed = serve(work, nil, calls(listed, { force = true }))
-  eq(#vim.json.encode(got[1].result) / 4 < 6000, true)
-  local described = {}
-  for _, t in ipairs(got[1].result.tools) do
-    eq({ t.inputSchema.type, t.inputSchema.additionalProperties, t.inputSchema.anyOf, t.inputSchema.oneOf, #t.description < 250 },
-      { "object", false, nil, nil, true }, t.name)
-    eq(t.annotations, { readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false }, t.name)
-    described[t.name] = true
-  end
-  eq(vim.fn.sort(vim.tbl_keys(CASES)), vim.fn.sort(vim.tbl_keys(described)), "a tool listed without a case here, or a case for none")
-  for i, n in ipairs(listed) do
-    local r = got[10 + i].result
-    eq({ r.isError, r.content[1].text:sub(1, #CASES[n][2]) }, { false, CASES[n][2] }, n)
-    eq({ got[20 + i].result.isError, got[20 + i].result.content[1].text:match("^unknown argument force") ~= nil }, { true, true }, n)
-    eq(got[0].result.instructions:find(n, 1, true) ~= nil, true, n)
-  end
-  -- A task's private socket enables delegate. Neither a search nor idempotent, even in a small repo.
-  local delegating = serve(work, { SEPAL_DELEGATE = T .. "/missing" }, {
-    { id = 2, method = "tools/call", params = { name = "delegate", arguments = { task = "read a.txt", edit = true } } },
-    { id = 3, method = "tools/call", params = { name = "delegate", arguments = { task = "x", cmd = "sh" } } },
-  })
-  local tool = delegating[1].result.tools[1]
-  eq({ tool.name, tool.annotations.readOnlyHint, tool.annotations.idempotentHint, tool.inputSchema.additionalProperties },
-    { "delegate", false, false, false })
-  eq(delegating[2].result.isError, true)
-  eq(delegating[3].result.content[1].text:match("^unknown argument cmd"), "unknown argument cmd")
-  -- narrowed: only the tools named, the instructions naming only them, the others unknown
-  local narrowed, only = serve(work, { SEPAL_MCP_TOOLS = "find_symbol" }, calls({ "find_symbol", "outline_file" }, {}))
-  eq({ only, narrowed[0].result.instructions:find("outline", 1, true), narrowed[12].error.message }, { { "find_symbol" }, nil, "no such tool: outline_file" })
-  eq(narrowed[11].result.content[1].text:sub(1, #CASES.find_symbol[2]), CASES.find_symbol[2])
-  -- $SEPAL_LEFT: appends remaining context line to tool answers when the file exists
-  local left_f = T .. "/mcp_left.txt"
-  put(left_f, "context: 100 of 200 tokens left\n")
-  local with_left = serve(work, { SEPAL_LEFT = left_f }, {
-    { jsonrpc = "2.0", id = 7, method = "tools/call", params = { name = "outline_file", arguments = { path = "g.lua" } } },
-  })
-  eq(with_left[7].result.content[1].text:match("[^\n]+$"), "context: 100 of 200 tokens left")
-  os.remove(left_f)
-  -- table-member function gets its field name, not the enclosing table's
-  sh("printf 'M._t = { a = 1, reset = function()\\n  x = x + 1\\nend }\\n' > tbl.lua && git add tbl.lua")
-  local tbl_res = serve(work, nil, {
-    { jsonrpc = "2.0", id = 6, method = "tools/call", params = { name = "search_code", arguments = { pattern = "x \\+ 1", path = "tbl.lua" } } },
-  })
-  eq(tbl_res[6].result.content[1].text, "tbl.lua:2 in reset (1-3): x = x + 1")
-  sh("git rm -qf tbl.lua")
-  -- $SEPAL_MCP_PROFILE: a line per call there; names past 8 a call are named, not dropped
-  local nine = serve(work, { SEPAL_MCP_PROFILE = T .. "/profile" }, { { jsonrpc = "2.0", id = 5, method = "tools/call",
-    params = { name = "find_symbol", arguments = { name = "a b c d e f g h greet" } } } })
-  eq(nine[5].result.content[1].text:match("[^\n]+$"), "… the answer is full: ask again for: greet")
-  eq((read(T .. "/profile") or ""):match('^%s*[%d.]+ ms%s+%d+ bytes  find_symbol {"name":"a b c d e f g h greet"}\n$') ~= nil, true)
-  -- outside a git repo: no git tools
-  local dir = T .. "/nogit"
-  vim.fn.mkdir(dir, "p")
-  put(dir .. "/g.lua", "return 1\n")
-  local nogit, there = serve(dir, nil, calls({ "outline_file", "get_definition" }, {}))
-  eq({ there, nogit[0].result.instructions:find("definition", 1, true), nogit[12].error.message }, { { "outline_file" }, nil, "no such tool: get_definition" })
-  eq(nogit[11].result.content[1].text, "g.lua: 1 lines, short: all of it\n1: return 1")
-  -- bad arguments fail before any work: the tool's function never runs
-  local mcp = require("sepal.transport.mcp")
-  mcp.cwd = work
-  local ran, was = 0, mcp.definition
-  mcp.definition = function() ran = ran + 1; return "" end
-  local function call(a) return mcp.handle({ id = 1, method = "tools/call", params = { name = "get_definition", arguments = a } }).result end
-  local bad = { call({ name = "greet", force = true }), call({ path = "g.lua" }), call({ name = 3 }), call("greet") }
-  mcp.definition = was
-  eq({ ran, vim.tbl_map(function(r) return { r.isError, r.content[1].text } end, bad) }, { 0, {
-    { true, "unknown argument force: get_definition takes callers, name, path" }, { true, "missing argument name" },
-    { true, "name: a string" }, { true, "arguments: an object" } } })
-  -- an answer of long lines: cut at whole characters, saying so
-  sh("printf 'é%.0s' $(seq 300) > long.txt && git add long.txt")
-  local bytes = mcp.BYTES
-  mcp.BYTES = 100
-  local text = mcp.handle({ id = 1, method = "tools/call", params = { name = "outline_file", arguments = { path = "long.txt" } } }).result.content[1].text
-  mcp.BYTES = bytes
-  eq({ text:find("é\n…", 1, true) ~= nil, text:match("[^\n]+$") }, -- 100 would split an é
-    { true, "… cut at 99 bytes: ask for fewer names or paths, or read the lines" })
-  sh("git rm -qf g.lua long.txt && rm big.txt")
-end)
-
-test("a pi-acp run spawns pi through sepal's wrapper with the MCP's config in its environment", function()
+test("a pi-acp run spawns pi through sepal's wrapper with SEPAL_LEFT in its environment", function()
   clean(); reset()
   local bin = T .. "/bin"
   vim.fn.mkdir(bin, "p")
@@ -5308,19 +4354,11 @@ test("a pi-acp run spawns pi through sepal's wrapper with the MCP's config in it
   vim.uv.fs_chmod(bin .. "/pi-acp", 493) -- rwxr-xr-x
   local pi_cmd = vim.env.PI_ACP_PI_COMMAND
   vim.env.PI_ACP_PI_COMMAND = nil
-  start("what is here?", "btw", { cmd = { bin .. "/pi-acp" }, transport = "acp" })
+  start("what is here?", "ask", { cmd = { bin .. "/pi-acp" }, transport = "acp" })
   vim.env.PI_ACP_PI_COMMAND = pi_cmd
   local pi = vim.trim(read(T .. "/pi") or "")
-  local wrapper, sepia, mcp = pi:match("^(.-)%|(.-)%|(.*)$")
-  local json = vim.json.decode(mcp or "")
-  eq({ wrapper:match("pi/pi$") ~= nil, sepia, type(json) == "table" and json.args[3]:match("mcp%.lua$") ~= nil and json.env.SEPAL_RTP ~= nil or false },
-    { true, "pi", true })
-  eq(vim.trim(read(T .. "/mcp") or ""), "sepal") -- the session/new offer is unchanged
-  reset()
-  put("sample.lua", "local function load_item() end\n")
-  put("large.txt", ("filler\n"):rep(24000))
-  start("Where is load_item defined?", "btw", { cmd = { bin .. "/pi-acp" }, transport = "acp" })
-  eq({ vim.trim(read(T .. "/pi") or ""):sub(-1), read(T .. "/mcp") }, { "|", nil })
+  local wrapper, sepia = pi:match("^(.-)%|(.-)$")
+  eq({ wrapper and wrapper:match("pi/pi$") ~= nil or false, sepia, read(T .. "/left") ~= nil }, { true, "pi", true })
   clean()
 end)
 
@@ -5388,7 +4426,7 @@ test("ACP agents are told context and quota left across adapters, with unified S
     eq(hook("{}"), nil) -- its file went with the agent
   end)
 
-  -- Pi: gets SEPAL_LEFT even on edits without MCP, plain text in the file; SEPAL_TOKENS_LEFT=off disables it
+  -- Pi: gets SEPAL_LEFT, plain text in the file; SEPAL_TOKENS_LEFT=off disables it
   local pi_cmd = { bin .. "/pi-acp" }
   use(pi_cmd)
   vim.env.SEPAL_HOLD, vim.env.SEPAL_USAGE = "1", '{"used":25000,"size":200000}'
@@ -5396,7 +4434,7 @@ test("ACP agents are told context and quota left across adapters, with unified S
     send({ "Goal: pi edit" })
     local p
     vim.wait(5000, function() p = vim.trim(read(T .. "/left") or ""); return p ~= "" and read(p) == "context: 175000 of 200000 tokens left\n" end, 20)
-    eq({ read(p), read(T .. "/mcp_left") }, { "context: 175000 of 200000 tokens left\n", nil })
+    eq(read(p), "context: 175000 of 200000 tokens left\n")
     go(newest())
     idle()
     vim.wait(5000, function() return read(p) == nil end, 20)
@@ -5406,18 +4444,7 @@ test("ACP agents are told context and quota left across adapters, with unified S
   run({ "Goal: pi off" })
   eq({ read(T .. "/left"), prompts():find("tokens left in your context window", 1, true) }, { nil, nil })
 
-  -- Other ACP adapters: MCP gets SEPAL_LEFT on read-only runs; inter-turn prompt gets context left on resumed turns
-  reset()
-  vim.env.SEPAL_HOLD, vim.env.SEPAL_USAGE = "1", '{"used":40000,"size":200000}'
-  notified(function()
-    local e = agent.start("what does a.txt have?", work, nil, nil, "btw", ACP)
-    local p
-    vim.wait(5000, function() p = vim.trim(read(T .. "/mcp_left") or ""); return p ~= "" and read(p) == "context: 160000 of 200000 tokens left\n" end, 20)
-    eq(read(p), "context: 160000 of 200000 tokens left\n")
-    go(e)
-    idle()
-  end)
-  -- resumed turn appends remaining context to session/prompt (unless opted out)
+  -- Other ACP adapters: inter-turn prompt appends remaining context on resumed turns (unless opted out)
   reset()
   vim.env.SEPAL_EDIT, vim.env.SEPAL_USAGE = "echo one > a.txt", '{"used":42000,"size":200000}'
   local e = start("Goal: two turns")
@@ -5433,8 +4460,8 @@ test("ACP agents are told context and quota left across adapters, with unified S
   vim.env[LEFT] = nil
   -- contract.notes: omits the note for term agents
   local notes = require("sepal.contract").notes
-  assert(notes({ kind = "btw", agent = ACP }):find("tokens left in your context window", 1, true))
-  eq(notes({ kind = "btw", agent = { cmd = { "pi" }, transport = "term" } }):find("tokens left in your context window", 1, true), nil)
+  assert(notes({ kind = "ask", agent = ACP }):find("tokens left in your context window", 1, true))
+  eq(notes({ kind = "ask", agent = { cmd = { "pi" }, transport = "term" } }):find("tokens left in your context window", 1, true), nil)
 
   -- the panel's header shows the plan's session and week, also with the hook off, until they reset
   local panel = require("sepal.panel")

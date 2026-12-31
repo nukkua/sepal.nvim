@@ -285,31 +285,28 @@ local function card(e, w, now, C, sepal, agent)
   return baked
 end
 
--- how a delegated part ended, for those no task ends like: { icon, label, hl, the icons option's name }
-local PART = { done = { "✔", "done", "SepalOk", "landed" }, skipped = { "○", "skipped", "SepalDim", "nochange" } }
--- t under its card, a swarm's task or a part an auto task delegated (e.subagents), as two rows: tree, a part's
--- number, state, logo, model, state's label; then a part's order and its files
+-- a swarm's task under its card, as two rows: tree, state, logo, model, state's label; then its files
 local function nested(t, last, width, C)
-  local st = PART[t.status] or inbox.STATUS[t.status] or { "?", t.status, "Normal" }
+  local st = inbox.STATUS[t.status] or { "?", t.status, "Normal" }
   local live = inbox.LIVE[t.status]
-  local icon = live and inbox.spin() or require("sepal").icon(st[4] or t.status, st[1])
+  local icon = live and inbox.spin() or require("sepal").icon(t.status, st[1])
   local l, hl, name = who(t, C)
-  local tree, under = (last and "└ " or "├ ") .. (t.part and t.part .. " " or ""), last and "  " or "│ "
+  local tree, under = last and "└ " or "├ ", last and "  " or "│ "
   local lead = tree .. icon .. " " .. l .. " "
   local head = bake({ { "   ", "Normal" }, { tree, "SepalDim" },
     { icon, st[3], spin = live }, { " " .. l .. " ", hl },
     { inbox.fit(name, width - 4 - dw(lead) - dw(st[2]) - 1), "Normal" }, { " " .. st[2], st[3] } })
   -- what it changes, not what it said: its files once it has some, else what it was asked
-  local s, names, order = t.stat, {}, t.order or ""
+  local s, names = t.stat, {}
   for _, f in ipairs(s and s.paths or {}) do names[#names + 1] = vim.fs.basename(f) end
-  local chunks = { { "   ", "Normal" }, { under .. "  " .. order, "SepalDim" } }
+  local chunks = { { "   ", "Normal" }, { under .. "  ", "SepalDim" } }
   if #names > 0 then
     local nums = (" +%d −%d"):format(s.add, s.del)
-    chunks[#chunks + 1] = { (inbox.fit(table.concat(names, ", "), width - 8 - dw(order .. nums)):gsub("%s+$", "")), "SepalDim" }
+    chunks[#chunks + 1] = { (inbox.fit(table.concat(names, ", "), width - 8 - dw(nums)):gsub("%s+$", "")), "SepalDim" }
     chunks[#chunks + 1] = { " +" .. s.add, "SepalAdded" }
     chunks[#chunks + 1] = { " −" .. s.del, "SepalRemoved" }
   else
-    chunks[#chunks + 1] = { (inbox.fit(t.title or "", width - 8 - dw(order)):gsub("%s+$", "")), "SepalDim" }
+    chunks[#chunks + 1] = { (inbox.fit(t.title or "", width - 8):gsub("%s+$", "")), "SepalDim" }
   end
   return { head, bake(chunks) }
 end
@@ -422,15 +419,14 @@ function M.render()
         all_rows[#all_rows + 1] = r
         new_rows[#all_rows] = e.id
       end
-      local subs = e.subagents or {}
       if e.status == "swarmed" then
-        subs = {}
+        local subs = {}
         for _, id in ipairs(e.swarm or {}) do subs[#subs + 1] = byid[id] end
-      end
-      for i, t in ipairs(subs) do
-        for _, r in ipairs(nested(t, i == #subs, width, C)) do
-          all_rows[#all_rows + 1] = r
-          new_rows[#all_rows] = t.id or e.id -- a subagent has no chat of its own: o opens its task's
+        for i, t in ipairs(subs) do
+          for _, r in ipairs(nested(t, i == #subs, width, C)) do
+            all_rows[#all_rows + 1] = r
+            new_rows[#all_rows] = t.id
+          end
         end
       end
     end

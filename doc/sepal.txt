@@ -31,9 +31,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
    vim.keymap.set("n", "<leader>ai", "<cmd>Sepal inbox<cr>")
 <
 2. Select the code you mean (or don't) and press <leader>as. Pick `f`
-   feat (one agent), `n` auto (the agent may delegate), `s` swarm (plan
-   separate tasks), `b` btw (a question) or `g` guide. For a feat or auto
-   task, "Done when:" is a shell check, e.g. `make test`.
+   feat (one agent), `s` swarm (plan separate tasks) or `a` ask (a question).
+   For a feat, "Done when:" is a shell check, e.g. `make test`.
 3. <c-c><c-c> sends it. Keep working; more tasks run in parallel.
 4. "✔ landed: …" means it passed the check and is in your files, unstaged.
    The "·" lines under it are the decisions the agent made alone: read them.
@@ -61,7 +60,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
     max_running = 3,
     timeout = nil,
     budget = nil,
-    models = { btw = "sonnet" },
+    models = { ask = "sonnet" },
     agents = nil,
     permissions = "worktree",
     panel_width = 46,
@@ -149,7 +148,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                                                         *sepal-max_running*
 `max_running` tasks running at once; the rest wait in the inbox as
              "queued" and start when one is done. Preparation, formatting
-             and checking take a slot too. Btw, guide and swarm planning/verification
+             and checking take a slot too. Ask and swarm planning/verification
              bypass this limit.
              Set a number of at least 1; omitting it keeps the default.
 `timeout`    minutes an agent's turn may run (a feat's agent is told);
@@ -160,11 +159,9 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              limit.
                                                              *sepal-models*
 `models`     each task kind's model, set on the agent's session when it
-             lists its models: `{ implement = "opus", btw = "haiku" }`.
-             `implement` is shared by feat and auto. Unset: the agent's
-             default. `btw` unset: "sonnet". Setting one keeps the other's
-             default. `guide`: a guide's model; `orchestrate`: a swarm
-             planner's model.
+             lists its models: `{ implement = "opus", ask = "haiku" }`.
+             Unset: the agent's default. `ask` unset: "sonnet". Setting one
+             keeps the other's default. `orchestrate`: a swarm planner's model.
              `verify`: the model `v` verifies a swarm or a ready or landed
              task on (unset: the planner's; on a ready or landed task `v`
              asks which model, set it to skip the question). Set, a swarm
@@ -172,10 +169,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              `delegate`: map difficulty to |sepal-agents| keys, names or
              model IDs. Example with DeepSeek on d and Opus on o: >lua
                models = { delegate = { easy = "d", medium = "d", hard = "o" } }
-<            The agent rates each part instead of picking a model.
-             Missing difficulty means easy. This also routes the explicit
-             swarm planner's picks; `m` still changes them. Without a
-             mapping, MCP subagents use their parent's agent.
+<            The swarm planner rates each task instead of picking a model.
+             Missing difficulty means easy; `m` still changes them.
                                                              *sepal-agents*
 `agents`     the agents :Sepal task asks you to pick from after the kind
              by its `key` (unset: 1, 2… its place in the list), each
@@ -198,95 +193,12 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              its `transport`.
              `transport = "acp"` (default): an Agent Client Protocol adapter
              (protocol version 1). It works in the worktree with its own
-             tools and sepal's MCP server's. In auto, sepal asks it
-             to work alone unless it needs to read about 10,000 lines
-             or more in 2 to 4 independent parts. Then use only sepal's
-             `delegate`. If missing or failed, finish the work alone.
-             Sepal disables Claude's built-in Agent/Task tools through
+             tools. Sepal disables Claude's built-in Agent/Task tools through
              claude-agent-acp, and ScheduleWakeup, ReportFindings,
              ListAgents and SendMessage: no use in a task's session,
              about 3,200 tokens a turn. Other adapters are asked not to launch
-             subagents, but may not enforce it. `delegate` takes
-             a `task` or up to 16 `tasks`. Independent parts run in
-             parallel, each in a fresh chat and checkout. `after: [1, 2]` waits for parts 1 and 2
-             and sees their changes. A failed part skips its dependents.
-             The caller gets brief results in order (about 4 KB total),
-             not the workers' chats. `o` shows who took each part;
-             |:Sepal-panel| lists them under the task's card.
-             Read-only unless `edit: true`: non-conflicting successful
-             edits go into the task's worktree. One check, diff and undo.
-             The caller lends its slot (`max_running = 1`: sequential).
-             Workers share its timeout, permissions and reported-cost
-             budget. Stopping the task stops its workers too.
-             No delegation by feats, subagents, a swarm's tasks,
-             read-only sessions or terminal agents. The other tools
-             are searches:
-             `outline_file` lists a file's functions as
-             `start-end: signature` (treesitter, a Vue or Svelte
-             file's script included, or keywords and
-             indentation without a parser for it; a file of 120
-             lines or fewer comes whole; a doc without definitions
-             lists its markdown headings or vimdoc tags; at 200
-             entries or the byte limit it gives the `path:<line>`
-             to continue from),
-             gives the lines of `path:10-40,90-120`
-             and maps a directory: its files with their line counts
-             and top-level names, its directories with their
-             files' names when they fit a line,
-             `find_symbol` where a name is defined and used, each
-             use with the function it's in (`M.acquire > done`:
-             a local one's owner too; several names share the
-             answer's lines, identical results shown once),
-             `get_definition` a name's source and the definitions
-             using it with the lines that do
-             (`callers: true`: their source too, a long one's
-             around the use, then every other line with the name,
-             and that it's all of them when it is; both need a git repo, and see new files that
-             aren't ignored; a long class comes as its members'
-             signatures; past 5 of a name, 3 and the rest's lines
-             to pick from), each several names or paths a call.
-             Both prefer `foo`'s definition for `foo.name` (in Lua,
-             also `M.name` in `foo.lua` or `foo/init.lua`), but look
-             for `.name` uses on any receiver. `get_definition`
-             labels alternatives. A single existing path
-             can contain spaces; in a list or for a deleted file,
-             double-quote it (`"app config.lua":10-20 other.lua`).
-             `find_symbol`, `get_definition` and `search_code` accept
-             `path`: files, directories or globs (`lua/` for just the
-             plugin, `file:10` from line 10, `file:10-40,90-120` for
-             those ranges); one that isn't there is said. `code: true`
-             leaves docs out of `find_symbol` and `search_code`
-             (unless `path` is only docs),
-             `context: 2` shows that many lines around each match of
-             `search_code` (about 60 lines an answer, then
-             only the matches).
-             `search_code` greps a Perl regex (one
-             that matches nothing is searched as text, and another
-             dialect's escapes are pointed out) and
-             says which definition or doc section each match is
-             in, with its lines (too many: some of every file, and
-             the `path:<line>` to go on from; long lines come
-             whole up to 4,000 bytes an answer, then cut around
-             the match). Follow `… more` from `find_symbol` with
-             `search_code` and the given `path:<line>`. If not all
-             matches were examined, the tools say so. A cut
-             list puts the session's files first, tests and docs
-             last; a miss names what is near it (the
-             file elsewhere, identifiers containing it; a name defined outside
-             `path`: its code uses there, or up to two definitions). Searches are read-only.
-             `$SEPAL_MCP_TOOLS` (names, comma-separated) narrows all
-             tools and offers searches even in a repo with 150 KB of
-             text or less, which skips them otherwise (a grep is as
-             cheap there); `$SEPAL_MCP_PROFILE` (a file) gets a line
-             per call: its time, its answer's bytes and what was
-             asked. By default, search tools are attached only on
-             read-only runs (`btw`, `guide`, `orchestrate`);
-             `feat` and `auto` edits skip them
-             (`auto` keeps `delegate`), since every model measured
-             edited on fewer tokens without them. `$SEPAL_MCP_TOOLS`
-             overrides this too. pi never starts a
-             session's servers, so sepal runs pi through its own
-             wrapper (pi/pi) whose extension registers it;
+             subagents, but may not enforce it. For pi, sepal runs pi through
+             its own wrapper (pi/pi) whose extension reports remaining context;
              its tool calls reach the panel, its usage the context
              bar, and `o` opens a read-only chat of the run (its
              thinking quoted as it streams, kept while Neovim runs). `model` is set through the session's model
@@ -325,7 +237,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              a Context section its agent reads instead of searching; an
              invalid one is an error) and a verify `.sepal/verdict.json`;
              missing, its reply is read instead. `.sepal/` never lands.
-             Btw, guide, swarm and verify runs are in a throwaway worktree
+             Ask, swarm and verify runs are in a throwaway worktree
              of your work tree, so your repo stays as it is; on ACP the
              writes they ask for are denied (except to `.sepal/`; Claude
              or agy in `auto` doesn't ask); their other
@@ -336,9 +248,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              model reads the tokens left in its context and, on a Claude
              plan, what's left of its 5-hour and weekly limits (via
              Claude's `PostToolBatch` hook, pi's `tool_result`
-             extension, MCP tool footers when attached, and
-             subsequent `session/prompt` turns): advice, `timeout` and
-             `budget` are what stops it. `SEPAL_TOKENS_LEFT=off` in the
+             extension, and subsequent `session/prompt` turns): advice,
+             `timeout` and `budget` are what stops it. `SEPAL_TOKENS_LEFT=off` in the
              agent's `env` or your shell's turns it off (for Claude,
              `CLAUDE_CODE_TOTAL_TOKENS_REMINDER` is also honored).
                                                         *sepal-permissions*
@@ -354,7 +265,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                                                       *sepal-task_sharpen*
 `task_sharpen` argv that gets a prompt on stdin and prints the finished
              task. <c-c><c-s> runs it. sepal writes the prompt: the
-             filled-in fields of a feat or auto task to sharpen
+             filled-in fields of a feat to sharpen
              (clearer, not bigger: the real
              files and functions, Constraints:, a Done when: command,
              Files:, a Selection: kept as it is), or a swarm's idea
@@ -446,35 +357,19 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 
                                                                       *:Sepal*
 :[range]Sepal [task]
-                  Pick `f` feat, `n` auto, `s` swarm, `b` btw or `g` guide.
-                  A feat works alone. Only auto lets the agent delegate
-                  parts through sepal (|sepal-agents|). Both give one
-                  result. Auto is about delegation, not landing: use
-                  <c-c><c-w> to review before landing either. A btw
-                  is a question about the project,
-                  answered on the `btw` model (|sepal-models|), read-only
-                  in a throwaway worktree of your work tree (no `prepare`),
-                  with no wait for a |sepal-max_running| slot.
-                  For a new ACP question naming `load_item`, `fooBar` or
-                  `run()`, sepal tries `find_symbol` on the snapshot. A
-                  result up to 2,400 bytes (plus a single short multi-line
-                  definition body up to 3,200 bytes total) goes in the
-                  question instead of attaching sepal's MCP server for
-                  that turn (`agy` keeps the server attached); matches in docs are left out, and said to
-                  be, when only they make it too long. The agent keeps its own tools. A miss, long
-                  result or timeout keeps the usual tools. `Context:`, an
-                  explicit `$SEPAL_MCP_TOOLS` or a small repo skips the
-                  lookup. Edits and follow-ups are unchanged.
-                  Nothing a btw does lands: <c-c><c-c> asks, the answer's
+                  Pick `f` feat, `s` swarm or `a` ask.
+                  A feat works alone and gives one result: use <c-c><c-w> to
+                  review before landing. An ask is a question about the
+                  project, answered on the `ask` model (|sepal-models|),
+                  read-only in a throwaway worktree of your work tree (no
+                  `prepare`), with no wait for a |sepal-max_running| slot.
+                  Nothing an ask does lands: <c-c><c-c> asks, the answer's
                   start is a notification, <CR> in the inbox shows all of
-                  it, r asks a follow-up. `g` guide: a btw that answers
-                  with an implementation guide (steps with where, what,
-                  why, watch out; verification; open decisions) for you
-                  to write the code from. `s` swarm opens a draft for
+                  it, r asks a follow-up. `s` swarm opens a draft for
                   a plan of separate tasks: the feat template, or
                   just an idea and Files: with |sepal-task_sharpen| set.
-                  The agent (read-only, like a
-                  btw, on the `orchestrate` model) plans the job as tasks:
+                  The agent (read-only, like an
+                  ask, on the `orchestrate` model) plans the job as tasks:
                   how many, what each does, its check, and its difficulty
                   (with `models.delegate`) or model from |sepal-agents|
                   or the default (sepal
@@ -527,7 +422,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                                 the inbox for L
                     <c-c><c-n>  feat: send it as a best of n on the
                                 |sepal-tournament| models
-                    <c-c><c-s>  feat or auto: have |sepal-task_sharpen| sharpen
+                    <c-c><c-s>  feat: have |sepal-task_sharpen| sharpen
                                 it (its filled-in fields, clearer not bigger);
                                 swarm: write it
                     <c-c><c-a>  pick the model it runs on (your agents'
@@ -544,7 +439,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                     <c-c><c-r>  bring back the last draft you closed or
                                 discarded, in place of this one's text
                                 (u undoes)
-                  A btw or guide only sends with <c-c><c-c>; it doesn't
+                  An ask only sends with <c-c><c-c>; it doesn't
                   use <c-c><c-w> or task_sharpen. With a [range], those
                   lines go in as a "Selection:
                   path:10-20" code block. Closing the window drops the
@@ -566,7 +461,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                           sends the comments to its chat as a reply (r),
                           q closes);
                           a decision ending in (path:line) shows above
-                          that line. For a btw or guide, it reads the
+                          that line. For an ask, it reads the
                           answer; for a swarm, the plan reply and verdict
                     L     land it; overlapping text edits can leave
                           conflict markers
@@ -575,7 +470,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                           titled like the task on the HEAD it started from
                     r     open a reply to the task's chat: <c-c><c-c>
                           sends it, <c-c><c-k> discards it. The agent
-                          continues in the same chat; a feat or auto task is checked
+                          continues in the same chat; a feat is checked
                           again and lands only what's new, following its
                           landing mode. While the agent works the reply
                           waits, shown under the task, and is sent when its
@@ -622,7 +517,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                           `models.verify` (|sepal-models|) or the one m
                           picks on it. On a ready or landed task:
                           `models.verify`, else pick a model (an agent's model runs on that agent); a
-                          new btw on it reviews the task's diff against
+                          new ask on it reviews the task's diff against
                           its task, in a chat of its own. The task stays
                           as it is
                     m     on a planned swarm, the model of the plan
@@ -652,7 +547,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                           doesn't send anything
                     yyp   a copied line opens, on :w, a new task with
                           that task's text, to add to and send; an
-                          answered btw's opens an implement draft: its
+                          answered ask's opens an implement draft: its
                           question and answer as context (Asked:,
                           Answer:), you write the Goal: and send it.
                           Several copies open their drafts one after
@@ -689,9 +584,6 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   what it said. A swarmed plan says swarmer, its tasks
                   under it rather than as their own cards: each its logo,
                   model with thinking level and state, then its files.
-                  The parts an auto task delegates show the same way,
-                  numbered, with "in parallel" or "after 1, 2" (the
-                  parts it waits for), until you quit Neovim.
                   It redraws with the inbox and keeps your cursor where it
                   is. Again: hides it. In it:
                     o     open the task's chat
@@ -709,7 +601,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                                                                 *:Sepal-open*
 :Sepal open       The newest running task's or finished task's chat in a
                   float: your prompt, the agent's messages and tool
-                  calls (not for a btw or guide), live while it runs, then
+                  calls (not for an ask), live while it runs, then
                   the result.md it wrote, whole. `q` hides it, the
                   agent keeps going. Its winbar shows the task, what it's
                   doing, its model and `q hides`; the rest looks like your own
@@ -770,7 +662,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   `check` or the repo's Tests command, and `land`.
 
 Lua: `require("sepal").task(range, lines, kind, agent)` (no picker; kind
-"implement", "auto", "btw", "guide" or "orchestrate"; agent: one of `agents`).
+"implement", "ask" or "orchestrate"; agent: one of `agents`).
 `.pick(range)` is :Sepal task; `.inbox()`, `.land()`, `.undo()`, `.open()`,
 `.panel()`, `.stop()`, `.clean()`, `.diagnostics()`, `.qf()`, `.weigh()`, `.why()`, `.models()`,
 `.graph()` are the other commands.
@@ -823,7 +715,7 @@ ready (manual) or landed.
 No diff: nochange ("no changes"), without running the check;
 exhausted checks: failed ("check failed");
 agent/setup errors: error ("failed"); unsafe auto-landing: needs ("needs you").
-Stopping gives stopped; undo gives undone. Btw and guide finish as answered;
+Stopping gives stopped; undo gives undone. Ask finishes as answered;
 a swarm becomes swarmed when its tasks start.
 
                                                         *sepal-context*

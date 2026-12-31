@@ -55,9 +55,8 @@ pauses. Manual landing can leave conflict markers and does not rerun the check.
 
 ## Other tasks
 
-In `:Sepal task`, choose `b` to ask a question or `g` for an implementation guide.
-Neither changes your files. For larger changes, `n` lets an ACP agent delegate parts
-of one task, while `s` plans a swarm of separate tasks.
+In `:Sepal task`, choose `a` to ask a question (nothing changes your files) or `s`
+to plan a swarm of separate tasks.
 
 <details>
 <summary>Inbox statuses and shortcuts</summary>
@@ -101,7 +100,7 @@ require("sepal").setup({
   max_running = 3,
   timeout = nil,
   budget = nil,
-  models = { btw = "sonnet" },
+  models = { ask = "sonnet" },
   agents = nil,
   permissions = "worktree",
   panel_width = 46,

@@ -39,7 +39,7 @@ function M.models() require("sepal.models").open() end
 
 local function started(e)
   if e.status == "queued" then return M.notify("queued: " .. e.title .. " · it starts when a running task is done") end
-  if e.kind == "btw" or e.kind == "guide" then return M.notify("asking: " .. e.title .. " · :Sepal open watches") end
+  if e.kind == "ask" then return M.notify("asking: " .. e.title .. " · :Sepal open watches") end
   if e.kind == "orchestrate" then return M.notify("planning: " .. e.title .. " · its tasks wait in :Sepal inbox, s starts them") end
   M.notify("working on it: " .. e.title .. (e.check and " · done when `" .. e.check .. "` passes" or "") .. " · :Sepal open watches")
 end
@@ -239,9 +239,8 @@ end
 local function template(check)
   return { "Goal: ", "", "Done when: " .. (check or ""), "", "Files:" }
 end
-local IDEA = { "", "", "Files:" } -- a swarm with task_sharpen (or a btw): the idea goes on top, <c-c><c-s> writes the task
-local HINT = { btw = "ask anything about the project; it answers, nothing changes",
-  guide = "a bug, feature or change; it writes you a step-by-step guide, you write the code",
+local IDEA = { "", "", "Files:" } -- a swarm with task_sharpen (or an ask): the idea goes on top, <c-c><c-s> writes the task
+local HINT = { ask = "ask anything about the project; it answers, nothing changes",
   orchestrate = "the whole job; it's planned as tasks, each with its model; <c-c><c-s> writes it" }
 local HINT_NS = vim.api.nvim_create_namespace("sepal.hint")
 local OUTPUT = [[
@@ -302,7 +301,6 @@ end
 local function who(kind, agent)
   local panel = require("sepal.panel")
   agent = agent or (C.agents or {})[1]
-  if kind == "auto" then kind = "implement" end
   local m = agent and agent.model or (C.models or {})[kind or "implement"]
   local c = agent and agent.cmd or C.cmd
   c = vim.fs.basename(tostring(type(c) == "table" and c[1] or type(c) == "string" and c:match("^%S+") or ""))
@@ -357,11 +355,10 @@ local function keys(buf, text_only)
     if #m == 1 and m[1][2] == 0 and m[1][3] == 0 then return end
   end
   local kind = vim.b[buf].sepal_kind
-  local help = kind == "btw" and { "btw", "<c-c><c-c> ask" }
-    or kind == "guide" and { "guide", "<c-c><c-c> guide me" }
+  local help = kind == "ask" and { "ask", "<c-c><c-c> ask" }
     or kind == "orchestrate" and { "swarm", "<c-c><c-c> plan", "<c-c><c-w> plan, its tasks wait", C.task_sharpen and "<c-c><c-s> write" or nil }
-    or vim.tbl_filter(function(x) return x end, { kind == "auto" and "auto" or "feat", "<c-c><c-c> send", "<c-c><c-w> wait", -- no holes: list_extend stops at one
-      kind == "implement" and #require("sepal.agent").tournament() > 1 and "<c-c><c-n> best of " .. #require("sepal.agent").tournament() or false, C.task_sharpen and "<c-c><c-s> sharpen" or false })
+    or vim.tbl_filter(function(x) return x end, { "feat", "<c-c><c-c> send", "<c-c><c-w> wait", -- no holes: list_extend stops at one
+      #require("sepal.agent").tournament() > 1 and "<c-c><c-n> best of " .. #require("sepal.agent").tournament() or false, C.task_sharpen and "<c-c><c-s> sharpen" or false })
   vim.list_extend(help, { "<c-c><c-a> model", "<c-c><c-f> file", "<c-c><c-p> image", "<c-c><c-k> discard", M._last.draft and "<c-c><c-r> last draft" or nil })
   local items = vim.tbl_map(function(s) return { { s, "SepalDim" } } end, help)
   local fmt = vim.b[buf].sepal_format
@@ -423,14 +420,12 @@ local function busy(buf, label)
 end
 
 -- the kinds :Sepal task picks from; the shown names (the kinds stay: saved inboxes, models keys)
-local KINDS = { f = "implement", n = "auto", b = "btw", s = "orchestrate", g = "guide" }
-local LABEL = { implement = "feat", auto = "auto", btw = "btw", orchestrate = "swarm", guide = "guide" }
+local KINDS = { f = "implement", s = "orchestrate", a = "ask" }
+local LABEL = { implement = "feat", orchestrate = "swarm", ask = "ask" }
 -- the kind picker's one-liners: short, it's a bottom split
 local DESC = { implement = "one agent, no delegation",
-  auto = "can delegate through sepal, one result",
   orchestrate = "plans separate tasks for you to review",
-  btw = "answers a question, nothing changes",
-  guide = "writes a step-by-step guide, you write the code" }
+  ask = "answers a question, nothing changes" }
 
 local last = {} -- the kind and agent :Sepal task picked last: ● marks them, <CR> picks them again; draft: the lines of the last one closed unsent
 M._last = last -- tests forget it between tests
@@ -441,8 +436,8 @@ M._last = last -- tests forget it between tests
 -- (implement) it sharpens it: its filled-in fields go with the SHARPEN prompt.
 -- range: { first, last } lines of the current buffer to put in the task (:'<,'>Sepal task)
 -- lines: the text to start from (a task that could not be sent comes back with it)
--- kind: "implement" (nil) changes the code alone; "auto" may delegate through sepal;
--- "btw" asks about the project: it answers, nothing lands;
+-- kind: "implement" (nil) changes the code alone;
+-- "ask" asks about the project: it answers, nothing lands;
 -- "orchestrate" plans the job as tasks, each with its model, that s in the inbox starts (<c-c><c-c>:
 -- they land by themselves, <c-c><c-w>: they wait for L)
 -- ponytail: a range is whole lines; a charwise selection brings its full lines
@@ -454,7 +449,7 @@ function M.task(range, lines, kind, agent)
       if vim.deep_equal(x.cmd, agent.cmd) and x.model == agent.model then agent = vim.deepcopy(x) break end
     end
   end
-  local btw = kind == "btw" or kind == "guide" -- a guide is a btw that answers with an implementation guide
+  local ask = kind == "ask"
   local block, path
   if range then block, path = selection(range[1], range[2]) end
   local b = M.draft()
@@ -469,7 +464,7 @@ function M.task(range, lines, kind, agent)
   vim.b[buf].sepal_task, vim.b[buf].sepal_kind = true, kind
   local l, m, name = who(kind, agent)
   vim.b[buf].sepal_who = { l[1], l[2], m or name }
-  local root = not btw and kind ~= "orchestrate" and vim.fs.root(vim.fn.getcwd(), ".git")
+  local root = not ask and kind ~= "orchestrate" and vim.fs.root(vim.fn.getcwd(), ".git")
   local formatters = require("sepal.formatters")
   vim.b[buf].sepal_format = root and formatters.names(formatters.list(root)) or nil
   vim.bo[buf].filetype = "markdown"
@@ -485,11 +480,11 @@ function M.task(range, lines, kind, agent)
   vim.bo[buf].bufhidden = "wipe" -- closing the window drops the draft: :Sepal task always starts a new one (<c-c><c-r> in it: the old text)
   -- the check option is used anyway when the line is gone, so only a found one says "dd: no check"
   local check = C.check
-  if not check and not btw and not lines then
+  if not check and not ask and not lines then
     local c, from = M.find_check(vim.fn.getcwd())
     if c then check, vim.b[buf].sepal_found = c, { c, from } end
   end
-  local idea = btw or (kind == "orchestrate" and C.task_sharpen) -- a feat keeps its fields: <c-c><c-s> sharpens them
+  local idea = ask or (kind == "orchestrate" and C.task_sharpen) -- a feat keeps its fields: <c-c><c-s> sharpens them
   local template = idea and IDEA or template(check)
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines or template)
   if block then add_selection(buf, block, path) end
@@ -589,7 +584,7 @@ function M.task(range, lines, kind, agent)
   end, vim.tbl_extend("force", o, { desc = "Pick the task's model" }))
   vim.keymap.set({ "n", "i" }, "<c-c><c-c>", function() send("auto") end,
     vim.tbl_extend("force", o, { desc = "Run the task, it lands by itself" }))
-  if not btw then -- a question doesn't land, nor is it a task to write
+  if not ask then -- a question doesn't land, nor is it a task to write
     vim.keymap.set({ "n", "i" }, "<c-c><c-w>", function() send("manual") end,
       vim.tbl_extend("force", o, { desc = "Run the task, it waits in the inbox" }))
   end
@@ -608,13 +603,13 @@ function M.task(range, lines, kind, agent)
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, text)
     keys(buf)
   end, vim.tbl_extend("force", o, { desc = "Bring back the last draft closed unsent" }))
-  local sharpen = kind == "implement" or kind == "auto"
+  local sharpen = kind == "implement"
   local job -- the running task_sharpen
   vim.api.nvim_create_autocmd("BufUnload", { buffer = buf, once = true, callback = function()
     if job then pcall(job.kill, job, 15) end -- sent or discarded before it answered: don't leave it running
   end })
   vim.keymap.set({ "n", "i" }, "<c-c><c-s>", function()
-    if btw then return M.notify("a " .. LABEL[kind] .. " is sent as you wrote it: <c-c><c-c> asks") end
+    if ask then return M.notify("an ask is sent as you wrote it: <c-c><c-c> asks") end
     if not C.task_sharpen then return M.notify("set task_sharpen to have <c-c><c-s> write the task, see :h sepal-task_sharpen", vim.log.levels.WARN) end
     if job then return M.notify("still writing the task") end
     local text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
@@ -678,10 +673,10 @@ function M.task(range, lines, kind, agent)
   end, vim.tbl_extend("force", o, { desc = "Paste the clipboard's image into the task" }))
 end
 
--- yyp + :w in the inbox on an answered btw: an implement draft with the question and its answer as
+-- yyp + :w in the inbox on an answered ask: an implement draft with the question and its answer as
 -- context (the question's files listed again), the check found as for a new task; you write the Goal
 function M.implement(e)
-  if e.kind ~= "btw" or not e.answer then return M.notify("only an answered btw turns into a task") end
+  if e.kind ~= "ask" or not e.answer then return M.notify("only an answered ask turns into a task") end
   local q, files = {}, nil
   for _, l in ipairs(vim.split(e.task, "\n")) do
     if l:match("^Files:") then files = {} end
@@ -806,8 +801,7 @@ function M.pick_model(title, cur, set)
   end
   for _, m in ipairs(M.plan_models()) do add(m) end
   add(C.models.implement)
-  add(C.models.btw)
-  add(C.models.guide)
+  add(C.models.ask)
   add(C.models.orchestrate)
   add(C.models.verify)
   add(cur)
@@ -851,7 +845,7 @@ function M.pick(range)
   -- each kind with its provider's logo and model, unless the agent is picked next
   local agents = C.agents or {}
   local items = {}
-  for _, k in ipairs({ "f", "n", "s", "b", "g" }) do
+  for _, k in ipairs({ "f", "s", "a" }) do
     local item = { key = k, label = LABEL[KINDS[k]], desc = DESC[KINDS[k]], current = k == last.kind }
     if #agents < 2 then
       local l, m, name = who(KINDS[k])

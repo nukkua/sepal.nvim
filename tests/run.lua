@@ -86,7 +86,7 @@ end
 local function acp() return read(T .. "/acp") or "" end
 local function prompts() return read(T .. "/prompts") or "" end
 local function reset()
-  for _, f in ipairs({ "acp", "prompts", "cwd", "outcomes", "startup", "pid", "pi", "left", "countdown", "meta", "cost" }) do os.remove(T .. "/" .. f) end
+  for _, f in ipairs({ "acp", "prompts", "cwd", "outcomes", "startup", "pid", "countdown", "meta", "cost" }) do os.remove(T .. "/" .. f) end
   for _, f in ipairs(vim.fn.glob(T .. "/go-*", false, true)) do os.remove(f) end
   for _, k in ipairs({ "SEPAL_EDIT", "SEPAL_FIX", "SEPAL_HOLD", "SEPAL_FAIL", "SEPAL_ASK", "SEPAL_REPLY", "SEPAL_USAGE", "SEPAL_QUOTA",
     "SEPAL_ACP_ASK", "SEPAL_ACP_ROGUE", "SEPAL_ACP_RESULT", "SEPAL_ACP_PLAN", "SEPAL_ACP_VERDICT", "SEPAL_ACP_NOLOAD",
@@ -4346,22 +4346,6 @@ test("models.delegate routes a swarm planner's difficulty ratings to configured 
   c.agents, c.models.delegate = agents, nil
 end)
 
-test("a pi-acp run spawns pi through sepal's wrapper with SEPAL_LEFT in its environment", function()
-  clean(); reset()
-  local bin = T .. "/bin"
-  vim.fn.mkdir(bin, "p")
-  put(bin .. "/pi-acp", "#!/bin/sh\nexec " .. vim.v.progpath .. " --clean -l " .. FIXTURES .. "/fake_acp.lua\n")
-  vim.uv.fs_chmod(bin .. "/pi-acp", 493) -- rwxr-xr-x
-  local pi_cmd = vim.env.PI_ACP_PI_COMMAND
-  vim.env.PI_ACP_PI_COMMAND = nil
-  start("what is here?", "ask", { cmd = { bin .. "/pi-acp" }, transport = "acp" })
-  vim.env.PI_ACP_PI_COMMAND = pi_cmd
-  local pi = vim.trim(read(T .. "/pi") or "")
-  local wrapper, sepia = pi:match("^(.-)%|(.-)$")
-  eq({ wrapper and wrapper:match("pi/pi$") ~= nil or false, sepia, read(T .. "/left") ~= nil }, { true, "pi", true })
-  clean()
-end)
-
 test("ACP agents are told context and quota left across adapters, with unified SEPAL_TOKENS_LEFT opt-out", function()
   clean()
   local bin = T .. "/bin"
@@ -4426,28 +4410,10 @@ test("ACP agents are told context and quota left across adapters, with unified S
     eq(hook("{}"), nil) -- its file went with the agent
   end)
 
-  -- Pi: gets SEPAL_LEFT, plain text in the file; SEPAL_TOKENS_LEFT=off disables it
-  local pi_cmd = { bin .. "/pi-acp" }
-  use(pi_cmd)
-  vim.env.SEPAL_HOLD, vim.env.SEPAL_USAGE = "1", '{"used":25000,"size":200000}'
-  notified(function()
-    send({ "Goal: pi edit" })
-    local p
-    vim.wait(5000, function() p = vim.trim(read(T .. "/left") or ""); return p ~= "" and read(p) == "context: 175000 of 200000 tokens left\n" end, 20)
-    eq(read(p), "context: 175000 of 200000 tokens left\n")
-    go(newest())
-    idle()
-    vim.wait(5000, function() return read(p) == nil end, 20)
-    eq(read(p), nil)
-  end)
-  use(pi_cmd, { [LEFT] = "off" })
-  run({ "Goal: pi off" })
-  eq({ read(T .. "/left"), prompts():find("tokens left in your context window", 1, true) }, { nil, nil })
-
-  -- Other ACP adapters: inter-turn prompt appends remaining context on resumed turns (unless opted out)
+  -- Pi, like other ACP adapters, gets remaining context in the next prompt unless opted out.
   reset()
   vim.env.SEPAL_EDIT, vim.env.SEPAL_USAGE = "echo one > a.txt", '{"used":42000,"size":200000}'
-  local e = start("Goal: two turns")
+  local e = start("Goal: two turns", nil, { cmd = { bin .. "/pi-acp" }, transport = "acp" })
   os.remove(T .. "/prompts")
   agent.continue(e, "do more")
   idle()
@@ -4461,6 +4427,7 @@ test("ACP agents are told context and quota left across adapters, with unified S
   -- contract.notes: omits the note for term agents
   local notes = require("sepal.contract").notes
   assert(notes({ kind = "ask", agent = ACP }):find("tokens left in your context window", 1, true))
+  eq(notes({ kind = "ask", agent = { cmd = { "pi-acp" }, env = { [LEFT] = "off" } } }):find("tokens left in your context window", 1, true), nil)
   eq(notes({ kind = "ask", agent = { cmd = { "pi" }, transport = "term" } }):find("tokens left in your context window", 1, true), nil)
 
   -- the panel's header shows the plan's session and week, also with the hook off, until they reset

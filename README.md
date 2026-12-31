@@ -25,8 +25,10 @@ vim.pack.add({ "https://github.com/nukkua/sepal.nvim" })
 ```
 
 Install the default Claude adapter with `npm i -g @agentclientprotocol/claude-agent-acp`.
-For another [ACP](https://agentclientprotocol.com) adapter or a terminal agent, see
-`:help sepal-agents`. Run `:checkhealth sepal` to verify your setup.
+For Pi, use `pi-acp` directly. Pi gets context reminders in the next
+[ACP](https://agentclientprotocol.com) prompt, not after each tool call.
+See `:help sepal-agents` for adapter and terminal setup. Run `:checkhealth sepal`
+to verify your setup.
 
 ## Your first task
 

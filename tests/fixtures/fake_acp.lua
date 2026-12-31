@@ -174,8 +174,6 @@ while true do
   if m.method == "initialize" then
     log("startup", vim.uv.cwd()) -- where it was spawned: a warm start's repo, before its worktree
     log("pid", tostring(vim.uv.os_getpid()))
-    if env("PI_ACP_PI_COMMAND") then log("pi", env("PI_ACP_PI_COMMAND") .. "|" .. tostring(env("SEPAL_PI"))) end
-    if env("SEPAL_LEFT") then log("left", env("SEPAL_LEFT")) end
     log("countdown", env("CLAUDE_CODE_TOTAL_TOKENS_REMINDER") or "-")
     send({ id = m.id, result = { protocolVersion = tonumber(env("SEPAL_ACP_VERSION") or "1"),
       agentCapabilities = { loadSession = not env("SEPAL_ACP_NOLOAD") } } })

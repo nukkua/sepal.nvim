@@ -197,11 +197,10 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              claude-agent-acp, and ScheduleWakeup, ReportFindings,
              ListAgents and SendMessage: no use in a task's session,
              about 3,200 tokens a turn. Other adapters are asked not to launch
-             subagents, but may not enforce it. For pi, sepal runs pi through
-             its own wrapper (pi/pi) whose extension reports remaining context;
-             its tool calls reach the panel, its usage the context
-             bar, and `o` opens a read-only chat of the run (its
-             thinking quoted as it streams, kept while Neovim runs). `model` is set through the session's model
+             subagents, but may not enforce it. The adapter's tool calls
+             reach the panel, its usage the context bar, and `o` opens
+             a read-only chat of the run (its thinking quoted as it
+             streams, kept while Neovim runs). `model` is set through the session's model
              option when the adapter offers it (or one provider/`model`
              of it: fusion is devin/fusion, or the one it names so:
              claude-haiku-5-5 is Haiku 5.5, or a unique `-model` suffix
@@ -244,14 +243,14 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              requests (a shell command) follow `permissions` like a
              feat's. Claude's ACP adapter runs on the Agent SDK, which
              draws from your plan's limits.
-             ACP agents: after tool calls or between turns the
-             model reads the tokens left in its context and, on a Claude
-             plan, what's left of its 5-hour and weekly limits (via
-             Claude's `PostToolBatch` hook, pi's `tool_result`
-             extension, and subsequent `session/prompt` turns): advice,
-             `timeout` and `budget` are what stops it. `SEPAL_TOKENS_LEFT=off` in the
-             agent's `env` or your shell's turns it off (for Claude,
-             `CLAUDE_CODE_TOTAL_TOKENS_REMINDER` is also honored).
+             When an ACP adapter reports usage, sepal adds the remaining
+             context to the next prompt (`session/prompt`), including for
+             Pi. Claude gets it after tool calls instead (`PostToolBatch`),
+             along with any remaining 5-hour and weekly plan quota.
+             These are reminders; `timeout` and `budget` stop the run.
+             Set `SEPAL_TOKENS_LEFT=off` in the agent's `env` or your shell
+             to turn reminders off. For Claude, sepal also honors
+             `CLAUDE_CODE_TOTAL_TOKENS_REMINDER`.
                                                         *sepal-permissions*
 `permissions` the agent's permission requests: "worktree" (default)
              allows those whose paths are all in the task's worktree (and

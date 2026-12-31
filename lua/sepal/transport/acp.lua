@@ -38,13 +38,8 @@ local function paths(locs)
   return out
 end
 
--- pi-acp spawns $PI_ACP_PI_COMMAND as pi: run pi through pi/pi, a wrapper loading sepal's
--- extension, which reports $SEPAL_LEFT on top-level tool results.
-local DIR = vim.fs.dirname(debug.getinfo(1, "S").source:sub(2))
-local WRAPPER = vim.fs.joinpath(DIR, "../../../pi/pi")
--- Agents are told what they have left (context window and, when known, plan quota): kept in a temp file
--- read by Claude's PostToolBatch hook or pi's tool_result extension, and appended to subsequent
--- session/prompt calls between turns for other adapters. Opt out with SEPAL_TOKENS_LEFT=off (or
+-- Remaining context and plan quota go to Claude's PostToolBatch hook via a temp file,
+-- or in session/prompt for other adapters. Opt out with SEPAL_TOKENS_LEFT=off (or
 -- Claude Code's $CLAUDE_CODE_TOTAL_TOKENS_REMINDER for Claude, whose built-in counter starts at 15M and
 -- stays at 0 after compaction).
 local LEFT_ENV = "SEPAL_TOKENS_LEFT"
@@ -57,10 +52,6 @@ local function claude(agent)
     if vim.fs.basename(a):match("^claude%-agent%-acp") then return true end
   end
   return false
-end
-local function is_pi(agent)
-  local argv = require("sepal.transport").argv(agent and agent.cmd)
-  return vim.fs.basename(argv[1] or "") == "pi-acp"
 end
 local function left_off(v) return v == "off" or v == "0" or v == "false" end
 function M.counted(agent)
@@ -108,17 +99,6 @@ local function limits(quota)
   end
   return ev
 end
-local function env(agent, file)
-  if claude(agent) then
-    return M.counted(agent) and vim.tbl_extend("force", { [OWN] = "off" }, agent.env or {}) or agent.env
-  end
-  if not is_pi(agent) or not file then return agent.env end
-  return vim.tbl_extend("force", {
-    PI_ACP_PI_COMMAND = WRAPPER,
-    SEPAL_PI = vim.env.SEPAL_PI or vim.env.PI_ACP_PI_COMMAND or "pi", -- a nested sepal mustn't wrap itself
-    SEPAL_LEFT = file,
-  }, agent.env or {})
-end
 
 function M.start(o)
   local emit, agent = o.on_event, o.agent
@@ -127,7 +107,9 @@ function M.start(o)
   local settle -- after a new session: called on each update until the adapter's startup ones stop
   local rpc, why
   local is_claude, is_counted = claude(agent), M.counted(agent)
-  local file, usage, quota, last_left = is_counted and vim.fn.tempname() or nil, nil, nil, nil
+  local file = is_claude and is_counted and vim.fn.tempname() or nil
+  local env = file and vim.tbl_extend("force", { [OWN] = "off" }, agent.env or {}) or agent.env
+  local usage, quota, last_left
   -- Only sepal can account for the workers it starts. Task is the old name of Claude's Agent tool. The others do nothing
   -- in a session that ends with its turn, works alone and shows no findings list: their schemas were 3200 tokens a turn (2026-12)
   local meta = is_claude and { claudeCode = { options = {
@@ -138,7 +120,7 @@ function M.start(o)
     local s = left(usage, quota)
     if not s or s == last_left then return end
     last_left = s
-    local body = is_claude and vim.json.encode({ hookSpecificOutput = { hookEventName = "PostToolBatch", additionalContext = s } }) or s
+    local body = vim.json.encode({ hookSpecificOutput = { hookEventName = "PostToolBatch", additionalContext = s } })
     pcall(vim.fn.writefile, { body }, file)
   end
   local cwd, opened, opener = o.cwd -- the session's cwd: open() gives it on a warm start (o.spawn, o.cwd nil)
@@ -222,7 +204,7 @@ function M.start(o)
       if file then os.remove(file) end
       emit({ type = "exit", code = code, stderr = stderr })
     end,
-  }, env(agent, file))
+  }, env)
   if not rpc then return nil, "could not run " .. tostring((agent.cmd or {})[1] or agent.cmd) .. ": " .. tostring(why) end
   local function session(r)
     if type(r) == "table" and r.sessionId then sid = r.sessionId end

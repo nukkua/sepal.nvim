@@ -95,6 +95,13 @@ function M.qf()
   if not e then return M.notify(why, vim.log.levels.WARN) end
   require("sepal.inbox").open(e.root)
 end
+-- :Sepal rules: what agents were told to keep in mind in this repo ("Rule: …" in a reply or a comment), to edit
+function M.rules()
+  local _, root = entries()
+  if not root then return end
+  vim.fn.mkdir(C.worktrees, "p")
+  vim.cmd.split(vim.fn.fnameescape(require("sepal.agent").rules_path(root)))
+end
 function M.weigh() require("sepal.review").weigh() end
 -- :Sepal panel: a board at the right that shows each task and what its agent is doing (a toggle)
 function M.panel()
@@ -125,11 +132,19 @@ function M.stop()
   for _, e in ipairs(entries() or {}) do if agent.running(e) then agent.stop(e); n = n + 1 end end
   if n == 0 then M.notify("no task is running") end
 end
--- :Sepal clean: drop the tasks that are over (landed, no changes, undone, stopped, interrupted, answered, swarmed)
+-- :Sepal clean: drop the tasks that are over (landed, merged, no changes, undone, stopped, interrupted, answered, swarmed);
+-- a swarm goes with its tasks, once all of them are
 function M.clean()
   local agent, list = require("sepal.agent"), {}
-  for _, e in ipairs(vim.list_slice(entries() or {}, 1)) do
-    if vim.tbl_contains({ "landed", "nochange", "undone", "stopped", "interrupted", "answered", "swarmed" }, e.status) then list[#list + 1] = e end
+  local OVER = { "landed", "merged", "nochange", "undone", "stopped", "interrupted", "answered", "swarmed" }
+  for _, trees in ipairs(require("sepal.inbox").trees(entries() or {})) do
+    for _, tree in ipairs(trees) do
+      local top = tree[1].e
+      local unlanded = top.whole and top.result and top.status == "swarmed"
+      if not unlanded and vim.iter(tree):all(function(r) return r.e and vim.tbl_contains(OVER, r.e.status) end) then
+        for _, r in ipairs(tree) do list[#list + 1] = r.e end
+      end
+    end
   end
   agent.drop_many(list)
   M.notify("dropped " .. #list .. " task" .. (#list == 1 and "" or "s"))

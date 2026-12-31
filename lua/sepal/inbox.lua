@@ -317,6 +317,7 @@ local STATUS = {
   answered = { "◆", "answered", "SepalReady" }, -- an ask
   planned = { "◇", "planned", "SepalReady" }, -- an orchestrate: its plan waits for s
   swarmed = { "⇉", "swarmed", "SepalDim" }, -- an orchestrate whose tasks were made
+  merged = { "↳", "merged", "SepalDim" }, -- a swarm's task, in the result its swarm lands as a whole
 }
 M.STATUS = STATUS
 -- why a task needs you, in a few words, and the keys that settle it, by what its why starts with
@@ -325,7 +326,8 @@ local NEEDS = {
   { "it changed existing tests", "not landed: the old tests fail", "<CR> reads its test edits · L lands it anyway · r tells it what to fix" },
   { "it overlaps your edits", "not landed: overlaps your edits", "L lands it with conflict markers · r tells it what to do" },
   { "unsaved changes in", "not landed: you have unsaved files", "save them, then L lands it" },
-  { "verify: not ok", "verify rejected a task", "<CR> reads what's wrong · v verifies again" },
+  { "it overlaps other tasks of its swarm", "not merged: overlaps its swarm", "r tells it what to do" },
+  { "verify: not ok", "verify rejected a task", "s sends each task what to fix · v verifies again" },
 }
 -- both of them for e, nil when it doesn't need you
 function M.needs(e)
@@ -333,12 +335,58 @@ function M.needs(e)
   for _, n in ipairs(NEEDS) do
     if vim.startswith(e.why or "", n[1]) then return n[2], n[3] end
   end
+  if e.whole and not e.landed then return "not landed: its check fails", "r on a task tells it what to fix · L lands it anyway" end
   if e.kind == "orchestrate" then return "landed, but its check fails", "fix it in your work tree · v verifies its tasks" end
   if e.landed and e.checked == false then return "landed, but the check now fails", "r tells it to fix it · U takes it back out" end
   if e.landed then return "landed, but not checked again", "run the check yourself · U takes it back out" end
 end
 M.LIVE = { running = true, formatting = true, checking = true } -- these spin in the inbox and the panel
-local OVER = { landed = true, nochange = true, undone = true, swarmed = true } -- nothing left to do: dimmed
+local OVER = { landed = true, nochange = true, undone = true, swarmed = true, merged = true } -- nothing left to do: dimmed
+
+-- list as its trees, newest first, in three groups: what waits for you or just ended, what's in progress, what's done. A swarm's
+-- tasks are under it in the plan's order (a swarm's in it too), all in the group of the one that needs you most.
+-- Each a list of rows { e, lead, under }: the branch before its name and before the lines below it; a task that
+-- waits for others is { wait = its plan item, lead }. A tree whose first row has news = true is only there for having just ended
+local RECENT = 600 -- s: a task that ended since then is news (its decisions are to read), after that it's history
+local GROUPS = { "to look at", "in progress", "done" }
+local GROUP = { needs = 1, failed = 1, error = 1, stopped = 1, interrupted = 1, ready = 1, planned = 1,
+  queued = 2, running = 2, formatting = 2, checking = 2 }
+function M.trees(list)
+  local agent, by, parent, out = require("sepal.agent"), {}, {}, { {}, {}, {} }
+  for _, e in ipairs(list) do by[e.id] = e end
+  for _, e in ipairs(list) do
+    for _, id in ipairs(e.swarm or {}) do if by[id] and not parent[id] then parent[id] = e end end
+  end
+  local function add(e, tree, lead, under)
+    tree[#tree + 1] = { e = e, lead = lead, under = under }
+    local group, subs = agent.asking(e) and 1 or GROUP[e.status] or 3, {}
+    for i, id in ipairs(e.swarm or {}) do
+      if id and parent[id] == e then subs[#subs + 1] = by[id]
+      elseif not id and e.plan and e.plan[i] then subs[#subs + 1] = { wait = e.plan[i] } end
+    end
+    for i, x in ipairs(subs) do
+      local last = i == #subs
+      local l = under .. (last and "└ " or "├ ")
+      if x.wait then
+        tree[#tree + 1], group = { wait = x.wait, lead = l }, math.min(group, 2)
+      else group = math.min(group, add(x, tree, l, under .. (last and "  " or "│ "))) end
+    end
+    -- its tasks are in but it didn't get to its end (a quit, a verify that failed): L or c is yours
+    if group == 3 and e.whole and e.status == "swarmed" then group = 1 end
+    return group
+  end
+  for _, e in ipairs(list) do
+    if not parent[e.id] then
+      local tree = {}
+      local group = add(e, tree, "", "")
+      if group == 3 then
+        tree[1].news = vim.iter(tree):any(function(r) return r.e and os.time() - (r.e.ended or r.e.time or os.time()) < RECENT end)
+      end
+      table.insert(out[tree[1].news and 1 or group], tree)
+    end
+  end
+  return out
+end
 local SPIN, frame, timer, ticks = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }, 1, nil, 0
 function M.spin() return SPIN[frame] end
 function M.tick() return ticks end
@@ -355,13 +403,14 @@ function M.keys(e)
   add(agent.asking(e), "a answer")
   add(not live and (ro and e.answer or not ro and e.result), ro and "<CR> read" or "<CR> diff")
   add(e.kind == "orchestrate" and e.status == "planned", "s swarm")
-  add(not live and not ro and e.result and e.status ~= "landed" and not (e.landed and e.landed.to == e.result), "L land")
+  add(e.rejected, "s send back")
+  add(not live and (not ro or e.whole) and e.result and e.status ~= "merged" and e.status ~= "landed" and not (e.landed and e.landed.to == e.result), "L land")
   add(not live and (e.status == "landed" or e.landed ~= nil), "U undo")
   add(not live and vim.tbl_contains({ "interrupted", "stopped", "error" }, e.status), "c continue")
   add(live or e.session or e.result or e.answer, "r reply")
   local chat = package.loaded["sepal.chat"]
   add(live or chat and chat.get(e.id), live and "o watch" or "o chat")
-  add(live, "x stop")
+  add(live or #agent.at_work(e) > 0, "x stop")
   return table.concat(k, "  ") .. "  g? all keys"
 end
 local row_ids = {} -- keep the inbox's row map in Lua: reading vim.b copies it on every cursor move
@@ -381,7 +430,7 @@ end
 -- an orchestrate's plan item under it: "    2. [sonnet] title"; edit the model in it (or dd it) and :w
 local PLAN = "^%s+(%d+)%.%s*%[([^%]]*)%]"
 local function plan_line(i, p)
-  return ("%d. [%s] %s%s"):format(i, p.model or "default", p.title, p.after and " (after " .. table.concat(p.after, ", ") .. ")" or "")
+  return ("%d. [%s] %s%s"):format(i, p.model or "default", p.title, (p.swarm and " (swarm)" or "") .. (p.after and " (after " .. table.concat(p.after, ", ") .. ")" or ""))
 end
 
 local function strwidth(s) return not s:find("[^\32-\126]") and #s or vim.api.nvim_strwidth(s) end
@@ -474,10 +523,11 @@ local function details(e)
     if e.status == "needs" and e.checked then d[#d + 1] = "✘ the same check with the old tests:" end -- it passed with its own
     for _, l in ipairs(vim.list_slice(vim.split(vim.trim(e.check_out), "\n"), 1, 3)) do d[#d + 1] = "│ " .. l end
   end
-  if e.status == "swarmed" then d[#d + 1] = ("→ swarmed into %d task%s, above in the inbox"):format(#(e.swarm or {}), #(e.swarm or {}) == 1 and "" or "s") end
+  for _, a in ipairs(e.rejected or {}) do d[#d + 1] = ("✘ %d: %s"):format(a[1], a[2]) end
+  if e.status == "swarmed" then d[#d + 1] = ("→ swarmed into %d task%s, under it"):format(#(e.swarm or {}), #(e.swarm or {}) == 1 and "" or "s") end
   if e.verdict and e.status == "swarmed" then d[#d + 1] = "✔ verified · <CR> reads it" end
   if e.status == "planned" or e.status == "swarmed" then
-    for i, p in ipairs(e.plan or {}) do d[#d + 1] = plan_line(i, p) end
+    for i, p in ipairs(e.plan or {}) do d[#d + 1] = plan_line(i, p) .. (e.swarm and e.swarm[i] == false and " · waiting" or "") end
   end
   for _, a in ipairs(e.assumptions or {}) do d[#d + 1] = "· " .. a end
   for _, c in ipairs(e.conflicts or {}) do d[#d + 1] = "conflict markers in " .. c end
@@ -590,17 +640,34 @@ draw = function()
   end
   mark(1, 0, #HELP, "SepalDim")
   if #list == 0 then lines[#lines + 1] = "no tasks yet: :Sepal task" end
+  local flat, titled, over = {}, {}, nil -- the tasks as listed; index -> the group that starts there (only with more than one); done's first row
+  if w then
+    local groups, used = M.trees(list), 0
+    for _, trees in ipairs(groups) do used = used + (#trees > 0 and 1 or 0) end
+    for g, trees in ipairs(groups) do
+      if used > 1 and #trees > 0 then titled[#flat + 1] = { g, ("%s (%d)"):format(GROUPS[g], #trees) } end
+      for _, tree in ipairs(trees) do
+        for _, r in ipairs(tree) do if r.e then flat[#flat + 1] = r end end
+      end
+    end
+  end
   -- every column padded to its widest value in the list, so every line is the same width
   local cols, logo_hl, wid, C = {}, {}, { 0, 0, 0, 0, 0, 0, 0, 0 }, cfg()
-  for i, e in ipairs(list) do
-    cols[i], logo_hl[i] = facts(e, now, C)
+  for i, r in ipairs(flat) do
+    cols[i], logo_hl[i] = facts(r.e, now, C)
     for c = 1, #wid do wid[c] = math.max(wid[c], strwidth(cols[i][c])) end
   end
   local new_heads = {}
-  for i, e in ipairs(list) do
+  for i, r in ipairs(flat) do
+    if titled[i] then
+      lines[#lines + 1] = titled[i][2]
+      mark(#lines, 0, #lines[#lines], "SepalTitle")
+      if titled[i][1] == 3 then over = #lines end
+    end
+    local e = r.e
     local st = STATUS[e.status] or { "?", e.status, "Normal" }
     local icon = M.LIVE[e.status] and SPIN[frame] or cfg_icon(e.status, st[1])
-    local title = ("%s %s  "):format(icon, fit(e.title or "", 40))
+    local title = ("%s %s  "):format(icon, fit(r.lead .. (e.title or ""), 40))
     local pre, f, at = title .. fit(st[2], 12) .. "  ", "", nil
     local hrow = #lines + 1
     for c = 1, #wid do
@@ -632,6 +699,7 @@ draw = function()
     end
     if #lines > hrow then fold_ranges[#fold_ranges + 1] = { hrow, #lines, e.id } end
   end
+  if over then fold_ranges[#fold_ranges + 1] = { over, #lines, "done" } end -- one closed line, its tasks' folds inside
   for row = 3, #lines do
     if not marks[row] and not plans[row] and lines[row]:sub(1, 4) == "    " then line_mark(row, "SepalDim") end
   end
@@ -686,11 +754,15 @@ draw = function()
   local pos = vim.api.nvim_win_get_cursor(w)
   local cur, off -- the task under the cursor and how far under its line: the cursor stays on it when rows move
   vim.api.nvim_win_call(w, function()
+    local level = 0 -- 1 inside done's fold
     for row, l in ipairs(vim.api.nvim_buf_get_lines(b, 0, -1, false)) do -- by its text: your edits move the rows
+      if vim.startswith(l, GROUPS[3] .. " (") and vim.fn.foldlevel(row) > 0 then
+        opened.done, level = vim.fn.foldclosed(row) == -1, 1
+      end
       local on = ids[tkey(l)]
       if on and row <= pos[1] then cur, off = vim.tbl_contains(on, row_ids[row]) and row_ids[row] or on[1], pos[1] - row end
       -- no fold (nothing under it yet, or a new window) isn't an open one
-      if on and vim.fn.foldlevel(row) > 0 then
+      if on and vim.fn.foldlevel(row) > level and not (level == 1 and not opened.done) then
         opened[vim.tbl_contains(on, row_ids[row]) and row_ids[row] or on[1]] = vim.fn.foldclosed(row) == -1
       end
     end
@@ -783,7 +855,7 @@ end
 -- :w in the inbox: a task whose line is gone is dropped, a line put twice (yyp) opens a new task
 -- with that task's text, to add to and send (an answered ask: an implement draft, see sepal.implement). Under a planned orchestrate, its plan is what its
 -- plan lines say now: the [model] in each, their order, and a deleted line drops that task. An
--- edited · decision (as many as before, some text changed) goes to the task's chat to redo
+-- edited or added · decision goes to the task's chat to redo
 local function write(b)
   local root, seen, copies = vim.b[b].sepal_inbox, {}, {}
   M.sync(root)
@@ -837,20 +909,27 @@ local function write(b)
     render()
   end)
   local notify = require("sepal").notify
+  local known = {} -- a line that is another task's (its own line went, or a copy) is no edit of this one's
+  for _, e in pairs(by) do for _, a in ipairs(e.assumptions or {}) do known[a] = true end end
   for id, got in pairs(decs) do
     local e, was = by[id], by[id] and by[id].assumptions or {}
+    local new = vim.tbl_filter(function(d) return not known[d] and vim.trim(d) ~= "" end, got)
+    local old = vim.tbl_filter(function(a) return not vim.tbl_contains(got, a) end, was)
     local msg = {}
-    if e and #got == #was then -- one deleted or added: the counts differ, nothing to redo
+    if #got == #was then
       for i, a in ipairs(was) do
-        if got[i] ~= a then msg[#msg + 1] = ("- was: %s\n  now: %s"):format(a, got[i]) end
+        if got[i] ~= a and vim.tbl_contains(new, got[i]) then msg[#msg + 1] = ("- was: %s\n  now: %s"):format(a, got[i]) end
       end
+    elseif #new > 0 then -- which one became which can't be told
+      for _, a in ipairs(old) do msg[#msg + 1] = "- no longer: " .. a end
+      for _, d in ipairs(new) do msg[#msg + 1] = "- now: " .. d end
+    elseif e and #old > 0 then notify(e.title .. ": a deleted · line sends nothing: edit it to say what you want instead, or r")
     end
-    if #msg > 0 then
-      if agent.running(e) then notify(e.title .. ": it's running, x first")
-      elseif not e.session then notify(e.title .. ": no chat to continue")
-      elseif vim.tbl_contains({ "ready", "landed", "failed", "needs", "stopped" }, e.status) then
-        e.assumptions = got
-        agent.continue(e, "Change these decisions, keep everything else:\n" .. table.concat(msg, "\n"))
+    if e and #msg > 0 then
+      if e.kind and e.status ~= "planned" then notify(e.title .. ": not sent, edit its tasks' decisions or r")
+      elseif agent.feedback(e, "Change these decisions, keep everything else:\n" .. table.concat(msg, "\n")) then
+        e.assumptions = vim.tbl_filter(function(d) return not known[d] or vim.tbl_contains(was, d) end, got)
+        save(root)
       end
     end
   end
@@ -913,6 +992,30 @@ local function pick_model()
   end)
 end
 
+-- the keys that act on a task, in b (the inbox, the panel); current() is the one under its cursor
+function M.actions(b, current)
+  local agent = require("sepal.agent")
+  local function map(key, f, desc)
+    vim.keymap.set("n", key, function()
+      local e = current()
+      if e then M.sync(e.root); e = M.find(e.root, e.id) end -- another nvim may have it by now
+      if e then f(e) end
+    end, { buffer = b, desc = desc, nowait = true })
+  end
+  map("<CR>", require("sepal.review").show, "Show what the task changed")
+  map("L", agent.land, "Land it in your work tree (a swarm: all of it)")
+  map("U", agent.undo, "Take a landed task (a swarm: all of it) back out") -- u is vim's undo: the buffer is edited
+  map("B", agent.branch, "Make a branch of its result")
+  map("r", agent.reply, "Reply: the agent continues this task")
+  map("c", agent.resume, "Continue a task that was cut short (quit, stopped, crashed)")
+  map("o", agent.open, "Watch the agent or open the task's chat")
+  map("x", agent.stop, "Stop it (a swarm: all its tasks)")
+  map("a", agent.answer, "Answer what the agent asks permission for")
+  map("s", agent.swarm, "Swarm a plan into its tasks, or send back what verify rejected")
+  map("S", agent.split, "Split a feat into a swarm")
+  map("v", agent.verify, "Verify a ready or landed task, or a swarm's tasks")
+end
+
 function M.open(root)
   local b = buf()
   if not b then
@@ -924,26 +1027,8 @@ function M.open(root)
     vim.api.nvim_buf_set_name(b, "sepal://inbox")
     vim.api.nvim_create_autocmd("BufWriteCmd", { buffer = b, callback = function() write(b) end })
     vim.api.nvim_create_autocmd({ "CursorMoved", "TextChanged" }, { buffer = b, callback = function() keys_hint(b, vim.api.nvim_get_current_win()) end })
-    local agent = require("sepal.agent")
-    local function on(f)
-      return function()
-        local e = M.current()
-        if e then M.sync(e.root); e = M.find(e.root, e.id) end -- another nvim may have it by now
-        if e then f(e) end
-      end
-    end
+    M.actions(b, M.current)
     local o = function(desc) return { buffer = b, desc = desc, nowait = true } end
-    vim.keymap.set("n", "<CR>", on(require("sepal.review").show), o("Show what the task changed"))
-    vim.keymap.set("n", "L", on(agent.land), o("Land it in your work tree"))
-    vim.keymap.set("n", "U", on(agent.undo), o("Take a landed task back out")) -- u is vim's undo: the buffer is edited
-    vim.keymap.set("n", "B", on(agent.branch), o("Make a branch of its result"))
-    vim.keymap.set("n", "r", on(agent.reply), o("Reply: the agent continues this task"))
-    vim.keymap.set("n", "c", on(agent.resume), o("Continue a task that was cut short (quit, stopped, crashed)"))
-    vim.keymap.set("n", "o", on(agent.open), o("Watch the agent or open the task's chat"))
-    vim.keymap.set("n", "x", on(agent.stop), o("Stop it"))
-    vim.keymap.set("n", "a", on(agent.answer), o("Answer what the agent asks permission for"))
-    vim.keymap.set("n", "s", on(agent.swarm), o("Swarm a plan into its tasks"))
-    vim.keymap.set("n", "v", on(agent.verify), o("Verify a ready or landed task, or a swarm's tasks"))
     vim.keymap.set("n", "m", pick_model, o("Pick the model of the task's next run"))
     vim.keymap.set("n", "C", function() require("sepal").clean() end, o("Drop the tasks that are over"))
     vim.keymap.set("n", "q", function() require("sepal").close() end, o("Close the inbox"))
@@ -954,21 +1039,36 @@ function M.open(root)
       l[#l + 1] = "It's a buffer: yyp copies a task, :w applies your edits, u undoes them, za folds"
       vim.api.nvim_echo({ { table.concat(l, "\n") } }, false, {})
     end, o("Show every key"))
-    -- on a task's line, also the lines under it (open fold or not): left alone, :w reads them as the task's above
+    -- on a task's line, also the lines under it (open fold or not): left alone, :w reads them as the task's above.
+    -- A swarm's tasks are under it
     vim.keymap.set("n", "dd", function()
       local row = vim.api.nvim_win_get_cursor(0)[1]
       if not head(b, row) then return vim.cmd("normal! " .. vim.v.count1 .. "dd") end
-      local last = row
-      for _, l in ipairs(vim.api.nvim_buf_get_lines(b, row, -1, false)) do
-        if l:sub(1, 4) ~= "    " then break end
+      local last, own = row, {}
+      local e = M.current()
+      for _, trees in ipairs(e and M.trees(M.list(vim.b[b].sepal_inbox)) or {}) do
+        for _, tree in ipairs(trees) do
+          local depth -- of e, while its own rows go by
+          for _, r in ipairs(tree) do
+            if depth and #r.lead <= depth then depth = nil end
+            if depth and r.e then own[r.e.id] = true end
+            if r.e == e then depth = #r.lead end
+          end
+        end
+      end
+      for i, l in ipairs(vim.api.nvim_buf_get_lines(b, row, -1, false)) do
+        if l:sub(1, 4) ~= "    " and not vim.iter(head(b, row + i) or {}):any(function(id) return own[id] end) then break end
         last = last + 1
       end
       vim.cmd(("%d,%ddelete"):format(row, last))
-    end, o("Drop the task and the lines under it, on :w"))
+    end, o("Drop the task and what is under it, on :w"))
   end
   vim.b[b].sepal_inbox = root
   local w = vim.fn.bufwinid(b)
-  if w == -1 then w = vim.api.nvim_open_win(b, true, { split = "below", win = -1, height = 12 }) end
+  if w == -1 then
+    w = vim.api.nvim_open_win(b, true, { split = "below", win = -1, height = 12 })
+    opened.done = nil -- what's done starts out of the way each time
+  end
   vim.api.nvim_set_current_win(w)
   vim.wo[w].wrap, vim.wo[w].cursorline = false, true
   vim.wo[w].foldmethod, vim.wo[w].foldenable, vim.wo[w].foldtext = "manual", true, "" -- foldtext "": a closed task shows as its own line
@@ -976,7 +1076,7 @@ function M.open(root)
   vim.wo[w].number, vim.wo[w].relativenumber, vim.wo[w].signcolumn, vim.wo[w].foldcolumn = false, false, "no", "0"
   vim.wo[w].fillchars, vim.wo[w].winhighlight = "fold: ,eob: ", "Folded:SepalInboxFolded"
   render()
-  if vim.api.nvim_buf_line_count(b) >= 3 then vim.api.nvim_win_set_cursor(w, { 3, 0 }) end
+  if vim.api.nvim_buf_line_count(b) >= 3 then vim.api.nvim_win_set_cursor(w, { heads[4] and not heads[3] and 4 or 3, 0 }) end -- the first task, not its group's title
   vim.fn.winrestview({ topline = 1 }) -- keep the key help in view
 end
 

@@ -50,9 +50,9 @@ function M.read_result(wt)
   return summary, decisions, vim.trim(s)
 end
 
--- plan.json: { { title, model, task, after } } as sepal.agent.plan makes them, or nil, why. context:
+-- plan.json: { { title, model, task, after, swarm } } as sepal.agent.plan makes them, or nil, why. context:
 -- the lines the planner read, as a Context section a feat's notes say to start from. after:
--- the earlier tasks (their numbers) it starts after, a later or unknown one is dropped: no cycles
+-- the earlier tasks (their numbers) it starts after, a later or unknown one is dropped: no cycles. swarm: it's planned and swarmed itself
 function M.read_plan(wt)
   local s = read(path(wt, "plan.json"))
   if not s then return nil end
@@ -84,7 +84,7 @@ function M.read_plan(wt)
     local title = type(x.title) == "string" and vim.trim(x.title) ~= "" and vim.trim(x.title) or vim.trim(x.goal)
     local after = vim.tbl_filter(function(k) return type(k) == "number" and k >= 1 and k < i and k % 1 == 0 end, type(x.after) == "table" and x.after or {})
     out[i] = { title = title, model = M.model_of(type(x.model) == "string" and x.model or nil), task = table.concat(task, "\n"),
-      after = #after > 0 and after or nil }
+      after = #after > 0 and after or nil, swarm = x.swarm == true or nil }
   end
   return out
 end
@@ -112,19 +112,41 @@ end
 -- verdict.json, as text for the inbox: "1. ok" / "2. ✘ <what to ask of it>", and the numbers of the
 -- tasks it doesn't pass (only a literal true does), nil when it passes all
 function M.read_verdict(wt)
-  local s = read(path(wt, "verdict.json"))
-  local ok, t = pcall(vim.json.decode, s or "", { luanil = { object = true, array = true } })
-  if not ok or type(t) ~= "table" or type(t.tasks) ~= "table" then return nil end
   local out, bad = {}, {}
-  for i, x in ipairs(t.tasks) do
-    if type(x) == "table" then
-      local ok_, id = x.ok == true, tostring(x.id or i)
-      out[#out + 1] = ("%s. %s"):format(id, ok_ and "ok" or "✘ " .. tostring(x.ask or "not ok"))
-      if not ok_ then bad[#bad + 1] = id end
-    end
+  for _, x in ipairs(M.verdicts(wt)) do
+    out[#out + 1] = ("%s. %s"):format(x.id, x.ok and "ok" or "✘ " .. x.ask)
+    if not x.ok then bad[#bad + 1] = x.id end
   end
   if #out == 0 then return nil end
   return table.concat(out, "\n"), #bad > 0 and bad or nil
+end
+-- each task in it: { id, ok, ask, n (its number in the plan) }
+function M.verdicts(wt)
+  local ok, t = pcall(vim.json.decode, read(path(wt, "verdict.json")) or "", { luanil = { object = true, array = true } })
+  local out = {}
+  for i, x in ipairs(ok and type(t) == "table" and type(t.tasks) == "table" and t.tasks or {}) do
+    if type(x) == "table" then
+      out[#out + 1] = { id = tostring(x.id or i), n = tonumber(x.id) or i, ok = x.ok == true, ask = tostring(x.ask or "not ok") }
+    end
+  end
+  return out
+end
+
+-- the rules of root: what you told an agent in a "Rule: …" line (session.feedback), in every later task's notes.
+-- A markdown list you can edit (:Sepal rules), beside the inbox and not in your repo
+function M.rules_path(root) return vim.fs.joinpath(sepal().config().worktrees, require("sepal.inbox").key(root) .. ".rules.md") end
+local function rules(root)
+  return vim.tbl_filter(function(l) return vim.trim(l) ~= "" end, vim.split(root and read(M.rules_path(root)) or "", "\n"))
+end
+-- false: it's there already, or it couldn't be written
+function M.add_rule(root, rule)
+  if vim.tbl_contains(rules(root), "- " .. rule) then return false end
+  vim.fn.mkdir(sepal().config().worktrees, "p")
+  local f, err = io.open(M.rules_path(root), "a")
+  if not f then sepal().notify("could not keep the rule: " .. err, vim.log.levels.ERROR); return false end
+  f:write("- " .. rule .. "\n")
+  f:close()
+  return true
 end
 
 local SOLO = "Work alone. Do not launch subagents."
@@ -156,6 +178,8 @@ end
 function M.notes(e, again)
   if again then return "\n---\n(from sepal: same rules as before, and end the same way)" end
   local ln = left_note(e)
+  local kept = rules(e.root)
+  if #kept > 0 then kept = { "- The user's rules, from earlier tasks (follow them):\n  " .. table.concat(kept, "\n  ") } end
   if e.kind == "ask" then
     local n = { "", "---", "How to answer this (from sepal, not part of the question):",
       "- " .. SOLO .. " A question, not a change: answer from the code as it is now. Don't edit files or ask to.",
@@ -163,7 +187,7 @@ function M.notes(e, again)
       "- Then, if code answers it, the places to read, in order, exactly as:",
       "Places:\n- path:line what happens there" }
     if ln then n[#n + 1] = "- " .. ln end
-    return table.concat(n, "\n")
+    return table.concat(vim.list_extend(n, kept), "\n")
   end
   if e.kind == "orchestrate" then
     local models = sepal().plan_models()
@@ -172,6 +196,10 @@ function M.notes(e, again)
         .. " (each task's agent reads its own details). Plan as tasks for other agents: each runs alone in its own git"
         .. " worktree, in parallel, blind to the others' changes, so each must stand on its own." }
     if ln then n[#n + 1] = "- " .. ln end
+    if not e.nested then
+      n[#n + 1] = "- Too big for one agent: \"swarm\": true (or \"Swarm: yes\") splits it again."
+    end
+    vim.list_extend(n, kept)
     vim.list_extend(n, {
       "- As few tasks as the work needs, separable ones: split only into independent parts (other files or areas) that"
         .. " run side by side. Try hard to keep them separable: give one task both halves of a change rather than chaining"
@@ -196,6 +224,7 @@ function M.notes(e, again)
     "- Match the codebase: its structure, conventions and comment density. The smallest change that fully does the task:"
       .. " no option or abstraction nobody asked for. Other work you notice: list it at the end, leave it alone." }
   n[#n + 1] = M.notes_for()
+  vim.list_extend(n, kept)
   if e.format then n[#n + 1] = ("- sepal runs `%s` on the files you changed when you end: don't format them yourself."):format(e.format) end
   if e.check then n[#n + 1] = ("- Done when `%s` passes. sepal runs it when you end and sends you its failures:"
     .. " don't run it yourself; try your change with the narrowest test of it at most."):format(e.check)
@@ -251,9 +280,9 @@ function M.model_of(s)
   return s ~= "" and s:lower() ~= "default" and s or nil
 end
 
--- the "Plan:" list at the end of an orchestrate's reply, in order: { { title, model, task, after } }.
+-- the "Plan:" list at the end of an orchestrate's reply, in order: { { title, model, task, after, swarm } }.
 -- An item is "1. [model] title" (or "- [model] title"), the lines indented under it are its task;
--- an "After: 1, 2" line among them is its after (earlier tasks only, like read_plan)
+-- an "After: 1, 2" line among them is its after (earlier tasks only, like read_plan), a "Swarm: yes" one its swarm
 function M.plan(reply)
   if type(reply) ~= "string" then return {} end
   local lines, at = vim.split(reply, "\n"), nil
@@ -274,13 +303,14 @@ function M.plan(reply)
   local n = 0
   return vim.tbl_map(function(it)
     n = n + 1
-    local after = {}
+    local after, nested = {}, nil
     it.body = vim.tbl_filter(function(l)
       local a = l:match("^%s*After:%s*(.-)%s*$")
       for k in (a or ""):gmatch("%d+") do
         k = tonumber(k)
         if k < n and not vim.tbl_contains(after, k) then after[#after + 1] = k end
       end
+      if l:match("^%s*Swarm:%s*yes") then nested = true; return false end
       return not a
     end, it.body)
     while #it.body > 0 and vim.trim(it.body[#it.body]) == "" do it.body[#it.body] = nil end
@@ -293,7 +323,7 @@ function M.plan(reply)
     local task = table.concat(body, "\n")
     if not task:match("^%s*Goal:") and not task:match("\n%s*Goal:") then task = "Goal: " .. it.title .. (task ~= "" and "\n" .. task or "") end
     return { title = it.title ~= "" and it.title or (first(task:gsub("^%s*Goal:%s*", ""), 40) or "task"), model = it.model, task = task,
-      after = #after > 0 and after or nil }
+      after = #after > 0 and after or nil, swarm = nested }
   end, items)
 end
 

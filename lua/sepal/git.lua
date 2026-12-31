@@ -160,7 +160,7 @@ function M.result(_, wt, base, ref, exclude, on_done)
   script_bg(wt, RESULT, vim.list_extend({ base or "", ref }, exclude or {}), on_done)
 end
 
--- $1: wt, $2: base, $3: ref, then (from, to) pairs of landed tasks to fold onto base
+-- $1: wt (empty: none), $2: base, $3: ref, then (from, to) pairs of tasks' changes to fold onto base
 local REBASE_BASE = [[
 wt=$1 base=$2 ref=$3; shift 3
 parent=$(git rev-parse -q --verify "$base^")
@@ -178,11 +178,11 @@ if [ "$cur" != "$base" ]; then
   cur=$(git commit-tree "$cur^{tree}" -m sepal ${parent:+-p "$parent"}) || exit 1
 fi
 git update-ref "$ref" "$cur" || exit 1
-git -C "$wt" reset -q "$cur" || exit 1
+[ -z "$wt" ] || git -C "$wt" reset -q "$cur" || exit 1
 echo "$cur"]]
 
 -- fold landed (from, to) deltas onto base into a commit at ref (keeping base's parent for
--- branch_bg) and move wt's HEAD/index to it without touching wt's files; to cb(commit or nil)
+-- branch_bg) and move wt's HEAD/index ("": no worktree) to it without touching wt's files; to cb(commit or nil)
 function M.rebase_base_bg(root, wt, base, ref, deltas, cb)
   local args = { wt, base, ref }
   for _, d in ipairs(deltas) do

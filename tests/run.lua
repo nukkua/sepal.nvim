@@ -4103,6 +4103,268 @@ test("with models.verify a landed swarm is verified by itself: a rejected task n
   clean()
 end)
 
+test("a swarm sent to wait lands as a whole: its tasks go on from each other's, L and U take all of it, a reply replaces its part", function()
+  clean(); reset()
+  local e = agent._entry("Goal: b then c", work, "manual", "orchestrate")
+  e.status, e.check = "planned", "test -f b.txt && test -f c.txt"
+  e.plan = { { title = "add b", task = "Goal: add b\nDone when: test -f b.txt" },
+    { title = "add c", task = "Goal: add c\nDone when: test -f b.txt", after = { 1 } } }
+  vim.env.SEPAL_EDIT = [[if [ -f b.txt ]; then echo c > c.txt; else echo b > b.txt; fi]]
+  local got = msgs(notified(function() agent.swarm(e); idle() end))
+  assert(vim.tbl_contains(got, "swarm: b then c · add b merged, 1 task started"), vim.inspect(got))
+  local b, c = inbox.find(work, e.swarm[1]), inbox.find(work, e.swarm[2])
+  eq({ e.status, e.checked, e.stat.files, b.status, c.status }, { "ready", true, 2, "merged", "merged" })
+  eq({ file("b.txt"), file("c.txt") }, {}) -- nothing landed while the plan went on
+  notified(function() agent.land(e); idle() end)
+  eq({ e.status, file("b.txt"), file("c.txt") }, { "landed", "b\n", "c\n" })
+  notified(function() agent.undo(e); idle() end)
+  eq({ e.status, file("b.txt"), file("c.txt") }, { "undone" })
+  vim.env.SEPAL_FIX = "echo B > b.txt"
+  notified(function() agent.feedback(b, "shout it"); idle() end)
+  eq({ e.status, b.status, #e.parts }, { "ready", "merged", 2 })
+  notified(function() agent.land(e); idle() end)
+  eq({ file("b.txt"), file("c.txt") }, { "B\n", "c\n" })
+  notified(function() agent.branch(e) end)
+  assert(vim.wait(10000, function() return sh("git rev-parse -q --verify sepal/" .. e.id).code == 0 end, 20), "no branch")
+  eq(sh("git show sepal/" .. e.id .. ":b.txt").stdout, "B\n")
+  eq(sh("git rev-parse sepal/" .. e.id .. "^").stdout, sh("git rev-parse HEAD").stdout)
+end)
+
+test("a swarm's tasks that overlap in its result: the later one is redone on the other's", function()
+  clean(); reset()
+  local e = agent._entry("Goal: clash", work, "manual", "orchestrate")
+  e.status, e.check, e.plan = "planned", nil, { { title = "one", task = "Goal: one" }, { title = "two", task = "Goal: two" } }
+  vim.env.SEPAL_EDIT = [[basename "$PWD" > a.txt]]
+  vim.env.SEPAL_FIX = "echo both >> a.txt"
+  notified(function() agent.swarm(e); idle() end)
+  eq({ e.status, #e.parts }, { "ready", 2 })
+  assert(prompts():find("conflicts with what other tasks of your swarm changed", 1, true), prompts())
+  notified(function() agent.land(e); idle() end)
+  assert(file("a.txt"):match("^%d+%-%d+%-%x+\nboth\n$"), file("a.txt"))
+end)
+
+test("a swarm whose tasks landed one by one: U takes all of it out, L puts it back, B is one branch, dd drops it whole", function()
+  clean(); reset()
+  local e = agent._entry("Goal: two files", work, "auto", "orchestrate")
+  e.status, e.check, e.plan = "planned", nil, { { title = "one", task = "Goal: one" }, { title = "two", task = "Goal: two" } }
+  vim.env.SEPAL_EDIT = [[mkdir -p out && touch "out/$(basename "$PWD")"]]
+  notified(function() agent.swarm(e); idle() end)
+  local function out() return #vim.fn.glob(work .. "/out/*", false, true) end
+  eq({ e.status, out() }, { "swarmed", 2 })
+  notified(function() agent.undo(e); idle() end)
+  eq({ e.status, out() }, { "undone", 0 })
+  notified(function() agent.land(e); idle() end)
+  eq({ e.status, out() }, { "swarmed", 2 })
+  notified(function() agent.branch(e) end)
+  assert(vim.wait(10000, function() return sh("git rev-parse -q --verify sepal/" .. e.id).code == 0 end, 20), "no branch")
+  eq(#vim.split(vim.trim(sh("git ls-tree --name-only sepal/" .. e.id .. " out/").stdout), "\n"), 2)
+  inbox.add({ id = "other", root = work, title = "other", task = "other", status = "landed", time = 1 })
+  inbox.open(work)
+  vim.api.nvim_win_set_cursor(0, { 4, 0 })
+  eq(inbox.current().id, e.id)
+  vim.cmd("normal dd")
+  vim.cmd("write")
+  eq(vim.tbl_map(function(x) return x.id end, inbox.list(work)), { "other" })
+  vim.cmd("close")
+end)
+
+test("a plan's task can be a swarm: it plans and runs its own tasks and comes back as one", function()
+  clean(); reset()
+  local reply = vim.fs.joinpath(T, "nested.txt")
+  put(reply, "Plan:\n1. [default] Add b\n   Goal: add b\n2. [default] Add c\n   Goal: add c\n   After: 1\n   Swarm: yes")
+  eq(vim.tbl_map(function(p) return p.swarm or false end, agent.plan(read(reply))), { false, true })
+  local e = agent._entry("Goal: nested", work, "manual", "orchestrate")
+  e.status, e.check, e.plan = "planned", nil, { { title = "big", task = "Goal: big", swarm = true }, { title = "last", task = "Goal: last", after = { 1 } } }
+  vim.env.SEPAL_REPLY, vim.env.SEPAL_EDIT = reply, [[touch "$(basename "$PWD").new"]]
+  notified(function() agent.swarm(e); idle() end)
+  local big = inbox.find(work, e.swarm[1])
+  eq({ e.status, big.kind, big.status, #big.swarm, e.stat.files }, { "ready", "orchestrate", "merged", 2, 3 })
+  eq(inbox.find(work, big.swarm[2]).kind, nil) -- one level by itself
+  inbox.open(work)
+  local names = {}
+  for _, l in ipairs(vim.api.nvim_buf_get_lines(0, 2, -1, false)) do if l:sub(1, 1) ~= " " then names[#names + 1] = vim.trim(l:match("^%S+ (.-)  ")) end end
+  eq(names, { "nested", "├ big", "│ ├ add b", "│ └ add c", "└ last" })
+  vim.cmd("close")
+  -- in one that lands by itself, it does too, as a whole
+  clean()
+  local a = agent._entry("Goal: auto", work, "auto", "orchestrate")
+  a.status, a.check, a.plan = "planned", nil, vim.deepcopy(e.plan)
+  notified(function() agent.swarm(a); idle() end)
+  local sub, last = inbox.find(work, a.swarm[1]), inbox.find(work, a.swarm[2])
+  eq({ a.status, a.whole, sub.status, sub.whole, last.status }, { "swarmed", nil, "landed", true, "landed" })
+  eq(#vim.fn.glob(work .. "/*.new", false, true), 3)
+end)
+
+test("c on a swarm a quit cut short: its tasks go on, then those after them, and it's checked", function()
+  clean(); reset()
+  local e = agent._entry("Goal: cut", work, "manual", "orchestrate")
+  e.status, e.check = "planned", "test -f b.txt && test -f c.txt"
+  e.plan = { { title = "add b", task = "Goal: add b\nDone when: true" }, { title = "add c", task = "Goal: add c\nDone when: true", after = { 1 } } }
+  vim.env.SEPAL_HOLD, vim.env.SEPAL_EDIT = "1", [[if [ -f b.txt ]; then echo c > c.txt; else echo b > b.txt; fi]]
+  notified(function()
+    agent.swarm(e)
+    assert(vim.wait(10000, function() local b = e.swarm and e.swarm[1] and inbox.find(work, e.swarm[1]); return b and b.activity end, 10))
+    agent.stop(e) -- x on the swarm stops its tasks
+    idle()
+  end)
+  eq({ inbox.find(work, e.swarm[1]).status, e.swarm[2] }, { "stopped", false })
+  inbox._t.reset() -- as after a restart
+  e = inbox.find(work, e.id)
+  vim.env.SEPAL_HOLD, vim.env.SEPAL_FIX = nil, vim.env.SEPAL_EDIT
+  notified(function() agent.resume(e); idle() end)
+  eq({ e.status, e.checked, #e.parts }, { "ready", true, 2 })
+  e.status, e.in_check = "interrupted", true -- cut short in its own check
+  notified(function() agent.resume(e); idle() end)
+  eq({ e.status, e.checked }, { "ready", true })
+end)
+
+test("S splits a running feat into a swarm that goes on from what it did", function()
+  clean(); reset()
+  local reply = vim.fs.joinpath(T, "split.txt")
+  put(reply, "Plan:\n1. [default] Rest\n   Goal: the rest")
+  vim.env.SEPAL_EDIT = "echo half > half.txt"
+  run({ "Goal: too big" }, "<c-c><c-w>")
+  local e = newest()
+  vim.env.SEPAL_HOLD = "1"
+  notified(function()
+    agent.feedback(e, "go on")
+    assert(vim.wait(10000, function() return e.activity ~= nil end, 10))
+    vim.env.SEPAL_HOLD, vim.env.SEPAL_REPLY, vim.env.SEPAL_EDIT = nil, reply, "test -f half.txt && echo rest > rest.txt"
+    agent.split(e)
+    assert(vim.wait(10000, function() return e.kind == "orchestrate" end, 10), "never split")
+    idle()
+    agent.land(e)
+    idle()
+  end)
+  eq({ e.status, #e.swarm, file("half.txt"), file("rest.txt") }, { "landed", 1, "half\n", "rest\n" })
+  assert(prompts():find("Plan only what's left", 1, true), prompts())
+end)
+
+test("s on a swarm a verify rejected sends each task what it asked", function()
+  clean(); reset()
+  local e = agent._entry("Goal: two files", work, "auto", "orchestrate")
+  e.status, e.check, e.verify_model = "planned", nil, "haiku"
+  e.plan = { { title = "one", task = "Goal: one" }, { title = "two", task = "Goal: two" } }
+  vim.env.SEPAL_EDIT = [[echo x > "$(basename "$PWD").txt"]]
+  vim.env.SEPAL_ACP_VERDICT = '{"tasks":[{"id":1,"ok":true},{"id":2,"ok":false,"ask":"redo it"}]}'
+  notified(function() agent.swarm(e); idle() end)
+  eq({ e.status, e.rejected }, { "needs", { { 2, "redo it" } } })
+  reset()
+  vim.env.SEPAL_FIX = [[echo y > "$(basename "$PWD").txt"]]
+  vim.env.SEPAL_ACP_VERDICT = '{"tasks":[{"id":1,"ok":true},{"id":2,"ok":true}]}'
+  notified(function() agent.swarm(e); idle() end)
+  assert(prompts():find("asks this of it:\nredo it", 1, true), prompts())
+  eq({ file(e.swarm[1] .. ".txt"), file(e.swarm[2] .. ".txt") }, { "x\n", "y\n" })
+  eq({ e.status, e.why, e.rejected }, { "swarmed" }) -- verified again once it landed
+end)
+
+test("a Rule: line in a reply is kept for every later task of the repo", function()
+  clean(); reset()
+  vim.env.SEPAL_EDIT = "echo x > a.txt"
+  run({ "Goal: first" })
+  local path = agent.rules_path(work)
+  local got = msgs(notified(function() agent.feedback(newest(), "shorter\nRule: no new deps"); idle() end))
+  assert(vim.tbl_contains(got, "rule kept for every later task: no new deps · :Sepal rules edits them"), vim.inspect(got))
+  reset()
+  run({ "Goal: second" })
+  local p, kept = prompts(), read(path)
+  os.remove(path)
+  eq(kept, "- no new deps\n")
+  assert(p:find("The user's rules, from earlier tasks (follow them):\n  - no new deps\n", 1, true), p)
+end)
+
+test("the inbox groups what waits for you, what's in progress and what's done, folded", function()
+  clean(); reset()
+  for _, s in ipairs({ "ready", "landed", "queued", "answered" }) do
+    inbox.add({ id = "group-" .. s, root = work, title = s, task = s, status = s, assumptions = { "of " .. s }, time = os.time() - 3600 })
+  end
+  inbox.open(work)
+  local names = {}
+  for _, l in ipairs(vim.api.nvim_buf_get_lines(0, 2, -1, false)) do
+    if l:sub(1, 1) ~= " " then names[#names + 1] = l:match("^[%a ]+%(%d%)") or l:match("^%S+ (%S+)") end
+  end
+  eq(names, { "to look at (1)", "ready", "in progress (1)", "queued", "done (2)", "answered", "landed" })
+  eq(inbox.current().title, "ready")
+  local over = vim.fn.search("^done (")
+  eq({ vim.fn.foldclosed(over), vim.fn.foldclosedend(over) }, { over, vim.fn.line("$") })
+  vim.cmd("normal! zo")
+  inbox.add({ id = "group-new", root = work, title = "new", task = "new", status = "ready" }) -- the rows move: it stays open
+  over = vim.fn.search("^done (")
+  eq({ vim.fn.foldclosed(over), vim.fn.foldclosed(over + 1) }, { -1, over + 1 })
+  vim.cmd("close")
+end)
+
+test("an edited · with another number of them is sent, a deleted one alone says it isn't", function()
+  clean(); reset()
+  vim.env.SEPAL_EDIT = "echo x > a.txt"
+  run({ "Goal: decide" })
+  local function edit(cmd)
+    reset()
+    vim.cmd("Sepal inbox")
+    vim.cmd("normal! zR")
+    vim.cmd(cmd)
+    local got = msgs(notified(function() vim.cmd("write"); idle() end))
+    vim.cmd("close")
+    return got
+  end
+  eq(edit("g/· no new deps/delete"), { "decide: a deleted · line sends nothing: edit it to say what you want instead, or r" })
+  eq(prompts(), "")
+  edit([[%s/· no new deps/· one new dep\r    · it is small/]])
+  assert(prompts():find("- no longer: no new deps\n- now: one new dep\n- now: it is small", 1, true), prompts())
+end)
+
+test("a task that ended a while ago leaves the panel; a just ended one is still there, below what's alive", function()
+  clean(); reset()
+  local e = { id = "over-old", root = work, title = "over", task = "over", status = "landed", time = os.time() }
+  inbox.add(e)
+  inbox.add({ id = "over-run", root = work, title = "alive", task = "alive", status = "queued", time = os.time() - 5 })
+  vim.cmd("Sepal panel")
+  local function text() return table.concat(vim.api.nvim_buf_get_lines(vim.fn.bufnr("sepal://panel"), 0, -1, false), "\n") end
+  assert(text():find("alive.*over"), text())
+  e.time = os.time() - 3600
+  inbox.changed(e)
+  assert(text():find("alive", 1, true) and not text():find("over", 1, true), text())
+  agent.drop(inbox.find(work, "over-run"))
+  assert(text():find("nothing waits for you", 1, true), text())
+  vim.cmd("Sepal panel")
+end)
+
+test("the panel's tree: a swarm that needs you keeps its tasks, those that wait and a swarm's in it", function()
+  clean(); reset()
+  inbox.batch(function()
+    inbox.add({ id = "deep", root = work, title = "deeper", task = "Goal: deeper", status = "failed" })
+    inbox.add({ id = "sub", root = work, title = "one", task = "Goal: one", status = "swarmed", kind = "orchestrate", swarm = { "deep" } })
+    inbox.add({ id = "boss", root = work, title = "plan", task = "Goal: plan", status = "needs", kind = "orchestrate",
+      why = "verify: not ok: task 1", swarm = { "sub", false }, plan = { { title = "one" }, { title = "later", after = { 1 } } } })
+  end)
+  vim.cmd("Sepal panel")
+  local text = table.concat(vim.api.nvim_buf_get_lines(vim.fn.bufnr("sepal://panel"), 0, -1, false), "\n")
+  vim.cmd("Sepal panel")
+  assert(text:find("   │ └ ✘ [^\n]*check failed\n[^\n]*deeper"), text)
+  assert(text:find("   └ … later after 1", 1, true), text)
+  eq(inbox.needs({ status = "needs", why = "it overlaps other tasks of its swarm" }), "not merged: overlaps its swarm")
+  eq(inbox.needs({ status = "needs", why = "`x` fails", kind = "orchestrate", whole = true }), "not landed: its check fails")
+end)
+
+test("gc on a selection opens a buffer for a longer comment; gC sends it without a session too", function()
+  clean(); reset()
+  vim.env.SEPAL_EDIT = [[printf 'manual\nmore\n' > a.txt]]
+  run({ "Goal: commented" })
+  local e = newest()
+  reset()
+  require("sepal.review").show(e)
+  e.session = nil -- its chat is gone: the comments still go
+  local from = vim.api.nvim_get_current_win()
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  vim.api.nvim_feedkeys("Vjgc", "x", false)
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "say more", "and why" })
+  vim.api.nvim_feedkeys(vim.keycode("<c-c><c-c>"), "x", false)
+  eq(vim.api.nvim_get_current_win(), from)
+  notified(function() vim.api.nvim_feedkeys("gC", "x", false); idle() end)
+  assert(prompts():find("Goal: commented", 1, true), prompts()) -- a new session: the task again
+  assert(prompts():find("address each one:\n- a.txt:1-2: say more\n  and why\n", 1, true), prompts())
+end)
+
 test("format runs on the files a turn changed, not on those that weren't formatted before, and its work lands", function()
   clean(); reset()
   -- a "formatter": upper case. OLD.txt was formatted before the task, a.txt wasn't

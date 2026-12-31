@@ -62,7 +62,8 @@ end
 -- the after window's location list (]q [q or ]l [l next file, ]c next change, gf the file in your
 -- work tree). An ask's answer with its places, an orchestrate's reply with its plan
 function M.show(e)
-  local ro = e.kind == "ask" or e.kind == "orchestrate" -- read-only: an answer, no diff
+  -- read-only: an answer, no diff; a swarm that lands as a whole has one once a task is in it
+  local ro = e.kind == "ask" or e.kind == "orchestrate" and not (e.whole and e.result)
   if ro and not (e.answer or e.verdict) then return notify("no answer yet") end
   if not ro and not e.result then return notify("no changes yet") end
   if ro then
@@ -111,32 +112,55 @@ function M.show(e)
     pcall(vim.api.nvim_win_set_cursor, 0, { l, 0 })
   end
   local comments, cns = {}, vim.api.nvim_create_namespace("sepal.comments")
-  local function comment() -- gc: a note on this line, for gC to send back to the agent
+  -- gc: a note on this line, for gC to send back to the agent; on a selection, a longer one, in a buffer
+  local function comment()
     local b, l = vim.api.nvim_get_current_buf(), vim.fn.line(".")
+    local long, last = vim.api.nvim_get_mode().mode:match("^[vV\22]") ~= nil, l
+    if long then
+      l, last = math.min(l, vim.fn.line("v")), math.max(l, vim.fn.line("v"))
+      vim.cmd.normal({ vim.keycode("<Esc>"), bang = true })
+    end
     local before = vim.startswith(vim.api.nvim_buf_get_name(b), ("sepal://%s/base/"):format(e.id))
-    local at = vim.b[b].sepal_path .. ":" .. l .. (before and " (before)" or "")
-    vim.ui.input({ prompt = at .. ": " }, function(text)
+    local path = vim.b[b].sepal_path
+    local at = path .. ":" .. l .. (last > l and "-" .. last or "") .. (before and " (before)" or "")
+    local function add(text)
       text = vim.trim(text or "")
       if text == "" then return end
-      comments[#comments + 1] = at .. ": " .. text
-      if vim.api.nvim_buf_is_valid(b) then
-        vim.api.nvim_buf_set_extmark(b, cns, l - 1, 0, { virt_lines = { { { "✎ " .. text, "SepalAccent" } } } })
-      end
-    end)
+      comments[#comments + 1] = { path = path, text = at .. ": " .. text:gsub("\n", "\n  ") }
+      if not vim.api.nvim_buf_is_valid(b) then return end
+      local shown = {}
+      for i, c in ipairs(vim.split(text, "\n")) do shown[i] = { { (i == 1 and "✎ " or "  ") .. c, "SepalAccent" } } end
+      vim.api.nvim_buf_set_extmark(b, cns, last - 1, 0, { virt_lines = shown })
+    end
+    if long then return require("sepal.agent").compose(at, add) end
+    vim.ui.input({ prompt = at .. ": " }, add)
   end
-  local function send() -- gC: the comments as a reply (r): the agent addresses them, sepal checks again
+  -- gC: the comments as a reply (r): the agent addresses them, sepal checks again. A swarm's go each to the task
+  -- that changed its file last. The ones not taken stay
+  local function send()
     local agent = require("sepal.agent")
     if #comments == 0 then return notify("no comments yet: gc on a line adds one", WARN) end
-    if not e.session then return notify("this task has no chat to continue", WARN) end
-    if agent.running(e) then return notify("it's still running") end
-    local text = "Review comments on your changes (path:line: comment), address each one:\n"
-      .. table.concat(vim.tbl_map(function(c) return "- " .. c end, comments), "\n")
-    pcall(vim.cmd.tabclose)
-    agent.continue(e, text)
+    local by, order, left = {}, {}, {}
+    for _, c in ipairs(comments) do
+      local t = agent.owner(e, c.path)
+      if not t then left[#left + 1] = c
+      else
+        if not by[t.id] then by[t.id] = {}; order[#order + 1] = t end
+        table.insert(by[t.id], c)
+      end
+    end
+    for _, t in ipairs(order) do
+      local text = "Review comments on your changes (path:line: comment), address each one:\n"
+        .. table.concat(vim.tbl_map(function(c) return "- " .. c.text end, by[t.id]), "\n")
+      if not agent.feedback(t, text) then vim.list_extend(left, by[t.id]) end
+    end
+    comments = left
+    if #left == 0 then return pcall(vim.cmd.tabclose) end
+    notify("not sent, no task of it takes them: " .. table.concat(vim.tbl_map(function(c) return c.text end, left), " · "), WARN)
   end
   local function keys(b) -- the list is the after window's: from the before side too
     vim.keymap.set("n", "gf", gf, { buffer = b, desc = "The file in your work tree" })
-    vim.keymap.set("n", "gc", comment, { buffer = b, desc = "Comment on this line" })
+    vim.keymap.set({ "n", "x" }, "gc", comment, { buffer = b, desc = "Comment on this line, or on the selection" })
     vim.keymap.set("n", "gC", send, { buffer = b, desc = "Send the comments to the agent" })
     vim.keymap.set("n", "gW", M.weigh, { buffer = b, desc = "Weigh hunks or cancel weighing" })
     for k, d in pairs({ ["]q"] = "lnext", ["[q"] = "lprevious" }) do

@@ -71,6 +71,17 @@ on changes its check didn't see gets a combined check in the background.
 In `:Sepal task`, choose `a` to ask a question (nothing changes your files) or `s`
 to plan a swarm of separate tasks.
 
+A swarm sent with `<C-c><C-w>` lands as a whole: its tasks build on each other's results
+outside your work tree, the check runs on all of them together, and one `L` (or `U`) lands
+(or undoes) everything. Press `S` on a feat that turns out too big to split it into a swarm.
+
+Say it once: a line such as `Rule: no new dependencies` in a reply (`r`) or a review comment
+(`gc`) also goes to every later task in the repo. `:Sepal rules` edits them.
+
+`:Sepal inbox` lists what waits for you or just ended first, then what's in progress; older
+tasks are folded.
+`:Sepal panel` shows only the first two, with the same keys.
+
 Ask how something works and `<CR>` in the inbox opens the answer with the code beside it
 and, below, a quickfix list of the places to read, in order: `]q` and `[q` step through them.
 
@@ -97,7 +108,8 @@ starts for an ignored file, one outside the repo, or a buffer with no diagnostic
 | `needs you`, `check failed`, `failed` | `needs you` says why on its line (the old tests fail, it overlaps your edits…). Expand with `za` for the details and the keys that settle it. Press `a` for a permission request or `o` for the chat. |
 | `stopped`, `interrupted` | Press `c` to continue. |
 | `answered` | Press `<CR>` to read the answer and step through the code it lists (`]q`, `[q`). |
-| `planned`, `swarmed` | Expand with `za` to see the plan. Press `s` to start a pending one. Once started, follow its tasks in the inbox. |
+| `planned`, `swarmed` | Expand with `za` to see the plan. Press `s` to start a pending one. Once started, its tasks are under it; `L`, `U`, `B`, `x` and `dd` on it act on all of them. |
+| `merged` | A task already in the result of a swarm that lands as a whole: `L` on the swarm. |
 
 </details>
 

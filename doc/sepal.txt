@@ -220,9 +220,11 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
              The agent writes `.sepal/result.md` (a summary line, then
              a "- " line per decision), a planner `.sepal/plan.json`
              (`[{ "title", "goal", "done_when", "model", "files",
-             "context", "after" }]`; `context`: lines the planner read that
-             the task needs, `path:start-end what is there` each, sent as
-             a Context section its agent reads instead of searching; an
+             "context", "after", "swarm" }]`; `swarm`: true when it's
+             too big for one agent, see |sepal-swarm|; `context`: lines
+             the planner read that the task needs, `path:start-end what is
+             there` each, sent as a Context section its agent reads instead of
+             searching; an
              invalid one is an error) and a verify `.sepal/verdict.json`;
              missing, its reply is read instead. `.sepal/` never lands.
              Ask, swarm and verify runs are in a throwaway worktree
@@ -314,7 +316,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 `icons`      inbox status -> icon: `{ landed = "✔", running = "~" }`.
              Statuses: queued, running, formatting, checking, landed, ready, nochange,
              failed, error, needs, stopped, interrupted, undone, answered,
-             planned, swarmed.
+             planned, swarmed, merged.
              Also the model logos (panel, :Sepal task's picker and draft):
              `devin`, `pi`, `claude`, `openai`, `gemini`, `deepseek`, `opencode`, `antigravity`.
 
@@ -345,8 +347,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   (|:Sepal-inbox| `s`, `m`), its plan folded under it (`za`);
                   each task gets the swarm's `Done when:` when it has none, and
                   they land like it was sent (<c-c><c-c> by themselves,
-                  <c-c><c-w> on L). A task the planner put "after"
-                  earlier ones (plan.json, `(after 1)` on its line)
+                  <c-c><c-w> as a whole on L, |sepal-swarm|). A task the
+                  planner put "after" earlier ones (plan.json, `(after 1)` on its line)
                   starts once those have landed, from your work tree
                   with their changes. Example: 1 adds retry to the
                   client, 2 adds the `--retry` flag to the CLI, both
@@ -414,7 +416,12 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   it brings the old text back, until you quit). Outside a
                   git repo the task stays in its buffer.
                                                                *:Sepal-inbox*
-:Sepal inbox      Every task of this repo, newest first, one line each: its
+:Sepal inbox      Every task of this repo in three groups, newest first:
+                  to look at (it waits for you, or ended in the last
+                  10 minutes), in progress, and done (one closed fold, `za` opens it; with a single group there are no
+                  titles). A swarm's tasks are under it as a tree (a
+                  swarm's in it too), all in the group of the one that
+                  needs you most. One line each: its
                   status, its type (feat, ask or swarm), its model, its
                   diff and age. What to read is folded under it
                   (assumptions, why it needs you, the failing check's
@@ -426,9 +433,12 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                           file's base and result in diff mode, all of them in
                           a location list (]q [q or ]l [l next file, ]c next
                           change, gf the file in your work tree, gW weighs
-                          hunks (|:Sepal-weigh|), gc comments on a line, gC
-                          sends the comments to its chat as a reply (r),
-                          q closes);
+                          hunks (|:Sepal-weigh|), gc comments on a line (on a
+                          selection, in a buffer for a longer comment:
+                          <c-c><c-c> keeps it), gC
+                          sends the comments to its agent as a reply (r),
+                          a swarm's each to the task that changed the
+                          file last, q closes);
                           a decision ending in (path:line) shows above
                           that line. For an ask, it reads the
                           answer: when it lists places in the code, they
@@ -437,33 +447,48 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                           (]q [q next and previous, q in the answer closes
                           the tab, :copen brings the list back, :colder
                           the one you had). For a swarm, the plan reply
-                          and verdict
+                          and verdict, or its whole diff when it lands as
+                          one (|sepal-swarm|)
                     L     land it; overlapping text edits can leave
-                          conflict markers
-                    U     take a landed task back out
+                          conflict markers. On a swarm, all of it; on a
+                          task of one that lands as a whole: merges it
+                          there as it is
+                    U     take a landed task back out; on a swarm, all of
+                          it
                     B     make branch sepal/<id> of its result: one commit
-                          titled like the task on the HEAD it started from
+                          titled like the task on the HEAD it started from;
+                          on a swarm, of all its tasks' changes
                     r     open a reply to the task's chat: <c-c><c-c>
                           sends it, <c-c><c-k> discards it. The agent
                           continues in the same chat; a feat is checked
                           again and lands only what's new, following its
                           landing mode. While the agent works the reply
                           waits, shown under the task, and is sent when its
-                          turn ends, before the check
+                          turn ends, before the check. A `Rule:` line in it
+                          is kept (|:Sepal-rules|)
                     c     continue a task cut short (Neovim quit, x, a
                           timeout, a crash): what it did so far is kept and the
                           agent goes on in its chat; one that never started
                           starts over. One cut short in sepal's `format`
                           or check: only those run again (after `prepare`, with a fresh
-                          `retries` budget), on the result the agent finished
+                          `retries` budget), on the result the agent finished.
+                          On a swarm, its tasks that were cut short, else
+                          its check
                     o     open its chat, live while it runs (or answer what
                           it asks, like `a`)
                     a     answer what the agent asks permission for
                     x     stop a running or queued task (including prep
-                          or checking, with every process they started)
+                          or checking, with every process they started);
+                          on a swarm, all its tasks
                     s     start a planned swarm: one task per item of
                           its plan, each with its model, all from one
-                          snapshot of your work tree
+                          snapshot of your work tree. On one with tasks
+                          a verify rejected: send each what it asks of it
+                    S     split a feat that is too big into a swarm: a
+                          running one is stopped, a planner plans what's
+                          left, and its tasks start from what it did. In
+                          a swarm it stays that swarm's task and starts by
+                          itself; it lands as a whole
                     v     on a swarm once it is swarmed and its tasks
                           are over: the planner checks each task against
                           its instructions, with its status, check outcome
@@ -496,13 +521,13 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                           the task's saved session.
                     dd    drop it, once you :w (u before :w takes it
                           back): the inbox is edited like oil.nvim. On a
-                          task's line it takes the lines under it too.
-                          Running tasks stay
-                    ·     edit a decision and :w to send the change back
-                          to its chat. For ready, landed, check-failed,
-                          needs-you and stopped tasks with a chat. u before
-                          :w takes it back; changing the number of · lines
-                          doesn't send anything
+                          task's line it takes the lines under it too, on a
+                          swarm's its tasks. Running tasks stay
+                    ·     edit or add a decision and :w to send the change
+                          to its agent (while it runs, it waits like a
+                          reply); on a planned swarm, to its planner. u
+                          before :w takes it back; only deleting one sends
+                          nothing, and says so
                     yyp   a copied line opens, on :w, a new task with
                           that task's text, to add to and send; an
                           answered ask's opens an implement draft: its
@@ -517,15 +542,19 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                           stay as you leave them
                     q     close the inbox
                                                               *:Sepal-panel*
-:Sepal panel      A board at the right that only shows: each task as a card
-                  with its status, what the agent is doing right now (a
+:Sepal panel      A board at the right of what's alive: each task that waits
+                  for you, is in progress or ended in the last 10 minutes as
+                  a card (older ones are only in the inbox) with its status, what the agent is doing right now (a
                   spinner while it runs), its diff, and a short summary of
                   what it said. A swarmed plan says swarmer, its tasks
-                  under it rather than as their own cards: each its logo,
-                  model with thinking level and state, then its files.
+                  under it as a tree rather than as their own cards: each
+                  its logo, model with thinking level and state, then why
+                  it needs you or its files; one that waits for others says
+                  after which.
                   It redraws with the inbox and keeps your cursor where it
                   is. Again: hides it. In it:
-                    o     open the task's chat
+                    <CR> L U B r c o x a s S v
+                          act on the task under the cursor, as in the inbox
                     q     close the panel
                                                                 *:Sepal-land*
 :Sepal land       Land the newest ready, needs-you, undone, check-failed,
@@ -569,7 +598,14 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   in the same Neovim session.
 :Sepal stop       Stop every running or queued task.
 :Sepal clean      Drop the tasks that are over: landed, no changes, undone,
-                  stopped, interrupted, answered, swarmed.
+                  stopped, interrupted, answered, swarmed. A swarm goes
+                  with its tasks, once all of them are over.
+                                                                *:Sepal-rules*
+:Sepal rules      What every later task of this repo is told, to edit: a
+                  Markdown list kept beside the inbox, not in your repo. A
+                  line `Rule: no new dependencies` in a reply (r), a review
+                  comment (gc) or an edited decision adds itself to it
+                  (and goes to that task too).
                                                               *:Sepal-status*
 :Sepal status     Say how many tasks of this repo are running, ready to land
                   and need you (what the statusline's counts add up to);
@@ -594,7 +630,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
 Lua: `require("sepal").task(range, lines, kind, agent)` (no picker; kind
 "implement", "ask" or "orchestrate"; agent: one of `agents`).
 `.pick(range)` is :Sepal task; `.inbox()`, `.land()`, `.undo()`, `.open()`,
-`.panel()`, `.stop()`, `.clean()`, `.diagnostics()`, `.qf()`, `.weigh()`
+`.panel()`, `.stop()`, `.clean()`, `.diagnostics()`, `.qf()`, `.weigh()`, `.rules()`
 are the other commands.
 `.draft()` returns the open draft buffer or nil.
 
@@ -681,9 +717,29 @@ the panel say which it is, and under it the keys that settle it:
   landed, but the check now fails      with your or other landed changes
   landed, but not checked again        that check couldn't run
   landed, but its check fails          a swarm's tasks, all together
-  verify rejected a task               a swarm's verdict: <CR> reads it
+  not landed: its check fails          the same, of one that lands as a whole
+  not merged: overlaps its swarm       with other tasks, also once redone
+  verify rejected a task               s sends each task what it asks of it
 Stopping gives stopped; undo gives undone. Ask finishes as answered;
 a swarm becomes swarmed when its tasks start.
+
+                                                        *sepal-swarm*
+A swarm sent with <c-c><c-c> lands its tasks one by one, as each passes, and
+those after them start from your work tree. One sent to wait (<c-c><c-w>, or
+`land = "manual"`), one inside another swarm and one split from a feat's work
+(`S`) land as a whole instead: a task that passes is merged into the swarm's own
+result ("merged"), the ones after it start from there, and nothing touches your
+work tree. A plan with a single task, not inside another swarm, is just that
+task: it waits for `L` itself. A task that overlaps the others is redone on them by its agent, once.
+When all are in, the swarm's check runs on that result (and the verify, with
+`models.verify`) and the swarm is ready: `<CR>` shows its whole diff, `L` lands
+it, `U` takes it back, `B` makes a branch of it. A reply to one of its tasks
+puts the new version in place of the old one and checks again.
+On a swarm whose tasks land one by one, `L`, `U` and `B` go over them in order
+and stop at the first that can't.
+A planner can mark a part as a swarm of its own, which plans its tasks, starts
+them and comes back as one result. Those don't nest further by themselves; `S`
+on any feat does.
 
                                                         *sepal-context*
 A task's card in the panel shows its context window: 10 cells, used

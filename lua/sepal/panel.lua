@@ -1,7 +1,7 @@
--- sepal.panel — :Sepal panel, a board at the right that only shows: each task as a card with its
--- status, what the agent is doing right now and a short summary. It redraws with the inbox (and
--- while a task runs its icon spins and a light slides over its status); o watches the task under
--- the cursor, q closes it. To act, :Sepal inbox.
+-- sepal.panel — :Sepal panel, a board at the right of what's alive: each task that waits for you, is
+-- in progress or just ended as a card with its status, what the agent is doing right now and a short summary, a swarm's
+-- tasks under it. What ended a while ago is only in :Sepal inbox. It redraws with the inbox (and while a task runs
+-- its icon spins and a light slides over its status); the inbox's keys act on the task under the cursor.
 
 local M = {}
 
@@ -34,18 +34,19 @@ local HINT = {
   running = "working · o to watch",
   formatting = "formatting what it changed",
   checking = "running the check",
-  ready = "done · review and L in :Sepal inbox",
+  ready = "done · <CR> and L, here or in :Sepal inbox",
   landed = "in your work tree",
   nochange = "done, nothing changed",
-  failed = "r in :Sepal inbox to fix it",
-  error = "c in :Sepal inbox to retry",
-  needs = "see why · L in :Sepal inbox lands it",
-  stopped = "c in :Sepal inbox to continue",
-  interrupted = "c in :Sepal inbox to continue",
+  failed = "r to say how to fix it",
+  error = "c to retry",
+  needs = "see why · L lands it",
+  stopped = "c to continue",
+  interrupted = "c to continue",
   undone = "taken back out",
-  answered = "<CR> in :Sepal inbox reads it",
-  planned = "s in :Sepal inbox starts its tasks",
-  swarmed = "its tasks below · v in :Sepal inbox verifies",
+  answered = "<CR> reads it",
+  planned = "s starts its tasks",
+  swarmed = "its tasks below · v verifies",
+  merged = "in its swarm's result",
 }
 M.HINT, M.COUNTS = HINT, COUNTS -- tests check every status has a hint
 M.quota = {} -- session, week: the plan's limits as the last run said (a transport's quota event)
@@ -273,7 +274,7 @@ local function card(e, w, now, C, sepal, agent)
   end
   if e.format_left then para(e.format_left, "SepalDim", "· ", 3) end
   if e.why then para(e.why, "SepalWarn", "", 6) end
-  if next_ then para("in :Sepal inbox: " .. next_, "SepalDim", "→ ", 3) end
+  if next_ then para(next_, "SepalDim", "→ ", 3) end
   if e.error then para(e.error, "SepalError", "", 3) end
   -- a plan is shown as its tasks: its reply's summary would repeat it (<CR> in the inbox reads it whole)
   if e.summary and not e.plan then para(e.summary, "Normal", "", 3)
@@ -287,13 +288,20 @@ local function card(e, w, now, C, sepal, agent)
   return baked
 end
 
--- a swarm's task under its card, as two rows: tree, state, logo, model, state's label; then its files
-local function nested(t, last, width, C)
+-- a swarm's task under its card, as two rows: tree, state, logo, model, state's label; then why it needs you, else
+-- its files. One that waits for others: one row
+local function nested(r, width, C)
+  local t = r.e
+  if not t then
+    local after = " after " .. table.concat(r.wait.after or {}, ", ")
+    return { bake({ { "   ", "Normal" }, { r.lead, "SepalDim" }, { require("sepal").icon("queued", "…") .. " ", "SepalDim" },
+      { (inbox.fit(r.wait.title or "", math.max(width - 6 - dw(r.lead) - dw(after), 1)):gsub("%s+$", "")), "Normal" }, { after, "SepalDim" } }) }
+  end
   local st = inbox.STATUS[t.status] or { "?", t.status, "Normal" }
   local live = inbox.LIVE[t.status]
   local icon = live and inbox.spin() or require("sepal").icon(t.status, st[1])
   local l, hl, name = who(t, C)
-  local tree, under = last and "└ " or "├ ", last and "  " or "│ "
+  local tree, under = r.lead, r.under
   local lead = tree .. icon .. " " .. l .. " "
   local head = bake({ { "   ", "Normal" }, { tree, "SepalDim" },
     { icon, st[3], spin = live }, { " " .. l .. " ", hl },
@@ -302,13 +310,16 @@ local function nested(t, last, width, C)
   local s, names = t.stat, {}
   for _, f in ipairs(s and s.paths or {}) do names[#names + 1] = vim.fs.basename(f) end
   local chunks = { { "   ", "Normal" }, { under .. "  ", "SepalDim" } }
-  if #names > 0 then
+  local needs = inbox.needs(t)
+  local room = width - 6 - dw(under)
+  if needs then chunks[#chunks + 1] = { (inbox.fit(needs, room):gsub("%s+$", "")), "SepalWarn" }
+  elseif #names > 0 then
     local nums = (" +%d −%d"):format(s.add, s.del)
-    chunks[#chunks + 1] = { (inbox.fit(table.concat(names, ", "), width - 8 - dw(nums)):gsub("%s+$", "")), "SepalDim" }
+    chunks[#chunks + 1] = { (inbox.fit(table.concat(names, ", "), room - dw(nums)):gsub("%s+$", "")), "SepalDim" }
     chunks[#chunks + 1] = { " +" .. s.add, "SepalAdded" }
     chunks[#chunks + 1] = { " −" .. s.del, "SepalRemoved" }
   else
-    chunks[#chunks + 1] = { (inbox.fit(t.title or "", width - 8):gsub("%s+$", "")), "SepalDim" }
+    chunks[#chunks + 1] = { (inbox.fit(t.title or "", room):gsub("%s+$", "")), "SepalDim" }
   end
   return { head, bake(chunks) }
 end
@@ -400,36 +411,29 @@ function M.render()
   local all_rows = {}
   for i, r in ipairs(header) do all_rows[i] = bake(r) end
   local new_rows, cards = {}, {} -- keep just this draw's cards, independent of the text cache limit
-  if #list == 0 then -- the empty state: centered under the divider, saying how to start
+  local groups = inbox.trees(list)
+  if #groups[1] + #groups[2] == 0 then -- the empty state: centered under the divider, saying where to go
     all_rows[#all_rows + 1] = EMPTY_ROW
-    for _, l in ipairs({ { "◇", "SepalDim" }, {}, { "no tasks yet", "SepalPanelTitle" }, { "start one with :Sepal task", "SepalDim" } }) do
+    for _, l in ipairs({ { "◇", "SepalDim" }, {}, { #list == 0 and "no tasks yet" or "nothing waits for you", "SepalPanelTitle" },
+      { #list == 0 and "start one with :Sepal task" or "what's done is in :Sepal inbox", "SepalDim" } }) do
       all_rows[#all_rows + 1] = l[1] and bake({ { string.rep(" ", math.max(0, math.floor((width - dw(l[1])) / 2))) .. l[1], l[2] } }) or EMPTY_ROW
     end
   end
-  local byid, owned = {}, {} -- a swarm's tasks show under its card, not as their own
-  for _, e in ipairs(list) do byid[e.id] = e end
-  for _, e in ipairs(list) do
-    if e.status == "swarmed" then for _, id in ipairs(e.swarm or {}) do owned[id] = byid[id] and true end end
-  end
-  for _, e in ipairs(list) do
-    if not owned[e.id] then
-      all_rows[#all_rows + 1] = EMPTY_ROW
-      local sig = card_sig(e, width - 1, now, C, icons_sig, sepal)
-      local baked = (prev and prev.cards[sig]) or cards[sig] or card(e, width - 1, now, C, sepal, agent)
-      cards[sig] = baked
+  local shown = vim.tbl_filter(function(t) return not t[1].news end, groups[1])
+  vim.list_extend(shown, groups[2])
+  vim.list_extend(shown, vim.tbl_filter(function(t) return t[1].news end, groups[1])) -- just ended: last
+  for _, tree in ipairs(shown) do
+    for i, t in ipairs(tree) do
+      local e, baked = t.e, nil
+      if i == 1 then
+        all_rows[#all_rows + 1] = EMPTY_ROW
+        local sig = card_sig(e, width - 1, now, C, icons_sig, sepal)
+        baked = (prev and prev.cards[sig]) or cards[sig] or card(e, width - 1, now, C, sepal, agent)
+        cards[sig] = baked
+      else baked = nested(t, width, C) end
       for _, r in ipairs(baked) do
         all_rows[#all_rows + 1] = r
-        new_rows[#all_rows] = e.id
-      end
-      if e.status == "swarmed" then
-        local subs = {}
-        for _, id in ipairs(e.swarm or {}) do subs[#subs + 1] = byid[id] end
-        for i, t in ipairs(subs) do
-          for _, r in ipairs(nested(t, i == #subs, width, C)) do
-            all_rows[#all_rows + 1] = r
-            new_rows[#all_rows] = t.id
-          end
-        end
+        new_rows[#all_rows] = e and e.id
       end
     end
   end
@@ -535,11 +539,17 @@ function M.toggle(root)
     vim.api.nvim_buf_set_name(b, "sepal://panel")
     local o = function(desc) return { buffer = b, desc = desc, nowait = true } end
     vim.keymap.set("n", "q", function() M.toggle() end, o("Close the panel"))
-    vim.keymap.set("n", "o", function()
+    local function current()
       local id = rows[vim.api.nvim_win_get_cursor(0)[1]]
-      local e = id and inbox.find(vim.b[b].sepal_panel, id)
-      if e then require("sepal.agent").open(e) end
-    end, o("Watch the agent or open the task's chat"))
+      return id and inbox.find(vim.b[b].sepal_panel, id)
+    end
+    inbox.actions(b, current)
+    vim.keymap.set("n", "<CR>", function()
+      local e = current()
+      if not e then return end
+      vim.cmd.wincmd("p") -- a new tab copies the window it's opened from: yours, not this one's fixed width
+      require("sepal.review").show(e)
+    end, o("Show what the task changed"))
     local g = vim.api.nvim_create_augroup("sepal.panel", {})
     vim.api.nvim_create_autocmd("BufHidden", { group = g, buffer = b, callback = function() drawn, prev = nil, nil end })
     vim.api.nvim_create_autocmd("WinResized", { group = g, callback = function()

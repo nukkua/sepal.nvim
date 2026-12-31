@@ -4859,6 +4859,18 @@ test("an agent that quits between turns: the retry loads its session in a new pr
   end
 end)
 
+test("an agent's exit is its last event: what it left unanswered can't fail the run that replaces it", function()
+  reset()
+  vim.env.SEPAL_FAIL = "quit"
+  local got = {}
+  local h = assert(require("sepal.transport").start("acp", { cwd = work, agent = ACP,
+    on_event = function(ev) got[#got + 1] = ev.type end }))
+  h.prompt("quits mid-turn")
+  assert(vim.wait(10000, function() return vim.tbl_contains(got, "exit") end, 5), vim.inspect(got))
+  vim.wait(50) -- what would come after it
+  eq(got[#got], "exit", vim.inspect(got))
+end)
+
 test("the first prompt has the task's Context: lines and small Files:, not what's big, binary, elsewhere or shown", function()
   reset()
   local long = {}

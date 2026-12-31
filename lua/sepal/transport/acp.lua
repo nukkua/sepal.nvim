@@ -159,6 +159,7 @@ function M.start(o)
     end,
     on_exit = function(code, stderr)
       emit({ type = "exit", code = code, stderr = stderr })
+      emit = function(_) end -- its last event: the errors of what it left unanswered would end the run that replaced it
     end,
   }, agent.env)
   if not rpc then return nil, "could not run " .. tostring((agent.cmd or {})[1] or agent.cmd) .. ": " .. tostring(why) end

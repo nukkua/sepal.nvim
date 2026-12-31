@@ -4751,8 +4751,12 @@ local function tested()
 end
 local UNPROVEN = "the check also passes with only its tests, without the rest of its change"
 
-test("evidence: a task that weakens or deletes a test the old one fails with needs you; L lands it", function()
-  for _, edit in ipairs({ "echo true > tests/a_test.sh", "rm tests/a_test.sh; echo true > tests/b_test.sh" }) do
+test("evidence: a task that weakens, bypasses (+N -0) or deletes a test needs you; L lands it, r gets the output", function()
+  for _, edit in ipairs({
+    "echo true > tests/a_test.sh",
+    "rm tests/a_test.sh; echo true > tests/b_test.sh",
+    "printf 'exit 0\\n' | cat - tests/a_test.sh > tests/a.tmp && mv tests/a.tmp tests/a_test.sh", -- +1 -0 bypass
+  }) do
     local task = tested()
     vim.env.SEPAL_EDIT = "echo broken > a.txt; " .. edit
     local got = run(task)
@@ -4761,30 +4765,55 @@ test("evidence: a task that weakens or deletes a test the old one fails with nee
     assert(e.why:find("fails with them as they were (exit 1)", 1, true) and got[#got]:find(e.why, 1, true), vim.inspect(got))
     notified(function() agent.land(e); idle() end)
     eq({ e.status, file("a.txt") }, { "landed", "broken\n" })
-    eq(file("tests/a_test.sh"), edit:find("^echo") and "true\n" or nil) -- its version, not the one put back to check
+    eq(file("tests/a_test.sh") ~= nil, not edit:find("^rm")) -- its version, not the one put back to check
   end
-  clean()
-end)
-
-test("evidence: a test edited but still true to the old one lands", function()
+  -- r after weakened passes the old-test failure output to the agent
   local task = tested()
-  vim.env.SEPAL_EDIT = "echo four >> a.txt; echo 'grep -qx one a.txt && grep -qx four a.txt' > tests/a_test.sh"
+  vim.env.SEPAL_EDIT = "echo broken > a.txt; echo true > tests/a_test.sh"
   run(task)
   local e = newest()
-  eq({ e.status, e.why, vim.tbl_contains(e.assumptions, UNPROVEN) }, { "landed", nil, false })
-  eq(file("tests/a_test.sh"), "grep -qx one a.txt && grep -qx four a.txt\n")
+  eq(e.status, "needs")
+  vim.env.SEPAL_FIX = "printf 'one\\nfour\\n' > a.txt; printf 'grep -qx one a.txt && grep -qx four a.txt\\n' > tests/a_test.sh"
+  vim.env.SEPAL_EDIT = vim.env.SEPAL_FIX
+  notified(function() agent.continue(e, "keep the old test"); idle() end)
+  assert(prompts():find("keep the old test\n\nit changed existing tests", 1, true), prompts())
+  eq(e.status, "landed")
   clean()
 end)
 
-test("evidence: new tests that pass without the change are said so, and it lands; a reply that fixes them clears it", function()
+test("evidence: a test edited but still true to the old one lands without extra git.result or check artifacts", function()
+  local task = tested()
+  task[2] = "Done when: echo junk > check_artifact.tmp; for t in tests/*_test.sh; do sh $t || exit 1; done"
+  local git = require("sepal.git")
+  local res, results = git.result, 0
+  git.result = function(...) results = results + 1; return res(...) end
+  vim.env.SEPAL_EDIT = "echo four >> a.txt; echo 'grep -qx one a.txt && grep -qx four a.txt' > tests/a_test.sh"
+  local ok, err = pcall(run, task)
+  git.result = res
+  assert(ok, err)
+  local e = newest()
+  eq({ e.status, e.why, vim.tbl_contains(e.assumptions, UNPROVEN), results }, { "landed", nil, false, 1 })
+  eq({ file("tests/a_test.sh"), file("check_artifact.tmp") }, { "grep -qx one a.txt && grep -qx four a.txt\n", nil })
+  clean()
+end)
+
+test("evidence: new tests that pass without the change are said so, and a reply that fails clears it", function()
   local task = tested()
   vim.env.SEPAL_EDIT = "echo four >> a.txt; echo true > tests/b_test.sh"
   run(task)
   local e = newest()
   eq({ e.status, e.assumptions[#e.assumptions] }, { "landed", UNPROVEN })
   eq(file("a.txt"), "one\ntwo\nthree\nfour\n")
-  vim.env.SEPAL_EDIT = "echo five >> a.txt; echo 'grep -qx five a.txt' > tests/c_test.sh"
-  vim.env.SEPAL_FIX = vim.env.SEPAL_EDIT
+  -- failing reply clears stale UNPROVEN
+  sepal.setup({ retries = 0 })
+  vim.env.SEPAL_FIX = "echo nope > a.txt"
+  vim.env.SEPAL_EDIT = vim.env.SEPAL_FIX
+  notified(function() agent.continue(e, "break it"); idle() end)
+  eq({ e.status, vim.tbl_contains(e.assumptions, UNPROVEN) }, { "failed", false })
+  sepal.setup({ retries = 1 })
+  -- reply that actually tests the change clears it and lands
+  vim.env.SEPAL_FIX = "printf 'one\\nfive\\n' > a.txt; echo 'grep -qx five a.txt' > tests/c_test.sh"
+  vim.env.SEPAL_EDIT = vim.env.SEPAL_FIX
   notified(function() agent.continue(e, "test it"); idle() end)
   eq({ e.status, vim.tbl_contains(e.assumptions, UNPROVEN) }, { "landed", false })
   clean()
@@ -4807,6 +4836,14 @@ test("evidence: the tests as they were have your edits to the same file made whi
   end)
   eq({ e.status, e.why, file("tests/a_test.sh") }, { "landed", nil, "true # mine\n#\n#\n#\ngrep -qx four a.txt\n" })
   clean()
+end)
+
+test("evidence: weigh.test_file handles root tests, CamelCase tests and non-code spec docs", function()
+  local tf = require("sepal.weigh").test_file
+  eq({ tf("test.lua"), tf("tests.py"), tf("spec.rb"), tf("src/FooTest.java"), tf("src/FooTests.cs"), tf("spec/user_spec.rb") },
+    { true, true, true, true, true, true })
+  eq({ tf("spec/openapi.yaml"), tf("specs/protocol.md"), tf("src/contest.lua"), tf("lua/sepal/session.lua") },
+    { false, false, false, false })
 end)
 
 print(("%d/%d passed"):format(n - fails, n))

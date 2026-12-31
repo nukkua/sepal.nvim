@@ -411,9 +411,14 @@ local function rebase_base(e, wt, cb)
 end
 
 -- a reply written while e ran (r) is its agent's next turn, in the same worktree. False: none waits
+local UNPROVEN = "the check also passes with only its tests, without the rest of its change"
+local function clear_unproven(e)
+  if e.assumptions then e.assumptions = vim.tbl_filter(function(a) return a ~= UNPROVEN end, e.assumptions) end
+end
 local function resend(e, wt)
   local text = e.next_reply
   if not text then return false end
+  clear_unproven(e)
   e.next_reply, e.attempts, e.checked, e.check_out, e.in_check, e.status, e.activity = nil, 0, nil, nil, nil, "running", nil
   inbox.changed(e)
   e.redo = nil
@@ -453,34 +458,39 @@ local function stepper(e, wt)
 end
 
 -- e's check passed: when it touched test files, what that proves, by running it again in wt. With the tests as
--- they were, when it edited or deleted lines of them: a failure is j.weakened, it needs you. With only its tests,
--- not the rest of its change, when it added to them: a pass is said beside its decisions, it stops nothing.
--- Then cb(), wt as it was
-local UNPROVEN = "the check also passes with only its tests, without the rest of its change"
+-- they were, when it modified or deleted existing ones: a failure is j.weakened, it needs you. With only its
+-- tests, not the rest of its change, when it added or edited them: a pass is said beside its decisions, it stops
+-- nothing. Then cb(), wt as it was
 local SLOW = 60000 -- ms: a check that takes longer isn't run again just for UNPROVEN
 local function prove(e, wt, cb)
   local j, test_file, step = jobs[e.id], require("sepal.weigh").test_file, stepper(e, wt)
   j.weakened = nil
-  e.assumptions = e.assumptions and vim.tbl_filter(function(a) return a ~= UNPROVEN end, e.assumptions)
-  if not vim.iter(e.stat and e.stat.paths or {}):any(test_file) then return cb() end
+  clear_unproven(e)
+  if not e.result or not vim.iter(e.stat and e.stat.paths or {}):any(test_file) then return cb() end
   local function fail(what) finish(e, wt, "error", { error = ("could not check its tests: %s failed (its result is kept)"):format(what) }) end
-  -- shortcut: in a checked swarm, what another task landed in the same test file isn't in base; tell them apart if that stops good tasks
-  local base = j.synced_to or e.base
-  git.result(e.root, wt, base, ref(e, "tested"), e.exclude, step(function(full)
-    if not full then return fail("git add / write-tree") end
-    git.stat_bg(e.root, base, full, step(function(st)
+  local function go(base, full)
+    git.changed_bg(e.root, base, full, step(function(mod, add, del)
       local tests, code, edited, added = {}, {}, false, false
-      for i, p in ipairs(st.paths) do
-        local add, del = st.list[i]:match(" %+(%d+) −(%d+)$") -- binary: none, it counts as both
-        local own = vim.tbl_contains(e.stat.paths, p) -- not what the check left there
-        if own and not test_file(p) then code[#code + 1] = p
-        elseif own then
-          edited, added = edited or del ~= "0", added or add ~= "0"
-          if del ~= "0" or not e.check:find(p, 1, true) then tests[#tests + 1] = p end -- a new one the check names has to be there
+      local function see(list, kind)
+        for _, p in ipairs(list) do
+          if vim.tbl_contains(e.stat.paths, p) then -- not what the check left there
+            if not test_file(p) then code[#code + 1] = p
+            else
+              if kind ~= "A" then edited = true end
+              if kind ~= "D" then added = true end
+              if kind ~= "A" or not e.check:find(p, 1, true) then tests[#tests + 1] = p end -- a new one the check names has to be there
+            end
+          end
         end
       end
-      local function over() if not resend(e, wt) then cb() end end
-      local function without(paths, next) -- the check with paths as in base, to next(out) once they're back
+      see(mod, "M"); see(add, "A"); see(del, "D")
+      local function over()
+        e.activity = nil
+        if not resend(e, wt) then cb() end
+      end
+      local function without(paths, label, next) -- the check with paths as in base, to next(out) once they're back
+        e.activity = label
+        inbox.render_soon()
         git.restore_bg(wt, base, paths, step(function(ok)
           if not ok then return fail("git restore") end
           local ran, job = shell(e.check, { cwd = wt }, step(function(out)
@@ -495,7 +505,7 @@ local function prove(e, wt, cb)
       end
       local function alone()
         if not added or #code == 0 or j.took > SLOW then return over() end
-        without(code, function(out)
+        without(code, "checking new tests", function(out)
           if out.code == 0 then
             e.assumptions = e.assumptions or {}
             table.insert(e.assumptions, UNPROVEN)
@@ -504,13 +514,26 @@ local function prove(e, wt, cb)
         end)
       end
       if not edited then return alone() end
-      without(tests, function(out)
+      without(tests, "checking old tests", function(out)
         if out.code == 0 then return alone() end
+        local detail = out.late or ("exit " .. out.code)
         j.weakened = { check_out = (tail((out.stdout or "") .. "\n" .. (out.stderr or ""), 40)),
-          why = ("it changed existing tests, and `%s` fails with them as they were (exit %d): L lands it if that's intended"):format(e.check, out.code) }
+          why = ("it changed existing tests, and `%s` fails with them as they were (%s): L lands it if that's intended"):format(e.check, detail) }
         over()
       end)
     end))
+  end
+  if not synced(j) then return go(e.base, e.result) end
+  local function snap(base)
+    git.result(e.root, wt, base, ref(e, "tested"), e.exclude, step(function(full)
+      if not full then return fail("git add / write-tree") end
+      go(base, full)
+    end))
+  end
+  if #(j.synced_items or {}) == 0 then return snap(j.synced_to or e.base) end
+  git.rebase_base_bg(e.root, wt, j.synced_to or e.base, ref(e, "tested-base"), j.synced_items, step(function(base)
+    if not base then return fail("git merge-tree") end
+    snap(base)
   end))
 end
 
@@ -1567,6 +1590,11 @@ function M.continue(e, text)
       M.continue(e, text)
     end)
   end
+  if text and not readonly(e.kind) and e.status == "needs" and e.check_out and e.why then
+    local out = e.check_out ~= "" and ("\n```\n%s\n```"):format(e.check_out) or ""
+    text = ("%s\n\n%s%s"):format(text, e.why, out)
+  end
+  if text then clear_unproven(e) end
   e.attempts, e.checked, e.why, e.error, e.check_out, e.in_check = 0
   if text then e.redo = nil end
   e.time = os.time()

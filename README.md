@@ -51,10 +51,10 @@ If the check fails, the agent gets one retry by default. If no check is configur
 sepal skips verification. Declare `- Format files: \`...\`` and `- Tests: \`...\`` in the
 repo's `AGENTS.md` to set defaults per repo.
 
-If a task changes lines of existing tests, sepal also runs the check with those tests
-as they were: if it fails, the task waits as `needs you` instead of landing. If a task
-adds tests, sepal runs the check with only those, without the rest of the change: if it
-passes, the inbox says so, since the tests don't prove the change.
+If a task modifies or deletes existing test files, sepal also runs the check with those
+tests as they were: if it fails, the task waits as `needs you` instead of landing. If a
+task adds or edits tests, sepal runs the check with only those, without the rest of the
+change: if it passes, the inbox says so, since the tests don't prove the change.
 
 **Before landing:** save affected buffers. If your edits overlap, the agent
 redoes its change once on your current files and sepal checks it again; if it still

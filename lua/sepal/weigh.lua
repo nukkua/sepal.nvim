@@ -282,13 +282,23 @@ local function hunks(before, after)
   end, (vim.text and vim.text.diff or vim.diff)(text(before), text(after), { result_type = "indices" }))
 end
 
--- a test file (tests/, spec/, foo_test.go, foo.spec.ts, test_foo.py…): a best of n doesn't count it against a try
+-- a test file (tests/, spec/, foo_test.go, foo.spec.ts, test_foo.py, FooTest.java…): a best of n doesn't count it against a try
+local SPEC_DOC = { md = true, txt = true, rst = true, adoc = true, yaml = true, yml = true, json = true, toml = true }
 function M.test_file(path)
-  local p, name = "/" .. path:lower(), vim.fs.basename(path:lower())
-  for _, dir in ipairs({ "test", "tests", "spec", "specs", "__tests__" }) do
+  local p, raw = "/" .. path:lower(), vim.fs.basename(path)
+  local name = raw:lower()
+  for _, dir in ipairs({ "test", "tests", "__tests__" }) do
     if p:find("/" .. dir .. "/", 1, true) then return true end
   end
-  return name:find("^test_") ~= nil or name:find("[_.%-]test%.") ~= nil or name:find("[_.%-]spec%.") ~= nil
+  local ext = name:match("%.([^.]+)$")
+  if not SPEC_DOC[ext] then
+    for _, dir in ipairs({ "spec", "specs" }) do
+      if p:find("/" .. dir .. "/", 1, true) then return true end
+    end
+  end
+  return name:find("^test_") ~= nil or name:find("^tests?%.") ~= nil or name:find("^specs?%.") ~= nil
+    or name:find("[_.%-]tests?%.") ~= nil or name:find("[_.%-]specs?%.") ~= nil
+    or raw:find("%lTests?%.") ~= nil or raw:find("%lSpecs?%.") ~= nil
 end
 
 -- a best of n's tie-break (sepal.session): how many of e's hunks its check passes without, no review

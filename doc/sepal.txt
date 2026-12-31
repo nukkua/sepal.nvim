@@ -620,12 +620,13 @@ if needed, without an extra worktree or check; tasks in a checked swarm are
 still checked once together when all land).
 
 A check that passes is run again when the task touched test files (in test/,
-tests/, spec/, specs/ or __tests__/, or named like test_*, *_test.*, *.spec.*):
-- It edited or deleted lines of existing ones: with the test files as they were
+tests/, __tests__/, or code under spec/, specs/, or named like test_*,
+test.*, *_test.*, *.spec.*, *Test.*):
+- It modified or deleted existing ones: with the test files as they were
   before the task. If that fails the task doesn't land, it waits as "needs
   you" with the output: `L` lands it if the change is intended, `r` asks for
-  another.
-- It added lines to them: with only its test files, without the rest of its
+  another (sending that output).
+- It added or edited tests: with only its test files, without the rest of its
   change. If that passes, "the check also passes with only its tests" is
   listed with its decisions, and it lands all the same (a refactor's tests do
   pass before it). Not done when the check takes over a minute.

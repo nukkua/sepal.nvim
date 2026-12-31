@@ -268,12 +268,15 @@ function M.stat_bg(root, a, b, cb)
   bg(root, NUMSTAT(a, b), nil, function(r) cb(stat_of(r.code == 0 and r.stdout or "")) end)
 end
 
--- the paths a -> b modified and those it added, to cb(modified, added)
+-- the paths a -> b modified, added and deleted, to cb(modified, added, deleted)
 function M.changed_bg(root, a, b, cb)
   bg(root, { "diff", "--name-status", "-z", "--no-renames", a, b }, { binary = true }, function(r)
-    local by = { M = {}, A = {} }
-    for st, p in (r.code == 0 and r.stdout or ""):gmatch("(%u)%z([^%z]+)%z") do if by[st] then table.insert(by[st], p) end end
-    cb(by.M, by.A)
+    local by = { M = {}, A = {}, D = {} }
+    for st, p in (r.code == 0 and r.stdout or ""):gmatch("(%u)%z([^%z]+)%z") do
+      local bucket = st == "T" and by.M or by[st]
+      if bucket then table.insert(bucket, p) end
+    end
+    cb(by.M, by.A, by.D)
   end)
 end
 

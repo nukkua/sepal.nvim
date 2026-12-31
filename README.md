@@ -94,7 +94,7 @@ starts for an ignored file, one outside the repo, or a buffer with no diagnostic
 | `needs you`, `check failed`, `failed` | Expand with `za` to see why. Press `a` for a permission request or `o` for the chat. |
 | `stopped`, `interrupted` | Press `c` to continue. |
 | `answered` | Press `<CR>` to read the answer. |
-| `planned`, `swarmed` | Press `s` to start a pending plan. Once started, follow its tasks in the inbox. |
+| `planned`, `swarmed` | Expand with `za` to see the plan. Press `s` to start a pending one. Once started, follow its tasks in the inbox. |
 
 </details>
 

@@ -1432,7 +1432,7 @@ test("the inbox lists the tasks and survives a restart", function()
   run({ "Goal: listed" })
   vim.cmd("Sepal inbox")
   local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
-  assert(lines[3]:match("^✔ listed%s+landed%s+%+1 −3  now$"), lines[3])
+  assert(lines[3]:match("^✔ listed%s+landed%s+feat  .-%s+%+1 −3  now$"), lines[3])
   eq(vim.list_slice(lines, 4), { "    · kept the old API", "    · no new deps", "      a.txt +1 −3" })
   vim.api.nvim_win_set_cursor(0, { 4, 0 })
   eq(inbox.current().title, "listed")
@@ -1790,7 +1790,7 @@ test("inbox tasks are folds: j/k move over closed ones", function()
   vim.cmd("close")
 end)
 
-test("inbox tasks stay folded when lines come under them, swarms unfolded", function()
+test("inbox tasks and swarms stay folded when lines come under them", function()
   clean(); reset()
   inbox.add({ id = "fold-swarm", root = work, title = "swarm", task = "swarm", status = "swarmed", kind = "orchestrate",
     swarm = {}, plan = { { title = "implement" } } })
@@ -1805,14 +1805,27 @@ test("inbox tasks stay folded when lines come under them, swarms unfolded", func
   inbox.open(work)
   e.assumptions = { "one", "two" } -- it had no fold: that's not one you opened
   inbox.changed(e)
-  eq({ closed("top"), closed("feat"), closed("swarm") }, { true, true, false })
+  eq({ closed("top"), closed("feat"), closed("swarm") }, { true, true, true })
   vim.cmd("close")
   inbox.open(work) -- a new window
-  eq({ closed("top"), closed("feat"), closed("swarm") }, { true, true, false })
+  eq({ closed("top"), closed("feat"), closed("swarm") }, { true, true, true })
   vim.api.nvim_win_set_cursor(0, { 3, 0 })
   vim.cmd("normal dd")
   vim.cmd("write") -- the rows moved up: each keeps its own fold
-  eq({ closed("top"), closed("feat"), closed("swarm") }, { nil, true, false })
+  eq({ closed("top"), closed("feat"), closed("swarm") }, { nil, true, true })
+  vim.cmd("close")
+end)
+
+test("an inbox line shows the task's kind and model", function()
+  clean(); reset()
+  for _, x in ipairs({ { "f" }, { "a", "ask" }, { "s", "orchestrate" } }) do
+    inbox.add({ id = "kind-" .. x[1], root = work, title = x[1], task = x[1], status = "stopped", kind = x[2], model = "claude-opus-5-5" })
+  end
+  inbox.open(work)
+  local l = vim.api.nvim_buf_get_lines(0, 2, -1, false)
+  for i, k in ipairs({ "swarm", "ask", "feat" }) do
+    assert(l[i]:match("stopped%s+" .. k .. "%s+✻ opus 5%.5%s+now"), l[i])
+  end
   vim.cmd("close")
 end)
 
@@ -2883,13 +2896,14 @@ test("s (swarm) orchestrates: the agent plans the tasks and their models; edit t
   local pl = vim.api.nvim_buf_get_lines(vim.fn.bufnr("sepal://panel"), 0, -1, false)
   assert(vim.tbl_contains(pl, "   1. [opus] Shout two") and vim.tbl_contains(pl, "   2. [haiku] Add b"), vim.inspect(pl))
   vim.cmd("Sepal panel")
-  -- the inbox: the plan unfolded under it; the [model] edited in place and :w, or m
+  -- the inbox: the plan folded under it; the [model] edited in place and :w, or m
   vim.cmd("Sepal inbox")
   local b = vim.api.nvim_get_current_buf()
   local lines = vim.api.nvim_buf_get_lines(b, 0, -1, false)
-  assert(lines[3]:match("^◇ shout and add%s+planned%s+now"), lines[3])
+  assert(lines[3]:match("^◇ shout and add%s+planned%s+swarm  .-%s+now"), lines[3])
   eq(vim.list_slice(lines, 4, 5), { "    1. [opus] Shout two", "    2. [haiku] Add b" })
-  eq(vim.fn.foldclosed(3), -1)
+  eq(vim.fn.foldclosed(3), 3) -- the plan came in folded
+  vim.cmd("normal za")
   vim.api.nvim_buf_set_lines(b, 4, 5, false, { "    2. [sonnet] Add b" })
   vim.cmd("write")
   eq(e.plan[2].model, "sonnet")

@@ -413,6 +413,7 @@ end
 -- the kinds :Sepal task picks from; the shown names (the kinds stay: saved inboxes, models keys)
 local KINDS = { f = "implement", s = "orchestrate", a = "ask" }
 local LABEL = { implement = "feat", orchestrate = "swarm", ask = "ask" }
+M.LABEL = LABEL -- the inbox shows them too
 -- the kind picker's one-liners: short, it's a bottom split
 local DESC = { implement = "one agent, no delegation",
   orchestrate = "plans separate tasks for you to review",

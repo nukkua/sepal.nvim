@@ -342,7 +342,7 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   checks the plan: a model none of your agents has runs on
                   the default, said in its assumptions).
                   A multi-task swarm waits in the inbox as `planned`
-                  (|:Sepal-inbox| `s`, `m`), its plan unfolded;
+                  (|:Sepal-inbox| `s`, `m`), its plan folded under it (`za`);
                   each task gets the swarm's `Done when:` when it has none, and
                   they land like it was sent (<c-c><c-c> by themselves,
                   <c-c><c-w> on L). A task the planner put "after"
@@ -414,9 +414,11 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                   it brings the old text back, until you quit). Outside a
                   git repo the task stays in its buffer.
                                                                *:Sepal-inbox*
-:Sepal inbox      Every task of this repo, newest first, with what to read
-                  under each (assumptions, why it needs you, the failing
-                  check's output). Its top line shows the main keys for the
+:Sepal inbox      Every task of this repo, newest first, one line each: its
+                  status, its type (feat, ask or swarm), its model, its
+                  diff and age. What to read is folded under it
+                  (assumptions, why it needs you, the failing check's
+                  output, a swarm's plan) until you open it (`za`). Its top line shows the main keys for the
                   task under the cursor; tasks with nothing left to do are
                   dimmed. In it:
                     g?    list every key
@@ -505,7 +507,8 @@ or xclip on X11 to paste clipboard images; notify-send (Linux) or osascript
                           discarded
                     C     drop the tasks that are over (:Sepal clean)
                     za    expand/collapse a task's fold (zM/zR: all);
-                          tasks start folded, swarms unfolded
+                          tasks and swarms start folded and
+                          stay as you leave them
                     q     close the inbox
                                                               *:Sepal-panel*
 :Sepal panel      A board at the right that only shows: each task as a card

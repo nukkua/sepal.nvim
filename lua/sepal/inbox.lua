@@ -429,13 +429,17 @@ local function spans(s, checks)
   return v
 end
 
--- the facts after a task's status as columns: { "+42", "−8", "✔", "2m", "Edit a.lua" }; its files and check are under it
-local GAP = { "", " ", " ", "  ", "  " }
-local function facts(e, now)
+-- the facts after a task's status as columns: { "feat", "✻", "opus 5.5", "+42", "−8", "✔", "2m", "Edit a.lua" }, and the
+-- logo's color; its files and check are under it
+local GAP = { "", "  ", " ", "  ", " ", " ", "  ", "  " }
+local AGE = 7 -- the age's column
+local function facts(e, now, C)
   local s = e.stat and e.stat.files > 0 and e.stat
   local doing = M.foreign(e) and "in another Neovim" or e.status == "running" and e.activity or ""
-  return { s and "+" .. s.add or "", s and "−" .. s.del or "", e.checked == true and "✔" or e.checked == false and "✘" or "",
-    ago(e.time, now), strwidth(doing) > 40 and fit(doing, 40) or doing }
+  local logo, hl, name = require("sepal.panel").who(e, C)
+  return { require("sepal").LABEL[e.kind or "implement"], logo, strwidth(name) > 24 and fit(name, 24) or name,
+    s and "+" .. s.add or "", s and "−" .. s.del or "", e.checked == true and "✔" or e.checked == false and "✘" or "",
+    ago(e.time, now), strwidth(doing) > 40 and fit(doing, 40) or doing }, hl
 end
 
 -- the lines under an entry: what you should read
@@ -466,7 +470,7 @@ local function details(e)
   return out
 end
 
-local opened = {} -- task id -> whether its fold was open at the last redraw: tasks start folded, swarms open
+local opened = {} -- task id -> whether its fold was open at the last redraw: tasks start folded
 local drawn -- true once drawn: the timer may move its spinners
 local next_age, last_now = math.huge, 0 -- when the first shown age rolls over, and when the draw happened
 local spun = {} -- the rows drawn with a spinner
@@ -566,10 +570,10 @@ draw = function()
   mark(1, 0, #HELP, "SepalDim")
   if #list == 0 then lines[#lines + 1] = "no tasks yet: :Sepal task" end
   -- every column padded to its widest value in the list, so every line is the same width
-  local cols, wid = {}, { 0, 0, 0, 0, 0 }
+  local cols, logo_hl, wid, C = {}, {}, { 0, 0, 0, 0, 0, 0, 0, 0 }, cfg()
   for i, e in ipairs(list) do
-    cols[i] = facts(e, now)
-    for c = 1, 5 do wid[c] = math.max(wid[c], strwidth(cols[i][c])) end
+    cols[i], logo_hl[i] = facts(e, now, C)
+    for c = 1, #wid do wid[c] = math.max(wid[c], strwidth(cols[i][c])) end
   end
   local new_heads = {}
   for i, e in ipairs(list) do
@@ -577,12 +581,14 @@ draw = function()
     local icon = M.LIVE[e.status] and SPIN[frame] or cfg_icon(e.status, st[1])
     local title = ("%s %s  "):format(icon, fit(e.title or "", 40))
     local pre, f, at = title .. fit(st[2], 12) .. "  ", "", nil
-    for c = 1, 5 do
-      if c == 4 then at = #pre + #f end
+    local hrow = #lines + 1
+    for c = 1, #wid do
+      if c == AGE then at = #pre + #f end
+      local from = #pre + #f
       if wid[c] > 0 then f = f .. (f == "" and "" or GAP[c]) .. fit(cols[i][c], wid[c]) end
+      if c <= 3 then mark(hrow, from, #pre + #f, c == 2 and logo_hl[i] or "SepalDim") end -- its kind, logo and model
     end
-    lines[#lines + 1] = pre .. f
-    local hrow = #lines
+    lines[hrow] = pre .. f
     if M.LIVE[e.status] then spins[#spins + 1] = hrow; spin_rows[hrow] = true end
     rows[hrow], marks[hrow], new_heads[hrow] = e.id, true, true
     mark(hrow, 0, #icon, st[3])
@@ -667,8 +673,6 @@ draw = function()
       end
     end
   end)
-  local swarms = {} -- a swarm starts unfolded: its tasks and their models are what you act on
-  for _, e in ipairs(list) do swarms[e.id] = e.kind == "orchestrate" end
   quiet(b, function() vim.api.nvim_buf_set_lines(b, 0, -1, false, lines) end)
   ids = {}
   for row, id in pairs(rows) do
@@ -690,8 +694,7 @@ draw = function()
     local cmds = { "silent! normal! zE" }
     for _, fr in ipairs(fold_ranges) do
       cmds[#cmds + 1] = ("%d,%dfold"):format(fr[1], fr[2])
-      local o = opened[fr[3]]
-      if o or (o == nil and swarms[fr[3]]) then cmds[#cmds + 1] = fr[1] .. "foldopen" end
+      if opened[fr[3]] then cmds[#cmds + 1] = fr[1] .. "foldopen" end
     end
     vim.cmd(table.concat(cmds, "\n"))
   end)

@@ -167,6 +167,7 @@ local function who(e, C)
   local l, hl, mhl = logo(e.model or cmd)
   return l, hl, e.model and model(e.model) or e.status == "running" and "loading model…" or cmd, mhl
 end
+M.who = who -- the inbox shows it too
 -- everything card reads of e, as a string: the cache key for its rows
 local function card_sig(e, w, now, C, icons_sig, sepal)
   local s, subs, u = e.stat, {}, e.usage

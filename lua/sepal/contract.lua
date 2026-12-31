@@ -139,7 +139,8 @@ function M.notes_for(kind)
       .. ' tasks and must keep exactly, as strings, omit it when none; "after": the numbers of earlier tasks it needs, omit it when none).'
       .. ' sepal checks it: don\'t validate it yourself.'
   elseif kind == "verify" then
-    return SOLO .. '\n- Write your verdict to .sepal/verdict.json: { "tasks": [ { "id": <its number>, "ok": true|false, "ask": "<what to ask of it>" } ] }.'
+    return SOLO .. '\n- Write your verdict to .sepal/verdict.json: { "tasks": [ { "id": <its number>, "ok": true|false, "ask": "<what to ask of it>" } ] },'
+      .. " then end with a single short line."
   end
   return "- Write .sepal/result.md (relative to your cwd; it never lands): its first line a one-line summary, then a \"- \" line"
     .. " per decision the task left open (ending in (path:line) when it is about one line)." -- its fallback: the last notes
@@ -157,16 +158,19 @@ function M.notes(e, again)
   local ln = left_note(e)
   if e.kind == "ask" then
     local n = { "", "---", "How to answer this (from sepal, not part of the question):",
-      "- " .. SOLO .. " A question, not a change: answer from the code as it is now. Read what you need; don't edit files or ask to." }
+      "- " .. SOLO .. " A question, not a change: answer from the code as it is now. Read what you need; don't edit files or ask to.",
+      "- Answer directly, in as few words as it takes: no preamble, no summary of what you read." }
     if ln then n[#n + 1] = "- " .. ln end
     return table.concat(n, "\n")
   end
   if e.kind == "orchestrate" then
     local models = sepal().plan_models()
-    local n = { "", "---", "How to plan this (from sepal, not part of the task):",
-      "- " .. SOLO .. " Sepal runs the plan. Change nothing: read only what you need to plan (each task's agent reads its own"
-        .. " details) and plan the work as tasks for other agents. Each runs alone in its own git worktree, in parallel,"
-        .. " blind to the others' changes: each must stand on its own.",
+    local n = { "", "---", "How to plan this (from sepal, not part of the task):", "- " .. SOLO,
+      "- Change nothing: read only what you need to plan, and stop once you know each file's boundaries and line ranges"
+        .. " (each task's agent reads its own details). Plan as tasks for other agents: each runs alone in its own git"
+        .. " worktree, in parallel, blind to the others' changes, so each must stand on its own." }
+    if ln then n[#n + 1] = "- " .. ln end
+    vim.list_extend(n, {
       "- As few tasks as the work needs, separable ones: split only into independent parts (other files or areas) that"
         .. " run side by side. Try hard to keep them separable: give one task both halves of a change rather than chaining"
         .. " two. Only a task that can't do without another's changes (an API it adds) lists it in \"after\": it starts"
@@ -180,18 +184,15 @@ function M.notes(e, again)
       "- Only if you couldn't write it, end with the plan in exactly this form instead (it would repeat the file):",
       "Plan:", "1. [model] short title", "   Goal: ...", "   Done when: <command>", "   After: <numbers of earlier tasks it needs; omit when none>", "   Files:", "   - @path",
       "   Context: <optional: lines you read that it needs>", "   - path:start-end what is there",
-      "2. [model] short title", "   ...",
       "- Either way, your final reply is only this list (after the Plan: if you wrote one), no intro or summary: the plan"
         .. " is shown, so list at most 3 decisions the user might want to change:",
-      "Assumptions:\n- <one per line>\n(or \"Assumptions: none\")" }
-    if ln then table.insert(n, 7, "- " .. ln) end
+      "Assumptions:\n- <one per line>\n(or \"Assumptions: none\")" })
     return table.concat(n, "\n")
   end
-  local n = { "", "---", "How to work on this (from sepal, not part of the task):",
-    "- " .. SOLO,
+  local n = { "", "---", "How to work on this (from sepal, not part of the task):", "- " .. SOLO,
     "- You're in a git worktree: edit here, decide instead of asking. Don't commit, push or switch branches.",
     "- Match the codebase: its structure, conventions and comment density. The smallest change that fully does the task:"
-      .. " no option, abstraction or \"for later\" code nobody asked for. Other work you notice: list it at the end, leave it alone." }
+      .. " no option or abstraction nobody asked for. Other work you notice: list it at the end, leave it alone." }
   n[#n + 1] = M.notes_for()
   if e.format then n[#n + 1] = ("- sepal runs `%s` on the files you changed when you end: don't format them yourself."):format(e.format) end
   if e.check then n[#n + 1] = ("- Done when `%s` passes. sepal runs it when you end and sends you its failures:"
@@ -200,9 +201,10 @@ function M.notes(e, again)
   local limit = sepal().config().timeout
   if limit then n[#n + 1] = ("- You have %g minutes, then sepal stops you: get it working first, then refine."):format(limit) end
   if ln then n[#n + 1] = "- " .. ln end
-  n[#n + 1] = "- End with only what the user must know, no summary; Assumptions only if you couldn't write .sepal/result.md (they'd repeat it):"
-  n[#n + 1] = "Not done:\n- <left undone or unchecked, other work you noticed; drop if nothing>"
-  n[#n + 1] = "Assumptions:\n- <a decision the task left open, one per line; end it with (path:line) when it is about one line>\n(or \"Assumptions: none\")"
+  n[#n + 1] = "- End with one short line, no summary: the user reads .sepal/result.md. A Not done: line only if something's left."
+  n[#n + 1] = "- Only if you couldn't write it, end with these instead:"
+  n[#n + 1] = "Not done:\n- <left undone or unchecked; drop if nothing>"
+  n[#n + 1] = "Assumptions:\n- <one per line, the form result.md asks for>\n(or \"Assumptions: none\")"
   return table.concat(n, "\n")
 end
 

@@ -24,17 +24,23 @@ local function plan_summary(plan)
 end
 M.plan_summary = plan_summary
 
--- e's request as the goal its tasks share: without its Done when and Files, each task has its own
+-- e's request as the goal its tasks share: without its Done when and Files, nor a pasted Selection: block, cut when
+-- huge so it doesn't ride in every task's prompt
+local GOAL_MAX = 600
 local function overall(task)
-  local out, files = {}, false
+  local out, files, sel = {}, false, 0
   for l in vim.gsplit(task, "\n") do
-    if l:match("^%s*Files:%s*$") then files = true
+    if sel == 1 then sel = l:match("^%s*```") and 2 or 1
+    elseif sel == 2 then sel = l:match("^%s*```%s*$") and 0 or 2
+    elseif l:match("^%s*Selection:") then sel = 1
+    elseif l:match("^%s*Files:%s*$") then files = true
     elseif not (files and l:match("^%s*[-*]%s")) then
       files = false
       if not l:match("^%s*Done when:") then out[#out + 1] = l end
     end
   end
-  return vim.trim(table.concat(out, "\n"))
+  local s = vim.trim(table.concat(out, "\n"))
+  return vim.fn.strchars(s) > GOAL_MAX and vim.fn.strcharpart(s, 0, GOAL_MAX - 1) .. "…" or s
 end
 
 -- the task that item i of e's plan becomes: its own text, e's check when it has none, the plan's
@@ -151,6 +157,17 @@ function M.cascade(t)
   end
 end
 
+-- a plan task's text as a verify reads it: its Goal and Done when, not its Files:/Context:/Shared: blocks
+local function brief(task)
+  local out, skip = {}, false
+  for l in vim.gsplit(task, "\n") do
+    local f = l:match("^(%u[%w ]*)[:(]")
+    if f then f = vim.trim(f); skip = f == "Files" or f == "Context" or f == "Shared" end
+    if not skip and vim.trim(l) ~= "" then out[#out + 1] = l end
+  end
+  return table.concat(out, "\n")
+end
+
 -- what a passing check can't tell, for every verify
 local BEYOND = "A passing check isn't proof: say so too if it weakened a test or a check to pass, or changed anything its task didn't ask for."
 
@@ -169,7 +186,7 @@ function M.verify(e)
       a = a or vim.tbl_extend("force", e.agent and session().agent_of(e.agent) or {}, { model = m })
       local text = table.concat({ "Goal: verify " .. e.title,
         "Another agent did the task below. Did it do all the task asked, and is it right?",
-        ("Read its changes with `git diff %s %s`; change nothing. Say ok or what's wrong or missing."):format(e.base0 or e.landed and e.landed.from or e.base, e.result),
+        ("Read its changes with `git diff %s %s`; change nothing. Say ok, or what's wrong or missing, in a few lines."):format(e.base0 or e.landed and e.landed.from or e.base, e.result),
         BEYOND,
         "", "---", "", e.task }, "\n")
       local _, why = session().start(text, e.root, nil, nil, "ask", a)
@@ -181,14 +198,15 @@ function M.verify(e)
   end
   if e.kind ~= "orchestrate" or e.status ~= "swarmed" and e.status ~= "needs" then return notify("only a swarmed plan or a ready or landed task verifies") end
   local p = { "Verify the tasks your plan was swarmed into: did each do what you asked of it, and do they fit together?",
-    "Read each one's changes with the git diff under it; change nothing. For each task, say ok or what's wrong or missing,"
-      .. " then what to ask of it to fix that.", BEYOND, "" }
+    "Read each one's changes with the git diff under it; change nothing. For each task say ok or what's wrong or missing,"
+      .. " and what to ask of it then. Be concise: one short line per task, no preamble or summary.", BEYOND, "" }
   for i, id in ipairs(e.swarm or {}) do
     local t, item = id and inbox.find(e.root, id), (e.plan or {})[i] or {}
     if t and session().running(t) then return notify("its tasks are still running: v once they're over") end
     local ck = t and t.check and t.checked ~= nil and (" · `%s` %s"):format(t.check, t.checked and "passes" or "fails") or ""
     p[#p + 1] = ("%d. %s · %s%s"):format(i, item.title or t and t.title or "task", t and t.status or id and "gone from the inbox" or "not started: what it's after hasn't landed", ck)
-    if item.task then p[#p + 1] = (item.task:gsub("[^\n]+", "   %0")) end
+    local text = item.task and brief(item.task)
+    if text and vim.trim(text) ~= "" then p[#p + 1] = (text:gsub("[^\n]+", "   %0")) end
     if t and t.result then p[#p + 1] = ("   Changes: git diff %s %s"):format(t.base0 or t.base, t.result) end
   end
   p[#p + 1] = contract.notes_for("verify")

@@ -9,6 +9,7 @@
 
 local M = {}
 M.PROTOCOL = 1
+local QUIET, QUIET_MAX = 15, 200 -- ms without a banner chunk before a new session's first prompt, at most
 
 local function texts(c)
   return type(c) == "table" and c.type == "text" and type(c.text) == "string" and c.text or nil
@@ -76,7 +77,7 @@ function M.start(o)
   local emit, agent = o.on_event, o.agent
   local sid, ready, queued, loading, resumed, tools, pending = nil, false, {}, false, false, {}, {}
   local turns, cancelled = 0, false -- text outside a turn (an adapter's banner) is no reply
-  local settle -- after a new session: called on each update until the adapter's startup ones stop
+  local settle -- after a new session: called on each chunk of the adapter's banner until they stop
   local rpc, why
   local is_counted = M.counted(agent)
   local usage, quota
@@ -113,9 +114,9 @@ function M.start(o)
     emit({ type = "tool", id = t.id, title = t.title or "tool", kind = t.kind or "other", status = t.status, paths = t.paths or {} })
   end
   local function update(u)
-    if settle then settle() end
     if loading or type(u) ~= "table" then return end -- a loaded session replays its old turns: not this run's
     local k = u.sessionUpdate
+    if settle and (k == "agent_message_chunk" or k == "agent_thought_chunk") then settle() end
     if k == "agent_message_chunk" and turns > 0 then
       local t = texts(u.content)
       if t then emit({ type = "message", text = t }) end
@@ -231,26 +232,33 @@ function M.start(o)
         end
       else no_opts[#no_opts + 1] = id .. "=" .. tostring(v) end
     end
+    -- some adapters send a startup banner right after session/new: prompt once it's quiet, so the
+    -- banner falls outside the turn. The wait runs along with the set_* requests
+    local quiet, set = resumed, false
     local function flush()
+      if not (quiet and set) or cancelled then return end
       settle, ready = nil, true
       for _, t in ipairs(queued) do prompt(t) end
       queued = {}
+    end
+    if not resumed then
+      local gen, t0 = 0, vim.uv.now()
+      settle = function()
+        gen, quiet = gen + 1, false
+        local g = gen
+        vim.defer_fn(function()
+          if settle and g == gen then quiet = true; flush() end
+        end, math.max(math.min(QUIET, t0 + QUIET_MAX - vim.uv.now()), 0))
+      end
+      settle()
     end
     -- every set_* answer is in: what it runs on is known
     local function started_()
       if cancelled then return end
       emit({ type = "started", session_id = sid, resumed = resumed, model = type(model) == "string" and model or nil,
         wanted = want, no_mode = no_mode, no_options = #no_opts > 0 and table.concat(no_opts, ", ") or nil })
-      if resumed then return flush() end
-      -- some adapters send a startup banner right after session/new: prompt once updates go quiet
-      -- (50ms without an update, 500ms at most), so the banner falls outside the turn
-      local gen, t0 = 0, vim.uv.now()
-      settle = function()
-        gen = gen + 1
-        local g = gen
-        vim.defer_fn(function() if settle and g == gen then flush() end end, vim.uv.now() - t0 > 450 and 0 or 50)
-      end
-      settle()
+      set = true
+      flush()
     end
     -- the set_* requests all at once, not one per answer
     local function go()

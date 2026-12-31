@@ -1,7 +1,7 @@
 -- a scripted ACP agent: nvim -l tests/fixtures/fake_acp.lua. Logs each method (with its modeId,
 -- modelId or config value) to $SEPAL_T/acp, each session's cwd to $SEPAL_T/cwd and each prompt to $SEPAL_T/prompts.
 -- A turn: a tool call on a.txt, $SEPAL_EDIT run in its cwd ($SEPAL_FIX instead in a loaded
--- session), usage, then its reply in two chunks: "Did it." and its assumptions.
+-- session or from a session's second turn on, which reads its variables again from the nvim that runs it), usage, then its reply in two chunks: "Did it." and its assumptions.
 -- $SEPAL_FAIL=start: "boom" and exit 1 before answering; =quit: exit 1 mid-turn.
 -- $SEPAL_HOLD: after its tool call it waits for $SEPAL_T/go-<worktree basename>, or a session/cancel.
 -- $SEPAL_ASK: asks to run a command outside its worktree first (needs you under "worktree").
@@ -58,7 +58,7 @@ local function recv()
   return table.remove(q, 1)
 end
 
-local sid, cwd, nid, loaded = nil, nil, 100, false
+local sid, cwd, nid, loaded, turns = nil, nil, 100, false, 0
 local function update(u) send({ method = "session/update", params = { sessionId = sid, update = u } }) end
 -- asks permission for a tool call: the outcome
 local function ask(title, kind, path)
@@ -79,7 +79,14 @@ local function read(p)
   return s
 end
 local function turn(m)
-  cancelled = false
+  cancelled, turns = false, turns + 1
+  if turns == 2 then -- a process has the variables it started with: a test sets this turn's in its own nvim
+    local nvim = vim.fn.sockconnect("pipe", env("NVIM"), { rpc = true })
+    env = function(k)
+      local v = vim.rpcrequest(nvim, "nvim_eval", "$" .. k)
+      return v ~= "" and v or nil
+    end
+  end
   log("prompts", m.params.prompt[1].text .. "\n--")
   -- like the real adapters: a bare tool name first, what it does in an update
   update({ sessionUpdate = "tool_call", toolCallId = "t1", title = "edit", kind = "edit", status = "pending" })
@@ -117,7 +124,7 @@ local function turn(m)
     if o.optionId == "ok" and not kind then put(p, "asked\n") end
   end
   if env("SEPAL_ACP_ROGUE") then put(cwd .. "/" .. env("SEPAL_ACP_ROGUE"), "rogue\n") end
-  local edit = loaded and env("SEPAL_FIX") or env("SEPAL_EDIT")
+  local edit = (loaded or turns > 1) and env("SEPAL_FIX") or env("SEPAL_EDIT")
   if edit then os.execute("cd '" .. cwd .. "' && " .. edit) end
   if env("SEPAL_ACP_RESULT") then put(cwd .. "/.sepal/result.md", "Did it, from the file.\n- kept the old API\n- no new deps (a.txt:2)\n") end
   if env("SEPAL_ACP_PLAN") then put(cwd .. "/.sepal/plan.json", env("SEPAL_ACP_PLAN")) end
@@ -173,7 +180,7 @@ while true do
     send({ id = m.id, result = { protocolVersion = tonumber(env("SEPAL_ACP_VERSION") or "1"),
       agentCapabilities = { loadSession = not env("SEPAL_ACP_NOLOAD") } } })
   elseif m.method == "session/new" then
-    sid, cwd = "s1", m.params.cwd
+    sid, cwd, turns = "s1", m.params.cwd, 0
     os.remove(T .. "/cost")
     log("cwd", cwd)
     send({ id = m.id, result = session_result() })

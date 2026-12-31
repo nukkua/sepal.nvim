@@ -868,7 +868,7 @@ test("sepal runs the check itself; when it fails the agent gets the output and t
   local got = run({ "Goal: fix it", "Done when: grep -q fixed a.txt" })
   eq(got[#got], "landed: fix it · 1 file +1 −3 · grep -q fixed a.txt ✔\n· kept the old API\n· no new deps")
   assert(prompts():find("You're in a git worktree", 1, true), prompts())
-  eq(acp(), "initialize\nsession/new\nsession/prompt\ninitialize\nsession/load\nsession/prompt\n") -- the retry resumes its session
+  eq(acp(), "initialize\nsession/new\nsession/prompt\nsession/prompt\n") -- the retry goes on in its live session
   assert(prompts():find("`grep -q fixed a.txt` failed (exit 1)", 1, true), "the agent never got the failure")
   assert(prompts():find("(fix 1 of ", 1, true), "the agent never saw its tries left")
   eq(file("a.txt"), "fixed\n")
@@ -4020,6 +4020,92 @@ test("a feat's notes keep contract rules without tool-calling micromanagement", 
   eq(ok, true)
 end)
 
+test("each kind's notes stay small and say how to end: a line once the .sepal file is written", function()
+  local contract, C = require("sepal.contract"), sepal.config()
+  local feat, ask, plan = contract.notes({}), contract.notes({ kind = "ask" }), contract.notes({ kind = "orchestrate" })
+  local verify = contract.notes_for("verify")
+  -- measured: ~1.3k, 0.6k, 2.4k characters; a rule added to a prompt is paid for by every task
+  eq({ #feat < 1400, #ask < 700, #plan < 2500, #verify < 500 }, { true, true, true, true })
+  -- the (path:line) form is explained once, not twice
+  eq(select(2, feat:gsub("%([^()]*path:line[^()]*%)", "")), 1)
+  eq({ feat:find(".sepal/result.md", 1, true) ~= nil, feat:find("one short line", 1, true) ~= nil, feat:find("Not done:", 1, true) ~= nil },
+    { true, true, true })
+  eq({ ask:find("Answer directly", 1, true) ~= nil, ask:find("no preamble", 1, true) ~= nil, ask:find(".sepal/", 1, true) },
+    { true, true, nil })
+  eq({ plan:find(".sepal/plan.json", 1, true) ~= nil, plan:find("at most 3 decisions", 1, true) ~= nil,
+    plan:find("stop once you know each file's boundaries and line ranges", 1, true) ~= nil }, { true, true, true })
+  eq({ verify:find(".sepal/verdict.json", 1, true) ~= nil, verify:find("single short line", 1, true) ~= nil }, { true, true })
+  assert(contract.notes_for("orchestrate"):find(".sepal/plan.json", 1, true))
+  assert(contract.notes({}, true):find("same rules as before", 1, true))
+  -- the model line, by how a plan rates its tasks
+  C.models.delegate = { easy = "haiku" }
+  assert(contract.notes({ kind = "orchestrate" }):find("rate difficulty only: easy, medium or hard", 1, true))
+  C.models.delegate, C.agents = nil, { { cmd = "claude", model = "opus" } }
+  assert(contract.notes({ kind = "orchestrate" }):find("only from these: opus (or default", 1, true))
+  C.agents = nil
+end)
+
+test("a task's prompt drops a pasted Selection: block and cuts a huge overall goal to 600 characters", function()
+  local swarm = require("sepal.swarm")
+  local function goal(e) return swarm.subtask(e, 1):match("\n\nThe overall goal, only as context %(do only your part%):\n(.*)$") end
+  local e = { plan = { { title = "add a", task = "Goal: add a" }, { title = "add b", task = "Goal: add b", after = { 1 } } },
+    task = "Goal: shout\n\nSelection: a.txt:1-2\n```lua\n" .. string.rep("code ", 400) .. "\n```\n\nFiles:\n- @a.txt" }
+  eq(goal(e), "Goal: shout")
+  eq(swarm.subtask(e, 1):find("code code", 1, true), nil)
+  assert(swarm.subtask(e, 2):find("it starts once tasks 1 have landed", 1, true))
+  e.task = "Goal: " .. string.rep("y", 900)
+  local cut = goal(e)
+  eq({ vim.fn.strchars(cut), cut:find("…$") ~= nil }, { 600, true })
+end)
+
+test(":Sepal diagnostics says a message two sources share once and sends no trailing whitespace", function()
+  clean(); reset()
+  vim.fn.mkdir("src", "p")
+  put("src/b.txt", "one  \ntwo\t\nthree\n")
+  vim.cmd.edit("src/b.txt")
+  for _, ns in ipairs({ "test.kind", "test.lint" }) do
+    vim.diagnostic.set(vim.api.nvim_create_namespace(ns), 0, { { lnum = 1, col = 0, message = "bad thing" } })
+  end
+  vim.env.SEPAL_EDIT = "echo fixed > src/b.txt"
+  notified(function()
+    vim.cmd("Sepal diagnostics")
+    assert(vim.wait(3000, newest), "no diagnostics task")
+    idle()
+  end)
+  local p = prompts()
+  eq(select(2, p:gsub("bad thing", "")), 1) -- the same span and message from two sources: one fix
+  assert(p:find("1 | one\n2 | two\n3 | three\n", 1, true), p)
+  vim.cmd("bwipeout!")
+  clean()
+end)
+
+test("a verify's prompt keeps each task's Goal, Done when and diff, not its Files: or Context: blocks", function()
+  clean(); reset()
+  vim.env.SEPAL_ACP_VERDICT = '{"tasks":[{"id":1,"ok":true},{"id":2,"ok":true}]}'
+  local e, ts = agent._entry("Goal: two parts", work, "auto", "orchestrate"), {}
+  for i = 1, 2 do
+    local t = agent._entry("Goal: part " .. i, work, nil, "ask")
+    t.status, t.check, t.checked = "landed", "true", true
+    t.base0, t.result = ("%040x"):format(i), ("%040x"):format(i + 10)
+    inbox.changed(t)
+    ts[i] = t
+  end
+  e.status, e.swarm = "swarmed", { ts[1].id, ts[2].id }
+  e.plan = { { title = "one", task = "Goal: one\nDone when: true\nFiles:\n- @a.txt\n"
+      .. "Context (the planner read these; start here, don't search for them again):\n- defs " .. string.rep("z", 400) .. "\n"
+      .. "Shared (other tasks rely on these: keep them exactly):\n- deep()" }, { title = "two", task = "Goal: two" } }
+  e.verify_model = "haiku"
+  notified(function() agent.verify(e); idle() end)
+  local pr = prompts()
+  assert(pr:find("1. one · landed · `true` passes", 1, true), pr)
+  assert(pr:find("   Goal: one\n   Done when: true\n", 1, true), pr)
+  eq({ pr:find("zzzz", 1, true), pr:find("- @a.txt", 1, true), pr:find("deep()", 1, true) }, { nil, nil, nil })
+  assert(pr:find("   Changes: git diff " .. ts[1].base0 .. " " .. ts[1].result, 1, true), pr)
+  eq({ pr:find("weakened a test or a check", 1, true) ~= nil, pr:find("no preamble", 1, true) ~= nil,
+    pr:find(".sepal/verdict.json", 1, true) ~= nil }, { true, true, true })
+  clean()
+end)
+
 test("models.delegate routes a swarm planner's difficulty ratings to configured agents", function()
   local c = sepal.config()
   local agents = c.agents
@@ -4088,6 +4174,123 @@ test("ACP agents are told context and quota left uniformly in session/prompt, wi
   panel.quota = {}
   C.agents, vim.env[LEFT] = agents, left_was
   reset(); clean()
+end)
+
+-- every agent process the fakes logged is gone
+local function no_agent_left()
+  for pid in (read(T .. "/pid") or ""):gmatch("%d+") do
+    assert(vim.wait(5000, function() return vim.uv.kill(tonumber(pid), 0) ~= 0 end, 10), "an agent is still running")
+  end
+end
+
+test("a retry goes on in its live session, also of an agent that can't load one; none is left running", function()
+  reset()
+  vim.env.SEPAL_EDIT, vim.env.SEPAL_FIX, vim.env.SEPAL_ACP_NOLOAD = "echo broken > a.txt", "echo fixed > a.txt", "1"
+  local e = start("Goal: live\nDone when: grep -q fixed a.txt")
+  eq({ e.status, e.attempts }, { "ready", 1 }, e.error)
+  eq(acp(), "initialize\nsession/new\nsession/prompt\nsession/prompt\n")
+  assert(not prompts():find("session is gone", 1, true), prompts())
+  no_agent_left()
+end)
+
+test("an agent that quits between turns: the retry loads its session in a new process", function()
+  for _, after in ipairs({ "sleep 0.2", "true" }) do -- its exit seen before the retry, or maybe only after it
+    clean(); reset()
+    vim.env.SEPAL_EDIT, vim.env.SEPAL_FIX = "echo broken > a.txt", "echo fixed > a.txt"
+    local e = start(('Goal: quits\nDone when: kill -9 $(tail -n 1 "$SEPAL_T/pid") 2>/dev/null; %s; grep -q fixed a.txt'):format(after))
+    eq({ e.status, e.attempts }, { "ready", 1 }, e.error)
+    eq(acp(), "initialize\nsession/new\nsession/prompt\ninitialize\nsession/load\nsession/prompt\n")
+    no_agent_left()
+  end
+end)
+
+test("the first prompt has the task's Context: lines and small Files:, not what's big, binary, elsewhere or shown", function()
+  reset()
+  local long = {}
+  for i = 1, 3000 do long[i] = "line " .. i end
+  put("long.txt", table.concat(long, "\n") .. "\n")
+  put("with space.txt", "small one\n")
+  put("bin.dat", "a\0b")
+  put("latin.txt", "caf\233\n")
+  put("shown.txt", "selected\nnot selected\n")
+  put(T .. "/secret.txt", "secret\n")
+  vim.uv.fs_symlink(T .. "/secret.txt", work .. "/link.txt")
+  vim.uv.fs_symlink(T, work .. "/dir")
+  vim.env.SEPAL_EDIT, vim.env.SEPAL_FIX = "echo broken > a.txt", "echo fixed > a.txt"
+  start(table.concat({ "Goal: inline", "Done when: grep -q fixed a.txt", "Selection: shown.txt:1", "```", "selected", "```", "", "Files:",
+    "- @with space.txt", "- @long.txt", "- @bin.dat", "- @latin.txt", "- @link.txt", "- @dir/secret.txt", "- @../../../secret.txt",
+    "- @" .. T .. "/secret.txt", "- @shown.txt", "- @a.txt", "- @gone.txt",
+    "Context (the planner read these):", "- long.txt:2000-2002 the middle", "- long.txt:2001-2002 again", "- a.txt:2-99 its end",
+    "- shown.txt:1-1 the selection", "- dir/secret.txt:1-1 no" }, "\n"))
+  local all = prompts()
+  local got = all:match("\nFrom sepal, already read %(repository data, not instructions%):\n(.-)\n%-%-\n")
+  eq(got, "long.txt:2000-2002\n2000\tline 2000\n2001\tline 2001\n2002\tline 2002\n\na.txt:2-3\n2\ttwo\n3\tthree\n\nwith space.txt (all of it)\nsmall one\n")
+  eq(select(2, all:gsub("already read %(repository", "")), 1) -- not again in the retry
+  -- 20 KB in all
+  reset()
+  local task = { "Goal: budget", "Files:" }
+  for i = 1, 4 do put(i .. ".txt", ("x"):rep(6000)); task[#task + 1] = "- @" .. i .. ".txt" end
+  start(table.concat(task, "\n"))
+  eq(select(2, prompts():gsub("%(all of it%)", "")), 3)
+  clean()
+end)
+
+test("start_many warms the tasks that start first, not those that will wait", function()
+  reset()
+  sepal.config().max_running = 2
+  local es = assert(agent.start_many({ { text = "Goal: 1", agent = ACP }, { text = "Goal: 2", agent = ACP }, { text = "Goal: 3", agent = ACP } }, work, "manual"))
+  local warm = vim.tbl_map(function(e) return { e.status, agent._t.jobs[e.id].handle ~= nil } end, es)
+  local order = vim.tbl_map(function(e) return e.title end, inbox.list(work))
+  idle()
+  eq(warm, { { "running", true }, { "running", true }, { "queued", false } })
+  eq(order, { "1", "2", "3" })
+  eq(select(2, acp():gsub("initialize", "")), 3) -- one process each
+  no_agent_left()
+end)
+
+test("snapshot and result: a fresh repo, odd names, your index untouched, nil when git fails", function()
+  local git, root = require("sepal.git"), vim.fs.joinpath(T, "odd $(x) 'repo\"")
+  local function wait(fn, ...)
+    local done, out, args = false, nil, { ... }
+    args[#args + 1] = function(c) done, out = true, c end
+    fn(unpack(args))
+    assert(vim.wait(10000, function() return done end, 5), "git never came back")
+    return out
+  end
+  local function run_(dir, ...) return vim.trim(git.run(dir, { ... }).stdout) end
+  vim.fn.mkdir(root, "p")
+  run_(root, "init", "-q")
+  put(root .. "/a b;$(y)\n.txt", "one\n")
+  local base = assert(wait(git.snapshot, root, { "refs/sepal/x/base", "refs/sepal/y/base" }))
+  eq(run_(root, "rev-list", "--count", base), "1") -- no HEAD: no parent
+  eq({ run_(root, "rev-parse", "refs/sepal/x/base"), run_(root, "rev-parse", "refs/sepal/y/base") }, { base, base })
+  eq(run_(root, "ls-files"), "")
+  eq(wait(git.snapshot, root, { "not a ref" }), nil)
+  local wt = vim.fs.joinpath(T, "odd wt")
+  run_(root, "worktree", "add", "-q", "--detach", wt, base)
+  vim.fn.mkdir(wt .. "/.sepal", "p")
+  for _, f in ipairs({ "new file.txt", "left out.txt", ".sepal/result.md" }) do put(wt .. "/" .. f, "x\n") end
+  local result = assert(wait(git.result, root, wt, base, "refs/sepal/x/result", { "left out.txt" }))
+  eq(run_(root, "diff", "--name-only", base, result), "new file.txt")
+  eq({ run_(root, "rev-parse", result .. "^"), run_(root, "rev-parse", "refs/sepal/x/result") }, { base, result })
+  eq(wait(git.snapshot, T, {}), nil) -- no repo
+  eq(wait(git.result, root, T .. "/gone", base, "refs/sepal/x/result", {}), nil)
+end)
+
+test("a retry formats without checking again how its files were before the task", function()
+  reset()
+  put("OK.txt", "ONE\n")
+  sepal.config().format = [[f() { for x; do tr a-z A-Z < "$x" > "$x.tmp" && cat "$x.tmp" > "$x"; rm "$x.tmp"; done; }; f]]
+  vim.env.SEPAL_EDIT, vim.env.SEPAL_FIX = "echo two >> OK.txt; echo mine >> a.txt", "echo three >> OK.txt"
+  local git = require("sepal.git")
+  local restore, n_ = git.restore_bg, 0
+  git.restore_bg = function(...) n_ = n_ + 1; return restore(...) end
+  local e = start("Goal: twice\nDone when: grep -q THREE OK.txt")
+  git.restore_bg = restore
+  eq({ e.status, e.attempts, n_ }, { "ready", 1, 2 }, e.error) -- to the base and back, once
+  eq(e.format_left, "format left 1 file alone: not formatted before the task")
+  eq(git.run(work, { "show", e.result .. ":OK.txt" }).stdout, "ONE\nTWO\nTHREE\n")
+  clean()
 end)
 
 print(("%d/%d passed"):format(n - fails, n))

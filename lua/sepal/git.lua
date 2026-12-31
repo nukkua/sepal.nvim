@@ -62,24 +62,12 @@ function M.file_bg(cwd, name, cb)
   end)
 end
 
--- each of refs pointing at commit, in one git process off the main loop, to cb(ok)
-local function update_refs_bg(root, refs, commit, cb)
-  if #refs == 0 then return vim.schedule(function() cb(true) end) end
-  local stdin = table.concat(vim.tbl_map(function(r) return ("update %s %s\n"):format(r, commit) end, refs))
-  bg(root, { "update-ref", "--stdin" }, { stdin = stdin }, function(r) cb(r.code == 0) end)
-end
-
--- a commit of tree (with parent, if any) kept at ref, to cb(commit or nil): git runs off the
--- main loop — a finishing agent doesn't freeze the editor
-local function commit_bg(root, tree, parent, ref, cb)
-  local args = { "commit-tree", tree, "-m", "sepal" }
-  if parent and parent ~= "" then vim.list_extend(args, { "-p", parent }) end
-  bg(root, args, { env = ENV }, function(r)
-    local c = r.code == 0 and vim.trim(r.stdout) or nil
-    if not (c and ref) then return cb(c) end
-    if type(ref) == "table" then return update_refs_bg(root, ref, c, function(ok) cb(ok and c or nil) end) end
-    bg(root, { "update-ref", ref, c }, nil, function() cb(c) end)
-  end)
+-- a script of several git commands in dir, one process off the main loop, to cb(the commit it prints, or nil)
+local function script_bg(dir, script, args, cb)
+  local function on_done(r) cb(r.code == 0 and vim.trim(r.stdout) or nil) end
+  if not pcall(vim.system, vim.list_extend({ "sh", "-c", script, "sh" }, args), { cwd = dir, text = true, env = ENV }, vim.schedule_wrap(on_done)) then
+    vim.schedule(function() cb(nil) end)
+  end
 end
 
 -- branch name at one commit of result's tree with msg, on top of the HEAD base was saved on (its
@@ -91,39 +79,28 @@ function M.branch_bg(root, name, base, result, msg, cb)
   end)
 end
 
+-- $1: the temporary index, the rest: refs. A fresh repo has no index (it starts empty) and no HEAD (no parent)
+local SNAPSHOT = [[
+idx=$1; shift
+trap 'rm -f "$idx"' EXIT
+trap 'exit 1' HUP INT TERM
+real=$(git rev-parse --git-path index) || exit
+head=$(git rev-parse -q --verify HEAD)
+cp "$real" "$idx" 2>/dev/null || rm -f "$idx"
+export GIT_INDEX_FILE="$idx"
+git add -A || exit
+tree=$(git write-tree) || exit
+commit=$(git commit-tree "$tree" -m sepal ${head:+-p "$head"}) || exit
+if [ $# -gt 0 ]; then
+  for ref; do printf 'update %s %s\n' "$ref" "$commit"; done | git update-ref --stdin || exit
+fi
+echo "$commit"]]
+
 -- the work tree (untracked files too, ignored ones not) as a commit on top of HEAD, through a copy of
--- the index, to on_done (nil if git failed); ref: where to keep it. add -A reads the whole work tree,
--- so it and write-tree run in the background: sending a task answers at once
-function M.snapshot(root, ref, on_done)
-  local idx = vim.fn.tempname()
-  local env = vim.tbl_extend("force", ENV, { GIT_INDEX_FILE = idx })
-  local function fail() os.remove(idx); on_done(nil) end
-  local function step(args, cb)
-    if not pcall(vim.system, vim.list_extend({ "git", "-C", root }, args), { text = true, env = env }, vim.schedule_wrap(cb)) then
-      vim.schedule(fail)
-    end
-  end
-  -- the index's path and HEAD in one call (no GIT_INDEX_FILE: it must name yours); a fresh repo
-  -- has no HEAD (git fails, but prints the path first)
-  bg(root, { "rev-parse", "--git-path", "index", "--verify", "-q", "HEAD" }, nil, function(rp)
-    local lines = vim.split(vim.trim(rp.stdout or ""), "\n")
-    local real, head = lines[1], rp.code == 0 and lines[2] or nil
-    local function scan()
-      step({ "add", "-A" }, function(r)
-        if r.code ~= 0 then return fail() end
-        step({ "write-tree" }, function(w)
-          os.remove(idx)
-          if w.code ~= 0 then return on_done(nil) end
-          commit_bg(root, vim.trim(w.stdout), head, ref, on_done)
-        end)
-      end)
-    end
-    if real and real ~= "" then
-      if not real:match("^/") then real = vim.fs.joinpath(root, real) end
-      -- no index yet (fresh repo): the copy errors and it starts empty
-      vim.uv.fs_copyfile(real, idx, vim.schedule_wrap(scan))
-    else scan() end
-  end)
+-- the index, to on_done (nil if git failed); refs: where to keep it. add -A reads the whole work tree,
+-- so it runs in the background: sending a task answers at once
+function M.snapshot(root, refs, on_done)
+  script_bg(root, SNAPSHOT, vim.list_extend({ vim.fn.tempname() }, refs or {}), on_done)
 end
 
 -- a worktree of commit at dir, made in the background (checking out a big repo takes a while):
@@ -154,21 +131,21 @@ function M.remove_worktree(root, dir)
   M.run(root, { "worktree", "prune" })
 end
 
+-- $1: the parent, $2: the ref, the rest: paths to leave out
+local RESULT = [[
+base=$1 ref=$2; shift 2
+git add -A -- . ':!.sepal' || exit
+[ $# -eq 0 ] || git reset -q -- "$@"
+tree=$(git write-tree) || exit
+commit=$(git commit-tree "$tree" -m sepal ${base:+-p "$base"}) || exit
+git update-ref "$ref" "$commit"
+echo "$commit"]]
+
 -- what the agent left in its worktree, as a commit on top of base (nil if git failed), to on_done;
--- exclude: paths that aren't its work (what prepare made); .sepal/ (sepal.contract) never is. In the background: add -A and the first
--- write-tree of a big checkout take a while
-function M.result(root, wt, base, ref, exclude, on_done)
-  bg(wt, { "add", "-A", "--", ".", ":!.sepal" }, { env = ENV }, function(r)
-    if r.code ~= 0 then return on_done(nil) end
-    local function tree()
-      bg(wt, { "write-tree" }, nil, function(w)
-        if w.code ~= 0 then return on_done(nil) end
-        commit_bg(root, vim.trim(w.stdout), base, ref, on_done)
-      end)
-    end
-    if exclude and #exclude > 0 then bg(wt, vim.list_extend({ "reset", "-q", "--" }, exclude), nil, tree)
-    else tree() end
-  end)
+-- exclude: paths that aren't its work (what prepare made); .sepal/ (sepal.contract) never is. In the
+-- background: add -A and the first write-tree of a big checkout take a while
+function M.result(_, wt, base, ref, exclude, on_done)
+  script_bg(wt, RESULT, vim.list_extend({ base or "", ref }, exclude or {}), on_done)
 end
 
 -- the numstat of a -> b parsed: { files, add, del, list = { "path +1 −3", ... }, paths = { "path", ... } }

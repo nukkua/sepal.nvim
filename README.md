@@ -1,39 +1,51 @@
 # sepal.nvim
 
-Give a coding agent a task in Neovim and keep editing. The agent works in a separate
-Git worktree. sepal runs your check, then applies the result as **unstaged changes**
-or waits for your review.
+Delegate coding tasks to an AI agent from Neovim without stopping your work. Each task
+runs alone in a separate Git worktree; sepal formats its edits, runs your check command,
+and lands the result in your working tree as **unstaged changes** (or waits for review)
+so you inspect it with `git diff`, gitsigns, or sepal's built-in diff view.
 
 [![Demo: run two tasks in parallel and review the changes](doc/demo.gif)](doc/demo.mp4)
 
-Try the demo with a simulated agent: run `nvim -u tests/demo.lua` from this repo.
+Try it with a simulated agent: `nvim -u tests/demo.lua` from this repo.
 
-## Install
+## Features
 
-You need Neovim 0.12+, `sh`, a Git repo and Git with `git cat-file --batch -Z` support.
+- **Isolated worktrees & safe landing** — Snapshots your working tree (including
+  uncommitted and untracked files) without touching your Git index or branches. Clean
+  results merge back as unstaged changes via three-way merge; overlapping local edits
+  trigger one automatic redo, `U` undoes a landed task, and `B` exports it as a branch
+  (`sepal/<id>`).
+- **Automated checks & quality guards** — Runs your `Done when:` check (or repo default)
+  with retries, optional formatting (`format`), stronger-model fallback (`escalate`), and
+  best-of-n runs (`<C-c><C-n>` / `tournament`). When a task edits or adds test files,
+  sepal also checks against the original tests (pausing as `needs you` if they fail) and
+  runs new tests alone to flag ones that already pass without the fix. Concurrent tasks
+  and local edits get combined checks automatically.
+- **Three task kinds (`:Sepal task`)** — **feat** (`f`) implements a change; **ask** (`a`)
+  answers read-only questions with an ordered quickfix code tour (`]q`/`[q`); **swarm**
+  (`s`) plans and runs multi-task work with dependencies, parallel execution, atomic or
+  per-task landing, verification (`v`), and `S` to split an oversized feat.
+- **One-key fixes (`:Sepal diagnostics`, `:Sepal qf`)** — Send all LSP diagnostics in the
+  current file as a feat, or turn the quickfix list into a planned swarm (one task per
+  file) without writing a draft.
+- **Inbox, live panel & diff review (`:Sepal inbox`, `:Sepal panel`)** — Track running
+  tasks, context usage, cost, and plan quota in the right-hand panel or oil-style inbox.
+  Press `<CR>` to review diffs side by side with inline comments (`gc`/`gC`), optional
+  `diff-ribbons.nvim` connectors, and `:Sepal weigh` (`gW`) to fade hunks the check
+  passes without; use `r` to reply, `c` to continue, or `o` to watch the live chat.
+- **Multi-agent, skills & repo rules** — Works with any
+  [ACP](https://agentclientprotocol.com) adapter (`claude-agent-acp`, `pi-acp`,
+  `codex-acp`, `agy acp`) or CLI in a hidden terminal (`transport = "term"`). Supports
+  per-kind models and difficulty routing (`models.delegate`), `/skill` completion,
+  persistent repo `Rule:`s (`:Sepal rules`), prompt sharpening (`<C-c><C-s>`), clipboard
+  images (`<C-c><C-p>`), and `timeout`/`budget` limits.
 
-**vim.pack**
+## Quick start
 
-```lua
-vim.pack.add({ "https://github.com/nukkua/sepal.nvim" })
-```
-
-**lazy.nvim**
-
-```lua
-{ "nukkua/sepal.nvim", opts = {} }
-```
-
-Install the default Claude adapter with `npm i -g @agentclientprotocol/claude-agent-acp`.
-Any other [ACP](https://agentclientprotocol.com) adapter (such as `pi-acp`, `codex-acp`, or
-`agy acp`) works the same way. See `:help sepal-agents` for adapter and terminal setup. Run
-`:checkhealth sepal` to verify your setup.
-
-## Your first task
-
-1. Save your files and optionally select the code you want to change.
-   Run `:Sepal task` and press `f` for **feat**.
-2. Describe the change and give sepal a shell command to check it:
+1. Save your files (optionally select code in Visual mode), run `:Sepal task`, and press
+   `f` for **feat**.
+2. Describe the change and give sepal a shell check command:
 
    ```text
    Goal: Reject empty usernames and add a regression test.
@@ -41,62 +53,14 @@ Any other [ACP](https://agentclientprotocol.com) adapter (such as `pi-acp`, `cod
    Done when: npm test
    ```
 
-3. Press `<C-c><C-w>` to send the task for review. For automatic landing when
-   the check passes and the changes merge cleanly, use `<C-c><C-c>` instead.
-4. Open `:Sepal inbox`. When the task is `ready`, press `<CR>` to review the diff,
-   then `q` to return and `L` to apply it. Use `r` to request changes or `U` to undo.
-   Press `g?` for all keys.
+3. Press `<C-c><C-w>` to wait for review, `<C-c><C-c>` to auto-land when the check passes,
+   or `<C-c><C-n>` for a best-of-n tournament.
+4. Open `:Sepal inbox` or `:Sepal panel`. Press `<CR>` to review the diff, `L` to land,
+   `U` to undo, `r` to reply, or `g?` for all keys.
 
-If the check fails, the agent gets one retry by default. If no check is configured,
-sepal skips verification. Declare `- Format files: \`...\`` and `- Tests: \`...\`` in the
-repo's `AGENTS.md` to set defaults per repo.
-
-If a task modifies or deletes existing test files, sepal also runs the check with those
-tests as they were: if it fails, the task waits as `needs you` instead of landing. If a
-task adds or edits tests, sepal runs the check with only those, without the rest of the
-change: if it passes, the inbox says so, since the tests don't prove the change.
-
-**Before landing:** save affected buffers. If your edits overlap, the agent
-redoes its change once on your current files and sepal checks it again; if it still
-overlaps, automatic landing pauses. When your files changed or another task landed since a task started, sepal
-checks the combined changes in the task's worktree before landing (retrying if it
-fails). Manual landing can leave conflict markers. A checked task that lands cleanly
-on changes its check didn't see gets a combined check in the background.
-
-`timeout` (minutes, off by default) limits each agent turn and each check, format and
-`prepare` command; a check that runs past it counts as failed and is retried.
-
-## Other tasks
-
-In `:Sepal task`, choose `a` to ask a question (nothing changes your files) or `s`
-to plan a swarm of separate tasks.
-
-A swarm sent with `<C-c><C-w>` lands as a whole: its tasks build on each other's results
-outside your work tree, the check runs on all of them together, and one `L` (or `U`) lands
-(or undoes) everything. Press `S` on a feat that turns out too big to split it into a swarm.
-
-Say it once: a line such as `Rule: no new dependencies` in a reply (`r`) or a review comment
-(`gc`) also goes to every later task in the repo. `:Sepal rules` edits them.
-
-`:Sepal inbox` lists what waits for you or just ended first, then what's in progress; older
-tasks are folded.
-`:Sepal panel` shows only the first two, with the same keys.
-
-Ask how something works and `<CR>` in the inbox opens the answer with the code beside it
-and, below, a quickfix list of the places to read, in order: `]q` and `[q` step through them.
-
-When a tool already said what to fix, skip the draft and start a task with one key:
-
-```lua
-vim.keymap.set("n", "<leader>ad", "<cmd>Sepal diagnostics<cr>")
-```
-
-`:Sepal diagnostics` sends every LSP diagnostic of the current file — severity,
-source, code, message, range and the numbered lines around each — to the default
-agent as one feat: it runs your `check` (or the repo's Tests command) and lands. Save the file first; nothing
-starts for an ignored file, one outside the repo, or a buffer with no diagnostics.
-`:Sepal qf` is the same idea for the whole quickfix list, as a *planned* swarm
-(one task per file) that waits in the inbox for `s`.
+> Save affected buffers before landing. Adding a line like `Rule: no new dependencies` in
+> a reply (`r`) or review comment (`gc`) persists it for future tasks in that repo
+> (`:Sepal rules`).
 
 <details>
 <summary>Inbox statuses and shortcuts</summary>
@@ -113,15 +77,96 @@ starts for an ignored file, one outside the repo, or a buffer with no diagnostic
 
 </details>
 
-## Configuration
+## Install & configure
 
-`setup()` is optional. See [the full reference](doc/sepal.txt) or run
-`:help sepal-setup` and `:help sepal-commands` in Neovim.
+**Requirements:** Neovim 0.12+, `sh`, Git with `git cat-file --batch -Z` support, and an
+agent adapter — install the default Claude adapter with
+`npm i -g @agentclientprotocol/claude-agent-acp` (any other ACP adapter or CLI works; see
+`:help sepal-agents`). Run `:checkhealth sepal` to verify your setup.
 
-**A worktree is not a sandbox.** By default, sepal links your repo's `.env`,
-`node_modules`, `.venv` and `venv` into the worktree if present. Set `prepare` to
-replace these links with your own setup command. `permissions` only controls
-requests the agent actually sends.
+### Install
+
+**lazy.nvim** (`setup()` is optional; map a few keys for daily use)
+
+```lua
+{
+  "nukkua/sepal.nvim",
+  cmd = "Sepal",
+  opts = {},
+  keys = {
+    { "<leader>as", ":Sepal task<cr>", mode = { "n", "x" }, desc = "Sepal task" },
+    { "<leader>ai", "<cmd>Sepal inbox<cr>", desc = "Sepal inbox" },
+    { "<leader>ap", "<cmd>Sepal panel<cr>", desc = "Sepal panel" },
+    { "<leader>ad", "<cmd>Sepal diagnostics<cr>", desc = "Sepal diagnostics" },
+    { "<leader>aq", "<cmd>Sepal qf<cr>", desc = "Sepal quickfix swarm" },
+  },
+}
+```
+
+**vim.pack**
+
+```lua
+vim.pack.add({ "https://github.com/nukkua/sepal.nvim" })
+vim.keymap.set({ "n", "x" }, "<leader>as", ":Sepal task<cr>")
+vim.keymap.set("n", "<leader>ai", "<cmd>Sepal inbox<cr>")
+vim.keymap.set("n", "<leader>ap", "<cmd>Sepal panel<cr>")
+vim.keymap.set("n", "<leader>ad", "<cmd>Sepal diagnostics<cr>")
+vim.keymap.set("n", "<leader>aq", "<cmd>Sepal qf<cr>")
+```
+
+### Configuration
+
+`setup()` is optional. Pass only what you want to override in `opts` (or
+`require("sepal").setup(...)`). See [doc/sepal.txt](doc/sepal.txt) or `:help sepal-setup`
+and `:help sepal-commands` for the full reference.
+
+**Multiple agents, models & limits**
+
+```lua
+-- Pass in lazy.nvim's `opts` or `require("sepal").setup(...)`
+{
+  agents = {
+    { cmd = { "claude-agent-acp" }, model = "opus", key = "c",
+      mode = "acceptEdits", readonly_mode = "plan" },
+    { cmd = { "claude-agent-acp" }, model = "sonnet", key = "s",
+      mode = "acceptEdits", readonly_mode = "plan" },
+    { cmd = { "codex-acp" }, key = "x" },
+  },
+  models = {
+    ask = "sonnet",
+    verify = "opus", -- auto-verify finished swarms
+    delegate = { easy = "s", medium = "s", hard = "c" },
+  },
+  escalate = "opus", -- retry once on a stronger model if checks still fail
+  timeout = 15,      -- minutes per turn/check/format/prepare
+  budget = 2,        -- USD per turn (when reported by the adapter)
+}
+```
+
+**Statusline** — `require("sepal").status()` returns compact counts (`✻2 ●1 ▲1`) for the
+current repo and fires `User SepalChanged`:
+
+```lua
+-- lualine.nvim
+sections = { lualine_x = { require("sepal").status } }
+-- built-in 'statusline'
+vim.o.statusline = "%f %= %{v:lua.require'sepal'.status()}"
+```
+
+**Per-repo defaults** — Declare `` - Tests: `...` `` and `` - Format files: `auto` `` (or a
+formatter command) in your repo's `AGENTS.md` (or `CLAUDE.md`) to set the default check
+and formatter per repo. Previously unformatted files are left untouched.
+
+**Optional plugins & tools** — `fff.nvim` (file picker for `<C-c><C-f>`), `fidget.nvim`
+(progress spinners), `diff-ribbons.nvim` (diff connectors, per-hunk apply/revert,
+`:Sepal weigh`), `blink.cmp` (add `sepal = { name = "sepal", module = "sepal.blink" }` to
+providers for `/skill` completion), `which-key.nvim`, `wl-paste`/`pngpaste`/`xclip`
+(clipboard images), and `notify-send`/`osascript` (desktop alerts when unfocused).
+
+> **A worktree is not a sandbox.** By default, sepal links your repo's `.env`,
+> `node_modules`, `.venv` and `venv` into the worktree if present. Set `prepare` to
+> replace these links with your own setup command. `permissions` only controls requests
+> the agent actually sends.
 
 <details>
 <summary>Default options</summary>
